@@ -1,0 +1,13 @@
+id: BR-101-DOMINIOS
+title: La API solo responde a los dominios establecidos
+description: >
+  Las peticiones a la API deben venir de los dominios configurados (PWA) o de
+  las apps nativas registradas, a través de Cloudflare.
+criticality: critical
+paths:
+  - "apps/server/src/security/**"
+  - "apps/server/src/app.factory.ts"
+  - "config/app.config.yaml"
+requirements:
+  - "Host, Origin/Referer y header de borde se validan en cada petición."
+  - "CORS refleja solo orígenes permitidos y sin credenciales."

@@ -1,0 +1,46 @@
+# Configuración de la app (sin secretos). Los secretos se leen de:
+#  - Docker secrets (/run/secrets/<nombre>) en el servidor
+#  - Keychain de macOS en desarrollo (servicio "guardian")
+
+app:
+  name: Guardian IDE
+  version: 0.1.0
+
+server:
+  port: 3000
+  # Ruta del proyecto que Guardian controla (con su carpeta .guardian)
+  guardianProject: /data/project
+  bodyLimit: 1mb
+  # Solo confiar en X-Forwarded-* del proxy local (Caddy) o de Cloudflare.
+  trustProxy: loopback, uniquelocal
+
+database:
+  mode: server          # local (PGlite) | server (PostgreSQL)
+  host: db
+  port: 5432
+  database: guardian
+  user: guardian_app
+  ssl: false            # true si la base está en otro servidor
+  # password: secreto "db_password"
+
+security:
+  # Dominios desde los que se aceptan peticiones de navegador (PWA).
+  allowedOrigins:
+    - https://ide.tudominio.com
+  # Orígenes de las apps nativas (Capacitor y Electron en modo remoto).
+  appOrigins:
+    - capacitor://localhost     # iOS
+    - https://localhost         # Android
+    - app://guardian            # Electron
+  # Hosts con los que se puede llamar a la API (bloquea acceso por IP directa).
+  allowedHosts:
+    - api.tudominio.com
+  # Si es true, cada petición debe traer el header X-Origin-Auth que añade
+  # Cloudflare (Transform Rule). Así nadie puede saltarse Cloudflare llamando
+  # directo al servidor. Secreto: "origin_auth".
+  requireEdgeHeader: true
+  rateLimit:
+    windowSeconds: 60
+    maxRequests: 120
+    # Más estricto para operaciones sensibles
+    sensitiveMaxRequests: 10

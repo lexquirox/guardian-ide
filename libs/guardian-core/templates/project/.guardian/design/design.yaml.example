@@ -1,0 +1,155 @@
+# Sistema de diseño. Guardian lo envía a la IA y bloquea lo que no siga estas reglas.
+# Deja tus ejemplos (imágenes .png/.jpg/.webp/.gif, textos .md, código .html/.scss/.ts)
+# en las carpetas: cards/, headers/, slideshow/, transitions/, buttons/,
+# button-animations/, mobile-nav/, flows/, selection/ y shared/ (aplica a todo).
+
+rules:
+  - "No inventes estilos: cada componente debe seguir una referencia de su carpeta."
+  - "Mobile first: diseña primero para 390px de ancho y luego amplía."
+  - "Áreas táctiles de al menos 44x44px."
+  - "Respeta prefers-reduced-motion: sin animaciones si el usuario lo pide."
+
+tokens:
+  colors:
+    primary: "#4F46E5"
+    primary-contrast: "#FFFFFF"
+    surface: "#FFFFFF"
+    surface-alt: "#F5F5F7"
+    text: "#111827"
+    text-muted: "#6B7280"
+    border: "#E5E7EB"
+    danger: "#DC2626"
+    success: "#16A34A"
+    primary-soft: "#EEF2FF"
+    primary-strong: "#3730A3"
+    info: "#1D4ED8"
+    info-soft: "#DBEAFE"
+    accent: "#6D28D9"
+    accent-soft: "#EDE9FE"
+    shadow-primary: "rgba(79, 70, 229, 0.28)"
+    shadow-soft: "rgba(17, 24, 39, 0.08)"
+    navy: "#1E1B4B"
+    warning: "#F59E0B"
+    warning-soft: "#FEF3C7"
+    success-soft: "#DCFCE7"
+  fontSizes:
+    xs: "12px"
+    sm: "14px"
+    base: "16px"
+    lg: "18px"
+    xl: "24px"
+    2xl: "32px"
+    3xl: "40px"
+  radii:
+    sm: "8px"
+    md: "14px"
+    lg: "22px"
+    xl: "28px"
+    full: "999px"
+  spacing:
+    1: "4px"
+    2: "8px"
+    3: "12px"
+    4: "16px"
+    6: "24px"
+    8: "32px"
+  durations:
+    fast: "120ms"
+    base: "220ms"
+    slow: "360ms"
+  easings:
+    standard: "cubic-bezier(0.2, 0, 0, 1)"
+    emphasized: "cubic-bezier(0.3, 0, 0, 1.2)"
+    exit: "cubic-bezier(0.4, 0, 1, 1)"
+
+# Archivos donde se definen los tokens (exentos de los bloqueos)
+tokenFiles:
+  - "**/styles/tokens.scss"
+  - "**/styles/tokens.css"
+
+enforce:
+  colorsOnlyFromTokens: true
+  fontSizesOnlyFromTokens: true
+  motionOnlyFromTokens: true
+  requireReferenceForComponents: true
+  # Vistas que cargan datos (httpResource/resource, @defer) deben mostrar esqueletos de carga
+  loadingSkeletons: true
+
+components:
+  - kind: card
+    title: Card
+    folder: cards
+    detect: ['class="[^"]*\bcard\b', '\.card\b\s*\{', '<app-card\b', 'selector:\s*[''"]app-[a-z-]*card']
+    keywords: [card, tarjeta]
+    rules: ["Imagen arriba, título y acción; sombra suave solo en hover."]
+  - kind: header
+    title: Header
+    folder: headers
+    detect: ['<header\b', '<app-header\b', 'selector:\s*[''"]app-[a-z-]*header']
+    keywords: [header, encabezado, cabecera]
+  - kind: slideshow
+    title: Slideshow / carrusel
+    folder: slideshow
+    detect: ['slideshow|carousel|carrusel|swiper|slider']
+    keywords: [slideshow, carrusel, carousel, slider]
+  - kind: transition
+    title: Transición entre pantallas
+    folder: transitions
+    detect: ['view-transition|withViewTransitions|routeAnimations|@angular/animations']
+    keywords: [transición, transicion, transition, navegación animada]
+  - kind: button
+    title: Botón
+    folder: buttons
+    detect: ['<button\b', 'class="[^"]*\bbtn\b', '\.btn\b\s*\{']
+    keywords: [botón, boton, button]
+  - kind: button-animation
+    title: Animación de botón
+    folder: button-animations
+    detect: ['\.btn[^{]*:(hover|active|focus-visible)[^{]*\{[^}]*(transition|animation|transform)', 'button[^{]*:(hover|active)[^{]*\{[^}]*(transition|animation|transform)']
+    keywords: [animación de botón, hover, ripple]
+  - kind: selection-card
+    title: Tarjeta de selección (bienvenida)
+    folder: selection
+    detect: ['class="[^"]*\bchoice\b', '\.choice\b\s*\{']
+    keywords: [bienvenida, selección, seleccion, onboarding, elegir]
+    rules: ["Tarjetas grandes centradas; la seleccionada se rellena con el color primario y sombra de color."]
+  - kind: composer
+    title: Caja de composición para la IA
+    folder: composer
+    detect: ['class="[^"]*\bcomposer\b']
+    keywords: [composer, prompt, nueva tarea, plantilla]
+  - kind: dashboard
+    title: Panel de dashboard
+    folder: dashboard
+    detect: ['class="[^"]*\bdash-[a-z]+']
+    keywords: [dashboard, inicio, resumen, estadísticas, estadisticas]
+  - kind: mobile-nav
+    title: Menú inferior de la app
+    folder: mobile-nav
+    detect: ['bottom-nav|tab-bar|app-bottom-nav']
+    keywords: [menú, menu, navegación inferior, tab bar, bottom]
+
+# Menú inferior centrado tipo Instagram (lo usa la app en móvil)
+navigation:
+  style: bottom-centered
+  showLabels: true
+  items:
+    - { id: home, label: Inicio, icon: home, route: /inicio }
+    - { id: proposals, label: Propuestas, icon: inbox, route: /propuestas }
+    - { id: new, label: Nueva, icon: plus, route: /nueva, emphasized: true }
+    - { id: history, label: Historial, icon: history, route: /historial }
+    - { id: settings, label: Ajustes, icon: settings, route: /ajustes }
+
+previews:
+  mobile: { width: 390, height: 844, label: "iPhone 15" }
+  web: { width: 1440, height: 900 }
+
+# Temas opcionales: "claro" usa los tokens; los demás sobrescriben colores.
+# defaultTheme: claro
+# darkTheme: oscuro
+# themes:
+#   claro: { label: Claro, scheme: light }
+#   oscuro:
+#     label: Oscuro
+#     scheme: dark
+#     colors: { surface: "#14161D", surface-alt: "#0D0F14", text: "#E5E7EB", text-muted: "#9CA3AF", border: "#2A2F3A" }

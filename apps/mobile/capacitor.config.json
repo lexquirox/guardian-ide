@@ -1,0 +1,18 @@
+{
+  "appId": "com.alexanderquiroz.guardian",
+  "appName": "Guardian",
+  "webDir": "../ui/dist/mobile",
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "capacitor",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": true
+  }
+}

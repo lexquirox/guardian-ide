@@ -1,0 +1,34 @@
+# Verificación de cada Pull Request. Debe pasar antes de fusionar en main
+# (márcalo como «required status check» en la protección de la rama).
+name: Verificar
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      # Activa cuando estén al día las traducciones (hoy faltan textos en en.json):
+      # - run: npm run i18n:check

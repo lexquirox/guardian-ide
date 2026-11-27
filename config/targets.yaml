@@ -1,0 +1,19 @@
+# Plataformas de cada build. La PWA se genera SIEMPRE, se pidan o no.
+# Uso: npm run build                       → usa "default"
+#      npm run build -- --targets=android,desktop-win
+default: [pwa, server, desktop-mac]
+
+available:
+  pwa:           { description: "PWA instalable (web) — siempre incluida" }
+  server:        { description: "Imagen Docker de la API NestJS + imagen web (Caddy con la PWA)" }
+  desktop-mac:   { description: "macOS .dmg/.zip (arm64 + x64), firmado y notarizado", host: darwin }
+  desktop-win:   { description: "Windows instalador NSIS (x64 + arm64)", host: [win32, darwin, linux] }
+  desktop-linux: { description: "Linux AppImage + .deb", host: [linux, darwin] }
+  android:       { description: "Android AAB (Capacitor) — requiere Android SDK" }
+  ios:           { description: "iOS archive (Capacitor) — requiere Xcode", host: darwin }
+
+# Verificaciones previas obligatorias (si fallan, no se construye nada)
+gate:
+  tests: true
+  guardianCheck: true
+  auditIntegrity: true

@@ -1,0 +1,64 @@
+# Empaquetado del escritorio. Las credenciales de firma NO van aquí:
+# se leen del entorno del build (CI o Keychain), p. ej. CSC_LINK, APPLE_ID, etc.
+appId: com.alexanderquiroz.guardian
+productName: Guardian IDE
+copyright: Copyright © 2026 Alexander Quiroz
+directories:
+  output: ../../release/desktop
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+extraResources:
+  - from: ../ui/dist/desktop
+    to: ui
+asar: true
+# Nombre estable de los instaladores: la página de descargas los enlaza por plataforma.
+artifactName: Guardian-IDE-${version}-${os}-${arch}.${ext}
+# Actualizaciones: los instaladores y latest*.yml se publican en tu servidor.
+# GUARDIAN_DOWNLOADS_URL lo define el CI (https://guardian.info-mat.com/descargas/desktop).
+publish:
+  provider: generic
+  url: ${env.GUARDIAN_DOWNLOADS_URL}
+# PGlite y Nest corren en el utilityProcess; sin módulos nativos que recompilar.
+npmRebuild: false
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip          # necesario para auto-update
+      arch: [arm64, x64]
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # La notarización se activa en el build con -c.mac.notarize=true solo si existen
+  # APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID (ver scripts/release-mac.sh).
+  notarize: false
+
+win:
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+  # Firma con Azure Trusted Signing o certificado EV (configurar en CI)
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  # Sin esto, Linux usaría el nombre del paquete npm (@guardian/desktop) como ejecutable.
+  # Solo en Linux: en macOS la app debe llamarse «Guardian IDE».
+  executableName: guardian-ide
+  category: Development
+  maintainer: Alexander Quiroz
+  synopsis: IDE con IA gobernada por controles de seguridad y negocio
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+  executableArgs: ["--ozone-platform-hint=auto"]

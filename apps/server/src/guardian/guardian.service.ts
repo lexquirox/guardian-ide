@@ -1,0 +1,862 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  assessProject,
+  addProgressItem,
+  getTaskJob,
+  listTaskJobs,
+  startTaskJob,
+  cancelTaskJob,
+  architectureStatus,
+  readArchitecture,
+  designOverview,
+  installSkill,
+  removeSkill,
+  SkillError,
+  skillsOverview,
+  projectDataModel,
+  databaseHealth,
+  backendOverview,
+  buildOpenApi,
+  designSetupFrom,
+  applyDesignSetup,
+  addDesignReference,
+  removeDesignReference,
+  designReferenceImage,
+  DesignSetupError,
+  buildProgress,
+  compileStatus,
+  isVerifying,
+  verifyProject,
+  setUiLanguage,
+  loadProject,
+  writeArchitecture,
+  hardeningSteps,
+  ArchitectureError,
+  applyChatBlock,
+  ChatApplyError,
+  BLUEPRINTS,
+  laneStatus,
+  runInLane,
+  taskTitle,
+  type TaskResult,
+  checkProduction,
+  createRule,
+  guardianConfigFiles,
+  yamlKeyLine,
+  benchmarkOverview,
+  importK6Summary,
+  initBenchmark,
+  projectSnapshot,
+  runBenchmark,
+  setBaseline,
+  type BenchmarkResult,
+  PRODUCTION_CHECKS,
+  readProductionPolicy,
+  updateProductionPolicy,
+  writeWorkspaceAsset,
+  AutomationError,
+  createChain,
+  createChainFromProposal,
+  getChain,
+  listChains,
+  isChainBusy,
+  chainQueue,
+  type Chain,
+  aiUsage,
+  startAutomation,
+  tickChain,
+  updateChain,
+  readProgress,
+  syncProgress,
+  updateProgressItem,
+  type ProgressStatus,
+  chatImage,
+  createWorkspaceEntry,
+  renameWorkspaceEntry,
+  duplicateWorkspaceEntry,
+  trashWorkspaceEntry,
+  getChat,
+  listChats,
+  projectActivity,
+  sendChat,
+  diagnose,
+  endpointIndex,
+  inspectFile,
+  findFiles,
+  listTree,
+  LOCKED_CONTROLS,
+  readWorkspaceFile,
+  securityOptions,
+  updateSecurityOptions,
+  writeWorkspaceFile,
+  snapshotGuardian,
+  versionStatus,
+  AuditLog,
+  applyProposal,
+  auditFile,
+  buildStrategicReport,
+  decide,
+  listPending,
+  renderReportMarkdown,
+  buildHistoryTimeline,
+  rollbackProposal,
+  runTask,
+  type GuardianProject,
+  type InputFile,
+  type LlmProvider,
+  usageCsv,
+  costSettings,
+  updateCostSettings,
+  type CostSettingsUpdate,
+  usageReport,
+} from '@guardian/core';
+import type { ChainActionDto, ChatApplyResultDto, PipelineStatusDto, ChatSendDto, GuardianApi, PendingProposalDto, SecurityOptionsDto, SecurityOptionsUpdateDto, OpenApiDto, TaskProgressDto, TaskRequestDto, WorkspaceApi } from '@guardian/contracts';
+import type { Database } from '@guardian/db';
+
+export const GUARDIAN_DEPS = Symbol('GUARDIAN_DEPS');
+
+export interface GuardianDeps {
+  project: GuardianProject;
+  provider: LlmProvider;
+  database?: Database;
+  version: string;
+}
+
+/**
+ * Misma lógica para el servidor (HTTP) y el escritorio (IPC, sin red).
+ * Implementa el contrato GuardianApi que consume la UI.
+ */
+/** Fechas YYYY-MM-DD (hora local) → límites ISO del período; `to` incluye todo ese día. */
+function usageRange(r: { from?: string; to?: string }): { from?: string; to?: string } {
+  const day = (v: string | undefined, end: boolean) => {
+    if (!v) return undefined;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error('Fecha inválida: usa AAAA-MM-DD.');
+    const d = new Date(`${v}T${end ? '23:59:59.999' : '00:00:00.000'}`);
+    if (Number.isNaN(d.getTime())) throw new Error('Fecha inválida: usa AAAA-MM-DD.');
+    return d.toISOString();
+  };
+  return { from: day(r.from, false), to: day(r.to, true) };
+}
+
+@Injectable()
+export class GuardianService implements GuardianApi, WorkspaceApi {
+  constructor(@Inject(GUARDIAN_DEPS) private readonly deps: GuardianDeps) {}
+
+  private get project(): GuardianProject {
+    return this.deps.project;
+  }
+
+  async listPending(): Promise<PendingProposalDto[]> {
+    return listPending(this.project.root) as PendingProposalDto[];
+  }
+
+  async submitTask(req: TaskRequestDto) {
+    // También por el carril de la IA: de a una, aunque la pida otra pantalla.
+    const result = await runInLane({ title: taskTitle(req.task), source: 'directa' }, () => runTask(this.project, this.deps.provider, req.task, req.files as InputFile[]));
+    this.afterTask(result, req.task);
+    return result;
+  }
+
+  /** Igual que submitTask, pero en segundo plano: devuelve el id al instante. */
+  async taskStart(req: TaskRequestDto) {
+    return startTaskJob(this.project, this.deps.provider, req.task, req.files as InputFile[], (r) => this.afterTask(r, req.task));
+  }
+
+  async taskCancel(id: string) {
+    return cancelTaskJob(this.project.root, id);
+  }
+
+  /** Arquitectura del proyecto: plantilla, comprobaciones de la base y plan de creación. */
+  async architecture() {
+    return { ...architectureStatus(this.project.root), blueprints: BLUEPRINTS };
+  }
+
+  async architectureAdopt(input: { blueprint: string; mode: 'nueva' | 'existente'; parts?: { name: string; path: string; kind: string }[]; database?: 'postgres' | 'ninguna'; auth?: 'sesion-cookie' | 'jwt-rotativo' | 'ninguna'; data?: Record<string, unknown> }) {
+    try {
+      writeArchitecture(this.project.root, { ...input, parts: input.parts as never, data: input.data as never, reason: 'Adoptada desde Guardian' });
+    } catch (e) {
+      if (e instanceof ArchitectureError) throw new Error(e.message);
+      throw e;
+    }
+    return this.architecture();
+  }
+
+  // ── Diseño: marca, colores, forma, tipografía y pantallas ──
+  private webPath(): string | undefined {
+    return readArchitecture(this.project.root)?.parts.find((p) => p.kind === 'angular')?.path;
+  }
+
+  private design<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (e) {
+      if (e instanceof DesignSetupError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  async skillsOverview() {
+    return skillsOverview(this.project.root);
+  }
+
+  async dataModel() {
+    const model = projectDataModel(this.project.root, readArchitecture(this.project.root));
+    return { ...model, health: databaseHealth(model) };
+  }
+
+  async backendOverview() {
+    return backendOverview(this.project.root, readArchitecture(this.project.root));
+  }
+
+  async openApi() {
+    const root = this.project.root;
+    let title = 'API';
+    let version = '0.1.0';
+    try {
+      const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: string; version?: string };
+      title = `${pkg.name ?? 'API'} · API`;
+      version = pkg.version ?? version;
+    } catch {
+      /* sin package.json */
+    }
+    return buildOpenApi(root, readArchitecture(root), { title, version }) as unknown as OpenApiDto;
+  }
+
+  async skillInstall(id: string) {
+    try {
+      installSkill(this.project.root, String(id));
+    } catch (e) {
+      if (e instanceof SkillError) throw new Error(e.message);
+      throw e;
+    }
+    return skillsOverview(this.project.root);
+  }
+
+  async skillRemove(id: string) {
+    try {
+      removeSkill(this.project.root, String(id));
+    } catch (e) {
+      if (e instanceof SkillError) throw new Error(e.message);
+      throw e;
+    }
+    return skillsOverview(this.project.root);
+  }
+
+  async designOverview() {
+    return designOverview(this.project.root, this.webPath());
+  }
+
+  async designSetupGet() {
+    return designSetupFrom(this.project.root) ?? null;
+  }
+
+  async designSetup(input: Parameters<typeof applyDesignSetup>[1]) {
+    this.design(() => applyDesignSetup(this.project.root, input, { reason: 'Diseño editado desde Guardian' }));
+    // La IA y los controles leen el diseño del proyecto cargado: se recarga.
+    this.deps.project = loadProject(this.project.root);
+    return this.designOverview();
+  }
+
+  async designReferenceAdd(input: { folder: string; name: string; base64?: string; text?: string; note?: string }) {
+    const r = this.design(() => addDesignReference(this.project.root, input));
+    this.deps.project = loadProject(this.project.root);
+    return r;
+  }
+
+  async designReferenceRemove(path: string) {
+    this.design(() => removeDesignReference(this.project.root, path));
+    this.deps.project = loadProject(this.project.root);
+    return this.designOverview();
+  }
+
+  async designReferenceImage(path: string) {
+    return this.design(() => designReferenceImage(this.project.root, path));
+  }
+
+  /** Lo que falta de la arquitectura, como cadena de automatización (el diseño primero). */
+  async architectureHardening() {
+    const steps = hardeningSteps(architectureStatus(this.project.root));
+    if (!steps.length) throw new Error('La arquitectura ya cumple todas las comprobaciones disponibles.');
+    try {
+      const chain = createChain(this.project, { title: `Arquitectura: ${steps.length} paso(s)`, steps: steps.slice(0, 20) });
+      this.automation?.kick();
+      return chain;
+    } catch (e) {
+      if (e instanceof AutomationError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  private productionCache?: { at: number; value: NonNullable<PipelineStatusDto['production']> };
+  private buildCache?: { at: number; value: PipelineStatusDto['build'] | undefined };
+
+  /** Lo que pasa ahora mismo: una tarea en la IA, la cola, las automatizaciones y si está lista para producción. */
+  async pipelineStatus(): Promise<PipelineStatusDto> {
+    const root = this.project.root;
+    const lane = laneStatus();
+    const jobs = listTaskJobs(root, 15);
+    const jobById = new Map(jobs.map((j) => [j.id, j]));
+
+    let current: PipelineStatusDto['current'];
+    if (lane.current) {
+      const job = jobById.get(lane.current.id);
+      const last = job?.events.at(-1);
+      const model = [...(job?.events ?? [])].reverse().find((e) => e.stage === 'model');
+      current = {
+        id: lane.current.id,
+        title: lane.current.title,
+        source: lane.current.source,
+        startedAt: lane.current.startedAt ?? lane.current.enqueuedAt,
+        jobId: job?.id,
+        // Sin trabajo guardado (adecuaciones, automatizaciones): la etapa que anota el carril.
+        stage: last?.stage ?? (lane.current.stage as TaskProgressDto['stage'] | undefined),
+        attempt: model && model.stage === 'model' ? model.attempt : lane.current.attempt,
+        of: model && model.stage === 'model' ? model.of : lane.current.of,
+        phase: lane.current.phase,
+        chars: lane.current.chars,
+      };
+    }
+
+    const recent: PipelineStatusDto['recent'] = [];
+    for (const j of jobs) {
+      if (j.status !== 'done' && j.status !== 'error') continue;
+      recent.push({ title: j.title, source: j.source ?? 'tarea', finishedAt: j.finishedAt ?? j.startedAt, result: j.status === 'error' ? 'error' : (j.result?.status ?? 'ok'), taskId: j.result?.taskId, jobId: j.id });
+    }
+    for (const r of lane.recent) {
+      if (jobById.has(r.id) || !r.finishedAt) continue;
+      recent.push({ title: r.title, source: r.source, finishedAt: r.finishedAt, result: r.outcome === 'error' ? 'error' : 'ok' });
+    }
+    recent.sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+
+    const automations = listChains(root)
+      .filter((c) => c.status === 'active' || c.status === 'paused')
+      .map((c) => {
+        const open = c.steps.find((s) => s.status !== 'done' && s.status !== 'skipped');
+        return {
+          id: c.id,
+          title: c.title,
+          status: c.status,
+          done: c.steps.filter((s) => s.status === 'done' || s.status === 'skipped').length,
+          total: c.steps.length,
+          step: open ? { title: open.title, status: open.status, note: open.note } : undefined,
+          nextCheckAt: c.nextCheckAt,
+          reason: c.reason,
+        };
+      });
+
+    const pending = listPending(root);
+
+    // App nueva en construcción: se muestra su avance por fases en lugar de producción.
+    // Verificación real en segundo plano: si el código cambió desde la última compilación.
+    this.maybeVerify(root);
+    let build = this.buildCache && Date.now() - this.buildCache.at < 15_000 ? this.buildCache.value : undefined;
+    if (!build) {
+      try {
+        build = buildProgress(root);
+      } catch {
+        build = undefined;
+      }
+      this.buildCache = { at: Date.now(), value: build };
+    }
+
+    let production = this.productionCache && Date.now() - this.productionCache.at < 60_000 ? this.productionCache.value : undefined;
+    if (!production && !build?.active) {
+      try {
+        const r = checkProduction(this.project);
+        const active = r.checks.filter((c) => c.status !== 'na');
+        production = {
+          ready: r.ready,
+          score: r.score,
+          passed: active.filter((c) => c.status === 'pass').length,
+          total: active.length,
+          failing: active.filter((c) => c.status === 'fail').slice(0, 6).map((c) => ({ id: c.id, title: c.title, fix: c.fix })),
+          checkedAt: r.generatedAt,
+        };
+        this.productionCache = { at: Date.now(), value: production };
+      } catch {
+        production = undefined;
+      }
+    }
+
+    return {
+      at: new Date().toISOString(),
+      current,
+      queue: lane.waiting.map((w) => ({ id: w.id, title: w.title, source: w.source, enqueuedAt: w.enqueuedAt, jobId: jobById.has(w.id) ? w.id : undefined })),
+      recent: recent.slice(0, 6),
+      automations,
+      proposals: { pending: pending.filter((p) => p.status === 'pending').length, approvedNotApplied: pending.filter((p) => p.status === 'approved').length },
+      production: build?.active ? undefined : production,
+      build: build?.active ? build : undefined,
+    };
+  }
+
+  async taskJobs() {
+    return listTaskJobs(this.project.root);
+  }
+
+  async taskJob(id: string) {
+    const job = getTaskJob(this.project.root, id);
+    if (!job) throw new Error('Esa tarea no existe.');
+    return job;
+  }
+
+  /** Si la IA dejó solicitudes siguientes, Guardian crea la cadena (no en tareas que ya vienen de una). */
+  private afterTask(result: TaskResult, task: string): void {
+    const auto = this.project.config.automation;
+    if (result.status === 'pending_approval' && result.proposal.followUps?.length && auto?.autoCreate !== false && !/\[cadena:/.test(task)) {
+      try {
+        createChainFromProposal(this.project, result.taskId);
+      } catch {
+        /* la tarea sigue su curso aunque no se cree la cadena */
+      }
+    }
+  }
+
+  async approve(taskId: string, note?: string) {
+    const r = decide(this.project.root, taskId, 'approved', note);
+    this.automation?.kick();
+    return r;
+  }
+
+  async reject(taskId: string, note?: string) {
+    const r = decide(this.project.root, taskId, 'rejected', note);
+    this.automation?.kick();
+    return r;
+  }
+
+  async apply(taskId: string, commit: boolean) {
+    const r = await applyProposal(this.project, taskId, { commit });
+    this.syncQuietly();
+    // Al completar un paso se revisan las cadenas en el acto (sin esperar al intervalo).
+    this.automation?.kick();
+    return r;
+  }
+
+  /** Repara enlaces de la auditoría rotos por escrituras concurrentes (nunca contenido alterado). */
+  async auditRepair() {
+    const r = new AuditLog(auditFile(this.project.root)).repair();
+    return { repaired: r.repaired, relinked: r.relinked, backup: r.backup?.split(/[\\/]/).pop() };
+  }
+
+  async auditStatus() {
+    const v = new AuditLog(auditFile(this.project.root)).verify();
+    return { ok: v.ok, entries: v.entries, brokenAt: v.brokenAt, reason: v.reason };
+  }
+
+  async rollback(taskId: string, force: boolean) {
+    const r = rollbackProposal(this.project, taskId, { force });
+    this.automation?.kick();
+    return r;
+  }
+
+  // ── Automatización: cadenas de solicitudes ───────────────────────────────
+  private automation?: { kick: () => void; stop: () => void };
+
+  /** Arranca el programador (escritorio y servidor). Revisa sin IA; la IA solo al completarse un paso. */
+  startAutomation(tickMs?: number): void {
+    if (this.automation || this.project.config.automation?.enabled === false) return;
+    this.automation = startAutomation(() => this.project, () => this.deps.provider, tickMs);
+  }
+
+  stopAutomation(): void {
+    this.automation?.stop();
+    this.automation = undefined;
+  }
+
+  async automationList() {
+    return {
+      config: this.project.config.automation,
+      chains: this.withQueue(listChains(this.project.root)),
+      ai: aiUsage(this.project),
+    };
+  }
+
+  async automationCreate(input: { fromTaskId?: string; fromProgress?: string[]; fromSkill?: string; title?: string; everyMinutes?: number }) {
+    try {
+      if (input.fromTaskId) return createChainFromProposal(this.project, input.fromTaskId, { everyMinutes: input.everyMinutes });
+      if (input.fromSkill) {
+        // Un paso por entrega, en orden; cada uno se da por hecho cuando Guardian lo encuentra en el código.
+        const sk = skillsOverview(this.project.root).skills.find((x) => x.id === input.fromSkill && x.installed);
+        if (!sk) throw new Error('Ese skill no está instalado en el proyecto.');
+        const pending = sk.steps.filter((st) => st.status !== 'hecho');
+        if (!pending.length) throw new Error(`«${sk.title}» ya está completo.`);
+        const chain = createChain(this.project, {
+          title: input.title ?? `Skill: ${sk.title}`,
+          everyMinutes: input.everyMinutes,
+          steps: pending.map((st) => ({ title: `${sk.title}: ${st.title}`, task: st.task, checks: [{ kind: 'skill-step' as const, skill: sk.id, step: st.id }] })),
+        });
+        this.automation?.kick();
+        return chain;
+      }
+      const ids = input.fromProgress ?? [];
+      const items = readProgress(this.project.root).items.filter((i) => ids.includes(i.id) && i.task && ['pending', 'in-progress', 'blocked'].includes(i.status));
+      items.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      const chain = createChain(this.project, {
+        title: input.title ?? `Siguientes pasos (${items.length})`,
+        everyMinutes: input.everyMinutes,
+        steps: items.map((i) => ({ title: i.title, task: i.task!, progressId: i.id })),
+      });
+      this.automation?.kick();
+      return chain;
+    } catch (e) {
+      if (e instanceof AutomationError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  /** Cadenas con su turno en la fila (en curso / en fila / …) y si Guardian las está revisando. */
+  private withQueue<T extends Chain>(chains: T[]) {
+    const queue = chainQueue(this.project, chains);
+    return chains.map((c) => ({ ...c, checking: isChainBusy(c.id), queue: queue.get(c.id) }));
+  }
+
+  private chainView(chain: Chain) {
+    return this.withQueue(listChains(this.project.root)).find((c) => c.id === chain.id) ?? chain;
+  }
+
+  async automationUpdate(input: { id: string; action: ChainActionDto; everyMinutes?: number }) {
+    try {
+      if (input.action === 'check-now') {
+        // La revisión sin IA tarda milisegundos; si además la IA prepara el paso (minutos), se
+        // responde enseguida con la cadena «revisando» y la pantalla sigue el avance.
+        const tick = tickChain(this.project, this.deps.provider, input.id, { force: false });
+        const quick = await Promise.race([tick.then((r) => r.chain), new Promise<undefined>((r) => setTimeout(() => r(undefined), 1500))]);
+        if (quick) return quick;
+        tick.catch((e) => console.error('[automatización]', e instanceof Error ? e.message : e));
+        return { ...getChain(this.project.root, input.id), checking: true };
+      }
+      const chain = updateChain(this.project, input.id, { action: input.action, everyMinutes: input.everyMinutes });
+      // Reanudar, saltar, cancelar o reordenar puede darle el turno a otra cadena: se revisa ya.
+      if (['resume', 'skip-step', 'auto-on', 'cancel', 'pause', 'priority-up', 'priority-down', 'priority-first'].includes(input.action)) this.automation?.kick();
+      return this.chainView(chain);
+    } catch (e) {
+      if (e instanceof AutomationError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  async automationGet(id: string) {
+    return this.chainView(getChain(this.project.root, id));
+  }
+
+  report() {
+    return buildStrategicReport(new AuditLog(auditFile(this.project.root)).readAll(), this.project.rules, this.project.policy.securityControls);
+  }
+
+  async assessProject() {
+    const assessment = assessProject(this.project);
+    this.syncQuietly(assessment);
+    return assessment;
+  }
+
+  /** Progreso del proyecto: hecho / falta (lo mantiene Guardian). */
+  async progress() {
+    return syncProgress(this.project);
+  }
+
+  async progressAdd(input: { title: string; detail?: string }) {
+    return addProgressItem(this.project, input);
+  }
+
+  async progressUpdate(input: { id: string; status?: string; note?: string }) {
+    return updateProgressItem(this.project, { id: input.id, status: input.status as ProgressStatus | undefined, note: input.note });
+  }
+
+  private syncQuietly(assessment?: ReturnType<typeof assessProject>): void {
+    try {
+      syncProgress(this.project, { assessment });
+    } catch {
+      /* el progreso no debe impedir aplicar ni diagnosticar */
+    }
+  }
+
+  async guardianVersions() {
+    const s = versionStatus(this.project.root);
+    return { ...s, versions: s.versions.map(({ version, createdAt, note, files }) => ({ version, createdAt, note, files })) };
+  }
+
+  async saveGuardianVersion(note?: string) {
+    const r = snapshotGuardian(this.project.root, { note });
+    return { version: r.version, changed: r.changed };
+  }
+
+  async historyReport() {
+    return this.report();
+  }
+
+  async historyTimeline() {
+    return buildHistoryTimeline(new AuditLog(auditFile(this.project.root)).readAll(), this.project.rules, this.project.policy.securityControls);
+  }
+
+  /** Consumo de la IA: tokens y costo por día, tipo, modelo y tarea (fechas YYYY-MM-DD, incluidas). */
+  async usageReport(range: { from?: string; to?: string } = {}) {
+    return usageReport(this.project.root, {
+      ...usageRange(range),
+      budget: this.project.config.usage?.monthlyBudgetUsd,
+      settings: costSettings(this.project, this.deps.provider),
+      prices: this.project.config.usage?.prices,
+    });
+  }
+
+  /** Estrategia de costo: modelo de trabajo, razonamiento, reintentos y topes. */
+  async costSettings() {
+    return costSettings(this.project, this.deps.provider);
+  }
+
+  async setCostSettings(update: CostSettingsUpdate) {
+    const r = updateCostSettings(this.project, update, this.deps.provider);
+    this.deps.project = r.project;
+    return r.settings;
+  }
+
+  async usageCsv(range: { from?: string; to?: string } = {}): Promise<string> {
+    return usageCsv(this.project.root, usageRange(range));
+  }
+
+  async historyMarkdown(): Promise<string> {
+    return renderReportMarkdown(this.report());
+  }
+
+  async policy() {
+    const p = this.project.policy;
+    const d = this.project.design;
+    return {
+      design: d ? { components: d.components.length, references: d.references.length } : undefined,
+      forbiddenPaths: p.forbiddenPaths,
+      approvalRequiredPaths: p.approvalRequiredPaths,
+      directives: p.directives,
+      securityControls: p.securityControls,
+      rules: this.project.rules,
+    };
+  }
+
+  async activity() {
+    return projectActivity(this.project);
+  }
+
+  async chatList() {
+    return listChats(this.project);
+  }
+
+  async chatGet(id: string) {
+    return getChat(this.project, id);
+  }
+
+  /** Chat con la IA del proyecto: mismas reglas, sin escribir archivos. */
+  async chatSend(input: ChatSendDto) {
+    return sendChat(this.project, this.deps.provider, input);
+  }
+
+  /** Aplica TAL CUAL un bloque del chat: lo convierte en propuesta sin IA y espera tu aprobación. */
+  async chatApplyBlock(input: { chatId: string; at: string; block: number }): Promise<ChatApplyResultDto> {
+    try {
+      return applyChatBlock(this.project, input) as ChatApplyResultDto;
+    } catch (e) {
+      if (e instanceof ChatApplyError) return { status: 'not_applicable', reason: e.reason, message: e.message };
+      throw e;
+    }
+  }
+
+  async chatImage(id: string, file: string) {
+    return chatImage(this.project, id, file);
+  }
+
+  async securityOptions(): Promise<SecurityOptionsDto> {
+    const o = securityOptions(this.project);
+    return { ...o, controls: o.controls.map((c) => ({ ...c, locked: LOCKED_CONTROLS.has(c.id) })) };
+  }
+
+  /** Cambia la política del proyecto, la recarga y crea una versión de Guardian. */
+  async setSecurityOptions(update: SecurityOptionsUpdateDto) {
+    const r = updateSecurityOptions(this.project, update);
+    this.deps.project = r.project;
+    return { ...(await this.securityOptions()), version: r.version };
+  }
+
+  // ── Archivos del proyecto (el escritorio los expone por IPC; no hay rutas HTTP) ──
+  async workspaceTree(dir = '') {
+    return listTree(this.project, dir);
+  }
+
+  async workspaceRead(path: string, offset?: number) {
+    return readWorkspaceFile(this.project, path, typeof offset === 'number' ? { offset } : {});
+  }
+
+  async workspaceDiagnose(path: string, content: string) {
+    return diagnose(this.project, path, content);
+  }
+
+  async workspaceWrite(path: string, content: string, expectedHash?: string) {
+    const r = writeWorkspaceFile(this.project, path, content, { expectedHash });
+    // Reglas, política o configuración editadas a mano: se recargan para que apliquen ya.
+    if (r.saved && path.startsWith('.guardian/')) {
+      this.deps.project = loadProject(this.project.root);
+      this.productionCache = undefined;
+    }
+    return r;
+  }
+
+  /** Sección «Guardian» del explorador: reglas, políticas, configuración y skills. */
+  async workspaceGuardianFiles() {
+    return guardianConfigFiles(this.project.root);
+  }
+
+  /** Nueva regla de negocio desde plantilla; devuelve la ruta para abrirla en el editor. */
+  async workspaceCreateRule(input: { title: string; id?: string; criticality?: 'low' | 'medium' | 'high' | 'critical'; paths?: string[] }) {
+    const r = createRule(this.project, input);
+    this.deps.project = loadProject(this.project.root);
+    return r;
+  }
+
+  /** Línea de una clave (resources.pid) en un archivo de configuración, para abrirlo ahí. */
+  async workspaceKeyLine(path: string, key: string) {
+    const f = readWorkspaceFile(this.project, path);
+    return yamlKeyLine(f.content, key) ?? null;
+  }
+
+  async workspaceFind(query: string) {
+    return findFiles(this.project, query);
+  }
+
+  async workspaceInspect(path: string, content: string) {
+    readWorkspaceFile(this.project, path, { offset: 0 }); // valida ruta y bloqueos sin cargar archivos grandes
+    return inspectFile(this.project, path, content);
+  }
+
+  async workspaceWriteAsset(path: string, base64: string) {
+    return writeWorkspaceAsset(this.project, path, base64);
+  }
+
+  /** Idioma de la persona: la IA responde en ese idioma. */
+  async setLanguage(lang: 'es' | 'en') {
+    return { lang: setUiLanguage(lang) };
+  }
+
+  // ── Verificación real (compilación) ────────────────────────────────────
+  private lastVerifyKick = 0;
+  private maybeVerify(root: string): void {
+    if (Date.now() - this.lastVerifyKick < 20_000 || isVerifying(root)) return;
+    let stale = false;
+    try {
+      stale = compileStatus(root).some((c) => c.stale);
+    } catch {
+      return;
+    }
+    if (!stale) return;
+    this.lastVerifyKick = Date.now();
+    void verifyProject(root, { onlyStale: true })
+      .then(() => {
+        this.buildCache = undefined;
+        this.productionCache = undefined;
+      })
+      .catch(() => undefined);
+  }
+
+  /** «Verificar ahora»: compila todas las partes (sin generar archivos) y devuelve el estado. */
+  async verifyCompile() {
+    const root = this.project.root;
+    await verifyProject(root);
+    this.buildCache = undefined;
+    this.productionCache = undefined;
+    return buildProgress(root).compile ?? { running: false, parts: [] };
+  }
+
+  // ── Rendimiento (benchmark confiable) ───────────────────────────────────
+  private bench?: { startedAt: string; progress?: { run: number; of: number; phase: string; elapsedS: number }; controller: AbortController };
+  private benchError?: string;
+
+  async benchmark() {
+    return {
+      ...benchmarkOverview(this.project.root),
+      running: this.bench ? { startedAt: this.bench.startedAt, progress: this.bench.progress } : undefined,
+      lastError: this.benchError,
+    };
+  }
+
+  /** Empieza a medir en segundo plano; la página consulta benchmark() para ver el avance. */
+  async benchmarkStart() {
+    if (this.bench) throw new Error('Ya hay un benchmark en curso.');
+    const controller = new AbortController();
+    this.bench = { startedAt: new Date().toISOString(), controller };
+    this.benchError = undefined;
+    const job = this.bench;
+    void runBenchmark(this.project, { signal: controller.signal, onProgress: (p) => (job.progress = p) })
+      .then(() => {
+        this.productionCache = undefined;
+      })
+      .catch((e: Error) => {
+        this.benchError = e.message;
+      })
+      .finally(() => {
+        if (this.bench === job) this.bench = undefined;
+      });
+    return this.benchmark();
+  }
+
+  async benchmarkCancel() {
+    this.bench?.controller.abort();
+    return this.benchmark();
+  }
+
+  async benchmarkInit(input: { url?: string } = {}) {
+    initBenchmark(this.project.root, projectSnapshot(this.project).endpoints, input.url?.trim() || undefined);
+    return this.benchmark();
+  }
+
+  async benchmarkBaseline(id: string) {
+    setBaseline(this.project.root, id);
+    this.productionCache = undefined;
+    return this.benchmark();
+  }
+
+  async benchmarkImportK6(json: string): Promise<BenchmarkResult> {
+    const r = importK6Summary(this.project, json);
+    this.productionCache = undefined;
+    return r;
+  }
+
+  // ── Pase a producción ────────────────────────────────────────────────────
+  async production() {
+    return checkProduction(this.project);
+  }
+
+  async productionPolicy() {
+    return { ...readProductionPolicy(this.project.root), catalog: PRODUCTION_CHECKS };
+  }
+
+  async setProductionPolicy(input: { disabledChecks?: string[]; enabled?: boolean; reason: string }) {
+    const r = updateProductionPolicy(this.project, input);
+    return { ...r, catalog: PRODUCTION_CHECKS };
+  }
+
+  async workspaceCreate(path: string, kind: 'file' | 'dir') {
+    return createWorkspaceEntry(this.project, path, kind === 'dir' ? 'dir' : 'file');
+  }
+
+  async workspaceRename(from: string, to: string) {
+    return renameWorkspaceEntry(this.project, String(from), String(to));
+  }
+
+  async workspaceDuplicate(path: string) {
+    return duplicateWorkspaceEntry(this.project, String(path));
+  }
+
+  async workspaceTrash(path: string) {
+    return trashWorkspaceEntry(this.project, String(path));
+  }
+
+  async workspaceEndpoints() {
+    return endpointIndex(this.project);
+  }
+
+  verifyAudit() {
+    return new AuditLog(auditFile(this.project.root)).verify();
+  }
+
+  async health() {
+    if (this.deps.database) await this.deps.database.query('SELECT 1');
+    return { ok: true, mode: this.deps.database?.mode ?? 'local', version: this.deps.version } as const;
+  }
+}

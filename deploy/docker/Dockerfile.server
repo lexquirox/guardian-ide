@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1.7
+# API de Guardian (NestJS). Imagen mínima, sin root y sin herramientas de build.
+
+FROM node:22-alpine AS build
+WORKDIR /src
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY libs/contracts/package.json libs/contracts/
+COPY libs/guardian-core/package.json libs/guardian-core/
+COPY libs/db/package.json libs/db/
+COPY apps/server/package.json apps/server/
+COPY apps/ui/package.json apps/ui/
+COPY apps/desktop/package.json apps/desktop/
+RUN npm ci --ignore-scripts -w @guardian/contracts -w @guardian/core -w @guardian/db -w @guardian/server
+COPY libs/contracts libs/contracts
+COPY libs/guardian-core libs/guardian-core
+COPY libs/db libs/db
+COPY apps/server apps/server
+RUN npm run build -w @guardian/contracts -w @guardian/core -w @guardian/db -w @guardian/server
+
+FROM node:22-alpine AS deps
+WORKDIR /app
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+COPY --from=build /src/package.json /src/package-lock.json ./
+COPY --from=build /src/libs/contracts/package.json libs/contracts/
+COPY --from=build /src/libs/guardian-core/package.json libs/guardian-core/
+COPY --from=build /src/libs/db/package.json libs/db/
+COPY --from=build /src/apps/server/package.json apps/server/
+COPY --from=build /src/apps/ui/package.json apps/ui/
+COPY --from=build /src/apps/desktop/package.json apps/desktop/
+RUN npm ci --omit=dev --ignore-scripts -w @guardian/contracts -w @guardian/core -w @guardian/db -w @guardian/server \
+ && rm -rf apps/ui apps/desktop
+
+FROM node:22-alpine AS runtime
+ENV NODE_ENV=production GUARDIAN_CONFIG=/app/config/app.config.yaml
+RUN apk add --no-cache git tini
+WORKDIR /app
+COPY --from=deps --chown=root:root /app ./
+COPY --from=build --chown=root:root /src/libs/contracts/dist libs/contracts/dist
+COPY --from=build --chown=root:root /src/libs/guardian-core/dist libs/guardian-core/dist
+COPY --from=build --chown=root:root /src/libs/db/dist libs/db/dist
+COPY --from=build --chown=root:root /src/libs/db/migrations libs/db/migrations
+COPY --from=build --chown=root:root /src/apps/server/dist apps/server/dist
+COPY --chown=root:root config/app.config.yaml config/app.config.yaml
+# El código es de root y de solo lectura; la app corre como "node".
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["node", "apps/server/dist/healthcheck.js"]
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "apps/server/dist/main.js"]

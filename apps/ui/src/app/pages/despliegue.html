@@ -1,0 +1,364 @@
+<section class="page">
+  <header class="head">
+    <div>
+      <h1>Despliegue</h1>
+      <p class="muted">Publica la web y la API en tu servidor, en la nube o en un hosting. Cada paso pide tu permiso y queda en la auditoría.</p>
+    </div>
+    @if (prod(); as p) {
+      <a class="ready" routerLink="/produccion" [class.is-ok]="p.ready">
+        <app-icon [name]="p.ready ? 'check' : 'alert'" [size]="16" />
+        Pase a producción {{ p.ready ? 'listo' : 'pendiente' }} · {{ p.score }}%
+      </a>
+    }
+  </header>
+
+  @if (!client.isDesktop) {
+    <p class="note note--bad">El despliegue se hace desde la app de escritorio: ahí están tu código, tus llaves y la compilación.</p>
+  } @else {
+    @if (error()) { <p class="note note--bad" role="alert">{{ error() }}</p> }
+    @if (info()) { <p class="note" role="status">{{ info() }}</p> }
+
+    <div class="dep">
+      <!-- Destinos -->
+      <aside class="targets" aria-label="Destinos">
+        <h2>Destinos</h2>
+        @if (targets().length) {
+          <ul>
+            @for (t of targets(); track t.id) {
+              <li>
+                <button type="button" class="target" [class.is-on]="t.id === selectedId() && !draft()" (click)="select(t.id)">
+                  <span class="target__icon"><app-icon [name]="t.kind === 'static' ? 'folder' : t.kind === 'agent' ? 'key' : t.kind === 'cloud' ? 'globe' : 'server'" [size]="16" /></span>
+                  <span class="target__text">
+                    <strong>{{ t.name }}</strong>
+                    <span class="muted">{{ kindLabel[t.kind] }} · {{ where(t) }}</span>
+                  </span>
+                  @if (t.lastRun; as r) {
+                    <span class="dot" [class]="'dot dot--' + r.status" [title]="actionLabel[r.action] + ': ' + statusLabel[r.status]"></span>
+                  }
+                </button>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="muted small">Aún no hay destinos. Elige cómo quieres publicar tu app.</p>
+        }
+        <h3>Nuevo destino</h3>
+        <div class="kinds">
+          @for (k of kinds; track k.id) {
+            <button type="button" class="kind" [class.is-on]="draft()?.kind === k.id && !draft()?.id" (click)="newTarget(k.id)">
+              <app-icon [name]="k.icon" [size]="18" />
+              <span><strong>{{ k.title }}</strong><span class="muted">{{ k.text }}</span></span>
+            </button>
+          }
+        </div>
+      </aside>
+
+      <div class="main">
+        @if (draft(); as d) {
+          <!-- Formulario -->
+          <form class="form card" (ngSubmit)="save()">
+            <header class="form__head">
+              <h2>{{ d.id ? 'Editar' : 'Nuevo' }} destino · {{ kindLabel[d.kind!] }}</h2>
+              <button type="button" class="link" (click)="draft.set(undefined)">Cancelar</button>
+            </header>
+            <div class="grid">
+              <label class="field"><span>Nombre</span><input name="name" [ngModel]="d.name" (ngModelChange)="patch({ name: $event })" required /></label>
+              @if (d.kind !== 'static') {
+                <label class="field"><span>Carpeta en el servidor</span><input name="app" [ngModel]="d.appDir" (ngModelChange)="patch({ appDir: $event })" placeholder="/srv/produccion (por defecto)" /></label>
+              }
+            </div>
+
+            @if (d.kind === 'static') {
+              <fieldset>
+                <legend>Hosting</legend>
+                <div class="grid">
+                  <label class="field"><span>Protocolo</span>
+                    <select name="proto" [ngModel]="d.protocol" (ngModelChange)="patch({ protocol: $event, port: $event === 'ftps' ? 21 : 22, auth: $event === 'ftps' ? 'contrasena' : d.auth })">
+                      <option value="sftp">SFTP (por SSH)</option>
+                      <option value="ftps">FTPS (FTP con TLS)</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>Servidor</span><input name="host" [ngModel]="d.host" (ngModelChange)="patch({ host: $event })" placeholder="ftp.tudominio.com" required /></label>
+                  <label class="field field--s"><span>Puerto</span><input name="port" type="number" [ngModel]="d.port" (ngModelChange)="patch({ port: +$event })" /></label>
+                  <label class="field"><span>Usuario</span><input name="user" [ngModel]="d.user" (ngModelChange)="patch({ user: $event })" required /></label>
+                  <label class="field"><span>Carpeta pública</span><input name="dir" [ngModel]="d.remoteDir" (ngModelChange)="patch({ remoteDir: $event })" placeholder="/public_html" /></label>
+                  <label class="field"><span>Web que se sube</span>
+                    <select name="sw" [ngModel]="d.staticWeb" (ngModelChange)="patch({ staticWeb: $event })">
+                      @for (w of layout()?.webs ?? []; track w.path) { <option [value]="w.path">{{ w.path }}</option> }
+                    </select>
+                  </label>
+                  @for (w of d.webs ?? []; track w.path) {
+                    @if (w.path === d.staticWeb) {
+                      <label class="field"><span>Dominio (para comprobar)</span><input [name]="'dom-' + w.path" [ngModel]="w.domain" (ngModelChange)="setDomain(w.path, $event)" placeholder="www.tudominio.com" /></label>
+                    }
+                  }
+                </div>
+                <p class="muted small">FTP sin cifrar no está disponible: envía la contraseña en claro.</p>
+              </fieldset>
+            } @else {
+              <fieldset>
+                <legend>Webs y dominios <span class="muted small">(sin dominio = no se publica)</span></legend>
+                @if ((d.webs ?? []).length) {
+                  <div class="grid">
+                    @for (w of d.webs ?? []; track w.path) {
+                      <label class="field"><span>{{ w.path }}</span><input [name]="'dom-' + w.path" [ngModel]="w.domain" (ngModelChange)="setDomain(w.path, $event)" placeholder="app.tudominio.com" /></label>
+                    }
+                  </div>
+                } @else {
+                  <p class="muted small">El proyecto no tiene webs en su arquitectura.</p>
+                }
+              </fieldset>
+
+              @if (layout()?.api; as api) {
+                <fieldset>
+                  <legend>API (Node con PM2 detrás de nginx)</legend>
+                  <label class="check"><input type="checkbox" name="apion" [ngModel]="d.apiOn" (ngModelChange)="patch({ apiOn: $event })" /> Desplegar la API ({{ api.path }}) y publicarla en /api/ de cada dominio</label>
+                  @if (d.apiOn && d.api; as a) {
+                    <div class="grid">
+                      <label class="field field--s"><span>Puerto interno</span><input name="apiport" type="number" [ngModel]="a.port" (ngModelChange)="patchApi({ port: +$event })" /></label>
+                      <label class="field"><span>Ruta de salud</span><input name="health" [ngModel]="a.healthPath" (ngModelChange)="patchApi({ healthPath: $event })" /></label>
+                      <label class="field field--s"><span>Instancias</span><input name="inst" type="number" min="1" max="8" [ngModel]="a.instances" (ngModelChange)="patchApi({ instances: +$event })" /></label>
+                      <label class="check"><input type="checkbox" name="mig" [ngModel]="a.migrate" (ngModelChange)="patchApi({ migrate: $event })" /> Ejecutar migraciones (npm run migrate) antes de activar</label>
+                    </div>
+                  }
+                </fieldset>
+              }
+
+              @if (d.kind === 'cloud') {
+                <fieldset>
+                  <legend>Nube</legend>
+                  <div class="grid">
+                    <label class="field"><span>Proveedor</span>
+                      <select name="prov" [ngModel]="d.cloud?.provider" (ngModelChange)="patchCloud($event === 'aws' ? { provider: 'aws', region: 'us-east-1', size: 't3.small' } : { provider: 'digitalocean', region: 'nyc3', size: 's-1vcpu-2gb' })">
+                        <option value="digitalocean">DigitalOcean</option>
+                        <option value="aws">AWS (EC2)</option>
+                      </select>
+                    </label>
+                    <label class="field"><span>Región</span><input name="reg" [ngModel]="d.cloud?.region" (ngModelChange)="patchCloud({ region: $event })" /></label>
+                    <label class="field"><span>Tamaño</span><input name="size" [ngModel]="d.cloud?.size" (ngModelChange)="patchCloud({ size: $event })" /></label>
+                    <label class="field"><span>{{ d.cloud?.provider === 'aws' ? 'Par de llaves (Key pair)' : 'Llave SSH (nombre o huella; vacío = todas)' }}</span><input name="sk" [ngModel]="d.cloud?.sshKey" (ngModelChange)="patchCloud({ sshKey: $event })" /></label>
+                    @if (d.cloud?.provider === 'aws') {
+                      <label class="field"><span>Grupo de seguridad (22, 80, 443)</span><input name="sg" [ngModel]="d.cloud?.securityGroup" (ngModelChange)="patchCloud({ securityGroup: $event })" placeholder="sg-…" /></label>
+                    }
+                    <label class="field"><span>{{ d.cloud?.provider === 'aws' ? 'ACCESS_KEY_ID:SECRET_ACCESS_KEY' : 'Token de DigitalOcean' }}{{ d.hasCloudToken ? ' · guardado' : '' }}</span><input name="tok" type="password" autocomplete="off" [ngModel]="d.cloudToken" (ngModelChange)="patch({ cloudToken: $event })" [placeholder]="d.hasCloudToken ? 'Déjalo vacío para conservarlo' : ''" /></label>
+                  </div>
+                </fieldset>
+              }
+
+              @if (d.kind === 'agent') {
+                <fieldset>
+                  <legend>Agente</legend>
+                  <div class="grid">
+                    <label class="field"><span>URL del agente (https)</span><input name="aurl" [ngModel]="d.agentUrl" (ngModelChange)="patch({ agentUrl: $event })" placeholder="https://tu-primer-dominio/__guardian (por defecto)" /></label>
+                    <label class="field"><span>Llave del agente{{ d.hasAgentKey ? ' · guardada' : '' }}</span><input name="akey" type="password" autocomplete="off" [ngModel]="d.agentKey" (ngModelChange)="patch({ agentKey: $event })" [placeholder]="d.hasAgentKey ? 'Déjalo vacío para conservarla' : 'La muestra el script de preparación al terminar'" /></label>
+                  </div>
+                </fieldset>
+              }
+            }
+
+            @if (d.kind === 'vps' || d.kind === 'static' && d.protocol === 'sftp') {
+              <fieldset>
+                <legend>Acceso SSH</legend>
+                <div class="grid">
+                  @if (d.kind === 'vps') {
+                    <label class="field"><span>Servidor o alias de ~/.ssh/config</span><input name="h" [ngModel]="d.host" (ngModelChange)="patch({ host: $event })" placeholder="203.0.113.10 o web" required /></label>
+                    <label class="field field--s"><span>Puerto</span><input name="p" type="number" [ngModel]="d.port" (ngModelChange)="patch({ port: +$event })" /></label>
+                    <label class="field"><span>Usuario (sin sudo)</span><input name="u" [ngModel]="d.user" (ngModelChange)="patch({ user: $event })" /></label>
+                  }
+                  <label class="field"><span>Autenticación</span>
+                    <select name="auth" [ngModel]="d.auth" (ngModelChange)="patch({ auth: $event })">
+                      <option value="llave">Llave SSH (recomendado)</option>
+                      <option value="agente">Agente SSH del sistema</option>
+                      <option value="contrasena">Contraseña</option>
+                    </select>
+                  </label>
+                  @if (d.auth === 'llave') {
+                    <label class="field"><span>Ruta de la llave (opcional)</span><input name="kp" [ngModel]="d.keyPath" (ngModelChange)="patch({ keyPath: $event })" placeholder="~/.ssh/id_ed25519" /></label>
+                  }
+                </div>
+              </fieldset>
+            }
+            @if (d.kind === 'cloud') {
+              <fieldset>
+                <legend>Acceso al servidor creado</legend>
+                <div class="grid">
+                  <label class="field"><span>Autenticación</span>
+                    <select name="auth" [ngModel]="d.auth" (ngModelChange)="patch({ auth: $event })">
+                      <option value="llave">Llave SSH (la que registraste en la nube)</option>
+                      <option value="agente">Agente SSH del sistema</option>
+                    </select>
+                  </label>
+                  @if (d.auth === 'llave') {
+                    <label class="field"><span>Ruta de la llave privada</span><input name="kp" [ngModel]="d.keyPath" (ngModelChange)="patch({ keyPath: $event })" placeholder="~/.ssh/id_ed25519" /></label>
+                  }
+                </div>
+              </fieldset>
+            }
+            @if (d.kind === 'vps' || d.kind === 'static' || d.kind === 'cloud') {
+              @if (d.auth !== 'agente' || d.kind === 'static' && d.protocol === 'ftps') {
+                <label class="field"><span>{{ secretLabel(d) }}{{ d.hasSecret ? ' · guardada' : '' }}</span><input name="sec" type="password" autocomplete="off" [ngModel]="d.secret" (ngModelChange)="patch({ secret: $event })" [placeholder]="d.hasSecret ? 'Déjalo vacío para conservarla' : ''" /></label>
+              }
+            }
+            @if (d.kind !== 'static') {
+              <label class="field"><span>Correo para el certificado SSL (Let's Encrypt)</span><input name="email" type="email" [ngModel]="d.email" (ngModelChange)="patch({ email: $event })" placeholder="ops@tudominio.com" /></label>
+            }
+            <p class="muted small"><app-icon name="lock" [size]="12" /> Contraseñas, llaves y tokens se guardan cifrados en el llavero del sistema. Nunca en archivos ni en el proyecto.</p>
+            <div class="row">
+              <button type="submit" class="btn btn-primary" [disabled]="busy()">Guardar destino</button>
+            </div>
+          </form>
+        } @else if (selected(); as t) {
+          <!-- Destino -->
+          <article class="card head-card">
+            <div class="head-card__title">
+              <h2>{{ t.name }}</h2>
+              <span class="pill">{{ kindLabel[t.kind] }}</span>
+              <span class="muted small">{{ where(t) }}</span>
+            </div>
+            <div class="row">
+              @if (t.kind === 'cloud' && !t.cloud?.serverId) {
+                <button type="button" class="btn btn-primary" [disabled]="busy() || running() || !t.hasCloudToken" (click)="act('createServer', t)"><app-icon name="globe" [size]="14" /> Crear servidor</button>
+              } @else {
+                <button type="button" class="btn btn-primary" [disabled]="busy() || running()" (click)="act('run', t)"><app-icon name="rocket" [size]="14" /> Desplegar</button>
+                <button type="button" class="btn" [disabled]="busy() || running()" (click)="act('test', t)"><app-icon name="refresh" [size]="14" /> Probar conexión</button>
+                @if (t.kind !== 'static') {
+                  <button type="button" class="btn" [disabled]="busy() || running()" (click)="act('rollback', t)"><app-icon name="back" [size]="14" /> Revertir</button>
+                }
+                @if (t.kind === 'cloud') {
+                  <button type="button" class="btn" [disabled]="busy()" (click)="refreshServer(t)">Actualizar servidor</button>
+                }
+              }
+              <span class="spacer"></span>
+              <button type="button" class="link" (click)="edit(t)">Editar</button>
+              <button type="button" class="link link--bad" (click)="remove(t)">Eliminar</button>
+            </div>
+            @if (t.kind === 'cloud' && t.cloud?.serverId) {
+              <p class="muted small">Servidor {{ t.cloud?.serverId }} · {{ t.cloud?.status ?? '' }} {{ t.cloud?.ip ? '· IP ' + t.cloud?.ip : '' }}. Apunta tus dominios (registro A) a esa IP.</p>
+            }
+            @if (t.kind === 'cloud' && !t.hasCloudToken) {
+              <p class="note note--bad">Falta la credencial de la nube: edita el destino y pégala.</p>
+            }
+            @if (t.kind === 'agent' && !t.hasAgentKey) {
+              <p class="note note--bad">Falta la llave del agente: prepara el servidor y pega la llave que muestra al terminar (Editar).</p>
+            }
+          </article>
+
+          <!-- Ejecución en vivo -->
+          @if (shown(); as r) {
+            <article class="card run" [class]="'card run run--' + r.status" aria-live="polite">
+              <header class="run__head">
+                <h3>{{ actionLabel[r.action] }} · {{ statusLabel[r.status] }}</h3>
+                <span class="muted small">{{ r.startedAt | date: 'd MMM, HH:mm:ss' }} · {{ elapsed(r.startedAt, r.endedAt) }}{{ r.release ? ' · versión ' + r.release : '' }}</span>
+                @if (r.status === 'running') {
+                  <button type="button" class="link link--bad" (click)="cancel()">Cancelar</button>
+                }
+              </header>
+              <ol class="rsteps">
+                @for (s of r.steps; track s.id) {
+                  <li [class]="'rstep rstep--' + s.status">
+                    <span class="rstep__dot" [class.is-spin]="s.status === 'running'"><app-icon [name]="stepIcon(s.status)" [size]="12" /></span>
+                    <span class="rstep__text">
+                      <strong>{{ s.title }}</strong>
+                      @if (s.status === 'running') { <span class="muted small">en curso · {{ elapsed(s.startedAt) }}</span> }
+                      @else if (s.startedAt && s.endedAt) { <span class="muted small">{{ elapsed(s.startedAt, s.endedAt) }}</span> }
+                      @if (s.detail) { <span class="small rstep__detail">{{ s.detail }}</span> }
+                    </span>
+                  </li>
+                }
+              </ol>
+              @if (r.error) { <p class="note note--bad">{{ r.error }}</p> }
+              @if (r.url && r.status === 'ok') { <p class="note">Publicado: <a [href]="r.url" target="_blank" rel="noopener">{{ r.url }}</a></p> }
+              <details class="log" [open]="r.status === 'running' || r.status === 'failed'">
+                <summary>Bitácora ({{ r.log.length }} líneas)</summary>
+                <pre>{{ r.log.join('\n') }}</pre>
+              </details>
+            </article>
+          }
+
+          <!-- Permisos -->
+          @if (plan(); as p) {
+            <article class="card">
+              <h3><app-icon name="shield" [size]="16" /> Permisos que necesita este destino</h3>
+              <ul class="perms">@for (x of p.permissions; track $index) { <li>{{ x }}</li> }</ul>
+              @if (p.warnings.length) {
+                <ul class="warns">@for (w of p.warnings; track $index) { <li><app-icon name="alert" [size]="12" /> {{ w }}</li> }</ul>
+              }
+            </article>
+          }
+
+          <!-- Preparación del servidor -->
+          @if (t.kind !== 'static' && script(); as s) {
+            <article class="card">
+              <h3><app-icon name="terminal" [size]="16" /> Preparar el servidor (una vez)</h3>
+              @if (t.kind === 'cloud') {
+                <p class="muted small">Al crear el servidor, este script se ejecuta solo (cloud-init). No tienes que hacer nada más que apuntar tus dominios a su IP.</p>
+              } @else {
+                <ol class="howto">
+                  <li>Descarga o copia el script y revísalo: instala nginx, Node 22, PM2, firewall y SSL, y crea el usuario «{{ t.user ?? 'deploy' }}» <strong>sin sudo</strong>.</li>
+                  <li>Súbelo y ejecútalo como administrador (Guardian no lo hace por ti):
+                    <code class="cmd">{{ sshCmd(t) }}</code>
+                    <button type="button" class="link" (click)="copy(sshCmd(t))">Copiar comando</button>
+                  </li>
+                  @if (t.kind === 'agent') {
+                    <li>Al terminar, el script muestra la <strong>llave del agente</strong>: pégala en el destino (Editar). Queda cifrada en el llavero.</li>
+                  } @else {
+                    <li>Pulsa «Probar conexión». La primera vez Guardian guarda la huella del servidor.</li>
+                  }
+                  @if (t.api) { <li>Escribe las variables de producción de la API en <code>{{ t.appDir }}/shared/api.env</code> en el servidor (permisos 600).</li> }
+                </ol>
+              }
+              <div class="row">
+                <button type="button" class="btn" (click)="saveScript(t)"><app-icon name="save" [size]="14" /> Guardar {{ s.filename }}</button>
+                <button type="button" class="btn" (click)="copyScript()"><app-icon name="copy" [size]="14" /> Copiar script</button>
+                <button type="button" class="link" (click)="showScript.set(!showScript())">{{ showScript() ? 'Ocultar' : 'Ver' }} el script</button>
+              </div>
+              @if (showScript()) { <pre class="script">{{ s.script }}</pre> }
+            </article>
+          }
+
+          <!-- Plan -->
+          @if (plan(); as p) {
+            <article class="card">
+              <h3><app-icon name="flag" [size]="16" /> Qué hace «Desplegar»</h3>
+              <ol class="plan">
+                @for (s of p.steps; track s.id; let i = $index) {
+                  <li>
+                    <span class="plan__n">{{ i + 1 }}</span>
+                    <div>
+                      <strong>{{ s.title }}</strong> <span class="where" [class]="'where where--' + s.where">{{ s.where === 'local' ? 'tu computadora' : s.where }}</span>
+                      <p class="muted small">{{ s.detail }}</p>
+                      @if (s.commands?.length) { <code class="cmd">{{ s.commands!.join('\n') }}</code> }
+                    </div>
+                  </li>
+                }
+              </ol>
+            </article>
+          }
+
+          <!-- Historial -->
+          @if (history().length) {
+            <article class="card">
+              <h3><app-icon name="history" [size]="16" /> Historial</h3>
+              <ul class="hist">
+                @for (r of history(); track r.id) {
+                  <li>
+                    <span class="dot" [class]="'dot dot--' + r.status"></span>
+                    <span>{{ actionLabel[r.action] }} · {{ statusLabel[r.status] }}</span>
+                    <span class="muted small">{{ r.startedAt | date: 'd MMM, HH:mm' }}{{ r.release ? ' · ' + r.release : '' }}</span>
+                    @if (r.error) { <span class="small hist__err">{{ r.error }}</span> }
+                  </li>
+                }
+              </ul>
+            </article>
+          }
+        } @else {
+          <article class="card empty">
+            <app-icon name="rocket" [size]="28" />
+            <h2>Publica tu app</h2>
+            <p class="muted">Elige un tipo de destino a la izquierda. Guardian compila en tu computadora, sube solo lo necesario (sin .env ni código fuente), activa la versión y vuelve a la anterior si la API no responde.</p>
+          </article>
+        }
+      </div>
+    </div>
+  }
+</section>

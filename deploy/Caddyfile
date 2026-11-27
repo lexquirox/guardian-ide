@@ -1,0 +1,80 @@
+# Reglas SSL/TLS y cabeceras de seguridad. Dominios por variables de entorno:
+#   GUARDIAN_WEB_DOMAIN=ide.tudominio.com  GUARDIAN_API_DOMAIN=api.tudominio.com  ACME_EMAIL=tu@correo.com
+#
+# Modo A (por defecto): certificados automáticos de Let's Encrypt.
+# Modo B (Cloudflare en modo "Full (strict)"): usa el certificado de origen de Cloudflare.
+#   Descomenta la línea "tls /certs/..." de (tls_rules) y monta los archivos en /certs.
+
+{
+	email {$ACME_EMAIL}
+	servers {
+		protocols h1 h2 h3
+		# Solo confiar en X-Forwarded-For de Cloudflare (lista en deploy/cloudflare-ips.txt)
+		trusted_proxies static private_ranges
+	}
+}
+
+(tls_rules) {
+	tls {
+		protocols tls1.2 tls1.3
+		# Modo B — Cloudflare Origin Certificate:
+		# tls /certs/origin.pem /certs/origin.key
+	}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+		-X-Powered-By
+	}
+}
+
+# ── PWA ──────────────────────────────────────────────────────────────────
+{$GUARDIAN_WEB_DOMAIN} {
+	import tls_rules
+	import security_headers
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://{$GUARDIAN_API_DOMAIN}; frame-src http://localhost:* https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+
+	encode zstd gzip
+	root * /srv/pwa
+
+	@hashed path_regexp \.[0-9A-Za-z_-]{8,}\.(js|css|woff2)$
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@sw path /ngsw-worker.js /ngsw.json /safety-worker.js /worker-basic.min.js /index.html /manifest.webmanifest
+	header @sw Cache-Control "no-cache"
+
+	try_files {path} /index.html
+	file_server
+}
+
+# ── API ──────────────────────────────────────────────────────────────────
+{$GUARDIAN_API_DOMAIN} {
+	import tls_rules
+	import security_headers
+
+	request_body {
+		max_size 2MB
+	}
+	# Solo /api: todo lo demás no existe
+	@notapi not path /api/*
+	respond @notapi 404
+
+	reverse_proxy server:3000 {
+		header_up Host {host}
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 120s
+		}
+	}
+}
+
+# Cualquier otro host (o acceso por IP) se corta sin respuesta.
+:80, :443 {
+	abort
+}

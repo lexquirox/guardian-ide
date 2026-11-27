@@ -1,0 +1,112 @@
+<header class="head">
+  <span class="ico"><app-icon name="shield" [size]="18" /></span>
+  <div class="head__text">
+    <h2>Auditoría de seguridad <span class="by">skill de Cloudflare</span></h2>
+    <p class="muted">Claude Code ejecuta en tu computadora el skill <a href="https://github.com/cloudflare/security-audit-skill" target="_blank" rel="noopener">security-audit</a> de Cloudflare: reconocimiento, búsqueda guiada por cobertura, validación independiente de cada candidato y reporte. Busca vulnerabilidades reales con su recorrido en el código; las buenas prácticas sin impacto las revisan Adecuación y los controles de Guardian.</p>
+  </div>
+</header>
+
+<ul class="limits">
+  <li><app-icon name="eye" [size]="14" /> Solo lee el proyecto; escribe sus resultados fuera de él</li>
+  <li><app-icon name="lock" [size]="14" /> Sin red y sin ejecutar código del proyecto (lo que lo requiera queda «por validar»)</li>
+  <li><app-icon name="clock" [size]="14" /> De minutos a horas; usa tu plan de Claude</li>
+</ul>
+
+@if (error()) { <p class="note note--bad" role="alert">{{ error() }}</p> }
+
+@if (status(); as s) {
+  @if (s.running) {
+    <section class="live" aria-live="polite">
+      <div class="live__head">
+        <span class="spin" aria-hidden="true"></span>
+        <strong>Auditando ({{ s.profile === 'deep' ? 'profunda' : s.profile === 'standard' ? 'estándar' : 'rápida' }}) · {{ elapsed() }}</strong>
+        <span class="muted">{{ s.agents ?? 0 }} agente(s) · {{ s.tools ?? 0 }} paso(s)</span>
+        <button type="button" class="mini mini--danger" (click)="cancel()">Cancelar</button>
+      </div>
+      <ol class="phases">
+        @for (p of s.phases ?? []; track p.id) { <li [class.is-done]="p.done"><app-icon [name]="p.done ? 'check' : 'clock'" [size]="12" /> {{ p.title }}</li> }
+      </ol>
+      @if (s.lastAction) { <p class="muted mono">{{ s.lastAction }}</p> }
+    </section>
+  } @else {
+    <div class="start">
+      <div class="profiles" role="radiogroup" aria-label="Perfil">
+        @for (p of profiles; track p.id) {
+          <button type="button" role="radio" class="profile" [class.is-on]="profile() === p.id" [attr.aria-checked]="profile() === p.id" (click)="profile.set(p.id)">
+            <strong>{{ p.label }}</strong><span class="muted">{{ p.hint }}</span>
+          </button>
+        }
+      </div>
+      <button type="button" class="btn btn-primary" (click)="start()"><app-icon name="play" [size]="16" /> Iniciar auditoría</button>
+    </div>
+    @if (s.error) { <p class="note note--bad">Última ejecución: {{ s.error }}</p> }
+    @if (s.targetChanged?.length) { <p class="note note--bad">Durante la auditoría cambiaron archivos del proyecto: {{ s.targetChanged!.slice(0, 5).join(', ') }}. Revisa el Historial y los cambios en git.</p> }
+  }
+}
+
+@if (run(); as r) {
+  <section class="result">
+    <div class="result__head">
+      <label class="run">
+        <span class="muted">Ejecución</span>
+        <select (change)="pickRun($any($event.target).value)" aria-label="Ejecución">
+          @for (x of runs(); track x.id) { <option [value]="x.id" [selected]="x.id === r.id">{{ x.id }} · {{ statusLabel(x) }} · {{ x.updatedAt.slice(0, 16).replace('T', ' ') }}</option> }
+        </select>
+      </label>
+      <span class="badge" [class.badge-success]="r.status === 'complete'" [class.badge-warn]="r.status !== 'complete'">{{ statusLabel(r) }}{{ r.incompleteReason ? ': ' + r.incompleteReason : '' }}</span>
+      @if (r.coverage.total) { <span class="muted">Cobertura: {{ r.coverage.byStatus['covered'] ?? 0 }}/{{ r.coverage.total }} unidades</span> }
+    </div>
+    <div class="sev">
+      @for (s of sevs; track s) { <span class="sev__item" [attr.data-sev]="s"><strong>{{ r.counts.bySeverity[s] }}</strong> {{ sevLabel[s] }}</span> }
+    </div>
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" [class.is-on]="tab() === 'confirmados'" (click)="tab.set('confirmados')">Confirmados <span class="muted">{{ r.counts.confirmed }}</span></button>
+      <button type="button" role="tab" [class.is-on]="tab() === 'validar'" (click)="tab.set('validar')">Por validar <span class="muted">{{ r.counts.needsValidation }}</span></button>
+      <button type="button" role="tab" [class.is-on]="tab() === 'descartados'" (click)="tab.set('descartados')">Descartados <span class="muted">{{ r.counts.rejected }}</span></button>
+      @if (r.report) { <button type="button" role="tab" [class.is-on]="tab() === 'reporte'" (click)="tab.set('reporte')">Reporte</button> }
+    </nav>
+    @switch (tab()) {
+      @case ('confirmados') {
+        @for (f of confirmed(); track f.fingerprint) {
+          <article class="f" [attr.data-sev]="f.severity">
+            <button type="button" class="f__row" (click)="toggle(f.fingerprint)" [attr.aria-expanded]="open() === f.fingerprint">
+              <span class="pill" [attr.data-sev]="f.severity">{{ f.severity ? sevLabel[f.severity] : '—' }}</span>
+              <strong>{{ f.title }}</strong>
+            </button>
+            @if (open() === f.fingerprint) {
+              <div class="f__body">
+                <p>{{ f.description }}</p>
+                @if (f.rootCause) { <p><strong>Causa raíz:</strong> {{ f.rootCause }}</p> }
+                <ol class="trace">@for (t of f.trace; track $index) { <li><span class="muted">{{ t.kind }}</span> <button type="button" class="link mono" (click)="openFile(t.file)">{{ t.file }}:{{ t.line }}</button> — {{ t.description }}</li> }</ol>
+                @if (f.remediation) { <p><strong>Corrección:</strong> {{ f.remediation }}</p> }
+                <button type="button" class="mini mini--primary" (click)="fix(f)"><app-icon name="spark" [size]="12" /> Corregir con Guardian</button>
+              </div>
+            }
+          </article>
+        } @empty { <p class="muted empty">Sin vulnerabilidades confirmadas en esta ejecución.</p> }
+      }
+      @case ('validar') {
+        @for (f of pending(); track f.fingerprint) {
+          <article class="f">
+            <button type="button" class="f__row" (click)="toggle(f.fingerprint)"><span class="pill">Por validar</span><strong>{{ f.title }}</strong></button>
+            @if (open() === f.fingerprint) {
+              <div class="f__body">
+                <p>{{ f.description }}</p>
+                @if (f.blockers?.length) { <p><strong>Qué falta saber:</strong></p><ul>@for (b of f.blockers!; track $index) { <li>{{ b }}</li> }</ul> }
+                @if (f.validationPlan) { <p><strong>Cómo validarlo:</strong></p><pre>{{ f.validationPlan }}</pre> }
+              </div>
+            }
+          </article>
+        } @empty { <p class="muted empty">Nada pendiente de validar.</p> }
+      }
+      @case ('descartados') {
+        @for (f of rejected(); track f.fingerprint) {
+          <article class="f"><div class="f__row"><span class="pill pill--ok">Descartado</span><strong>{{ f.title }}</strong></div><p class="muted f__reason">{{ f.reason }}</p></article>
+        } @empty { <p class="muted empty">Ningún candidato descartado.</p> }
+      }
+      @case ('reporte') { <div class="report"><app-md [text]="r.report!" /></div> }
+    }
+  </section>
+} @else if (!status().running) {
+  <p class="muted empty">Todavía no hay auditorías de este proyecto.</p>
+}

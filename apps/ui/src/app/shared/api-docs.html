@@ -1,0 +1,126 @@
+<section class="intro card-soft">
+  <div class="intro__head">
+    <div>
+      <h2>{{ doc().info.title }} <span class="ver">v{{ doc().info.version }}</span></h2>
+      <p class="muted">OpenAPI 3.1 generado leyendo el código de la API{{ meta() ? ' · ' + ops().length + ' operación(es)' : '' }}.</p>
+    </div>
+    <div class="intro__actions">
+      <button type="button" class="btn" (click)="copy(json(doc()))"><app-icon name="copy" [size]="16" /> {{ copied() ? 'Copiado' : 'Copiar OpenAPI' }}</button>
+      <button type="button" class="btn btn-primary" (click)="download()"><app-icon name="save" [size]="16" /> openapi.json</button>
+    </div>
+  </div>
+
+  <h3>Cómo conectarse</h3>
+  <div class="connect">
+    <label class="field">
+      <span>Servidor</span>
+      <select [ngModel]="server()" (ngModelChange)="server.set(+$event)">
+        @for (s of servers(); track s.url; let i = $index) { <option [value]="i">{{ s.description }} — {{ s.url }}</option> }
+      </select>
+    </label>
+    <ul class="schemes">
+      @for (s of schemes(); track s[0]) {
+        <li><strong>{{ schemeLabel(s[0]) }}</strong><span class="muted">{{ s[1].description }}</span>
+          @if (s[1].in === 'header' || s[1].in === 'cookie') { <code>{{ s[1].in === 'header' ? 'Cabecera' : 'Cookie' }}: {{ s[1].name }}</code> }
+        </li>
+      }
+    </ul>
+    <div class="code">
+      <div class="code__bar"><span>Ejemplo</span><button type="button" class="link" (click)="copy(curl())">Copiar</button></div>
+      <pre>{{ curl() }}</pre>
+    </div>
+  </div>
+  @if (meta(); as m) {
+    @if (m.dtoMissing) { <p class="note">{{ m.dtoMissing }} operación(es) reciben un cuerpo sin DTO legible: declara un DTO con class-validator o zod para que se documente y se valide.</p> }
+  }
+</section>
+
+<div class="toolbar">
+  <label class="search"><app-icon name="search" [size]="16" /><input type="search" placeholder="Buscar ruta, método o módulo" [ngModel]="filter()" (ngModelChange)="filter.set($event)" aria-label="Buscar en la API" /></label>
+</div>
+
+@for (g of groups(); track g.tag) {
+  <section class="group">
+    <h3 class="group__title">{{ g.tag }} <span class="muted">{{ g.ops.length }}</span></h3>
+    @for (o of g.ops; track o.key) {
+      <article class="op" [class.is-open]="openOp() === o.key" [attr.data-method]="o.method">
+        <button type="button" class="op__row" (click)="toggle(o)" [attr.aria-expanded]="openOp() === o.key">
+          <span class="method">{{ o.method }}</span>
+          <code class="op__path">{{ o.path }}</code>
+          @if (o.secured) { <app-icon name="lock" [size]="14" class="op__lock" /> }
+          @if (o.tested === false) { <span class="badge badge-warn">sin prueba</span> }
+          <app-icon name="chevron" [size]="16" class="op__chev" />
+        </button>
+        @if (openOp() === o.key) {
+          <div class="op__body">
+            <p class="muted">
+              {{ o.secured ? 'Requiere: ' + o.security.map(schemeLabel).join(' o ') : 'Pública (sin autenticación)' }}
+              @if (o.source) { · <button type="button" class="link" (click)="openFile.emit(o.source)">{{ o.source }}</button> }
+            </p>
+            @if (o.params.length) {
+              <h4>Parámetros</h4>
+              <table class="tbl">
+                <tbody>
+                  @for (p of o.params; track p.name + p.in) {
+                    <tr><td><code>{{ p.name }}</code>@if (p.required) { <span class="req">*</span> }</td><td class="muted">{{ p.in === 'path' ? 'ruta' : p.in === 'query' ? 'consulta' : p.in }}</td><td>{{ typeOf(p.schema) }}@if (p.schema?.enum) { <span class="muted"> · {{ p.schema!.enum!.join(', ') }}</span> }</td></tr>
+                  }
+                </tbody>
+              </table>
+            }
+            @if (o.body) {
+              <h4>Cuerpo (JSON)</h4>
+              @if (fields(o.body).length) {
+                <table class="tbl">
+                  <tbody>
+                    @for (f of fields(o.body); track f.name) {
+                      <tr><td><code>{{ f.name }}</code>@if (f.required) { <span class="req">*</span> }</td><td>{{ f.type }}</td><td class="muted">{{ f.rules }}</td></tr>
+                    }
+                  </tbody>
+                </table>
+              } @else { <p class="muted">{{ resolve(o.body)?.description ?? 'Objeto JSON' }}</p> }
+            }
+            <h4>Respuestas</h4>
+            <ul class="resp">
+              @for (r of o.responses; track r.code) { <li><span class="code-badge" [attr.data-ok]="r.code.startsWith('2')">{{ r.code }}</span> {{ r.description }}</li> }
+            </ul>
+
+            <div class="try">
+              <h4>Probar</h4>
+              @if (!canTry) {
+                <p class="muted">Disponible en la app de escritorio, contra tu API local.</p>
+              } @else {
+                <label class="field"><span>Ruta</span><input [ngModel]="tryPath()" (ngModelChange)="tryPath.set($event)" spellcheck="false" /></label>
+                <label class="field"><span>Cabeceras (una por línea; las que tengan &lt;…&gt; se omiten)</span><textarea rows="2" [ngModel]="tryHeaders()" (ngModelChange)="tryHeaders.set($event)" spellcheck="false"></textarea></label>
+                @if (o.body) { <label class="field"><span>Cuerpo</span><textarea rows="6" [ngModel]="tryBody()" (ngModelChange)="tryBody.set($event)" spellcheck="false"></textarea></label> }
+                <button type="button" class="btn btn-primary" [disabled]="trying()" (click)="send(o)"><app-icon name="play" [size]="16" /> {{ trying() ? 'Enviando…' : 'Enviar a la API local' }}</button>
+                @if (tryError()) { <p class="note note--bad">{{ tryError() }}</p> }
+                @if (tryResult(); as r) {
+                  <div class="code">
+                    <div class="code__bar"><span class="code-badge" [attr.data-ok]="r.status < 400">{{ r.status }}</span><span class="muted">{{ r.ms }} ms</span></div>
+                    <pre>{{ pretty(r.body) || '(sin contenido)' }}</pre>
+                  </div>
+                }
+              }
+            </div>
+          </div>
+        }
+      </article>
+    }
+  </section>
+} @empty {
+  <p class="muted empty">{{ filter() ? 'Nada coincide con la búsqueda.' : 'Todavía no hay endpoints en la API.' }}</p>
+}
+
+<section class="group card-soft">
+  <h3 class="group__title">Webhooks <span class="muted">{{ webhooks().length }} evento(s)</span></h3>
+  @if (webhooks().length) {
+    <div class="chips">@for (w of webhooks(); track w) { <code class="chip">{{ w }}</code> }</div>
+  } @else {
+    <p class="muted">La app aún no publica eventos. El skill «API e integraciones» agrega suscripciones, firma, reintentos y el catálogo WEBHOOK_EVENTS.</p>
+  }
+  <p class="muted">Cada entrega llega por POST con <code>X-Webhook-Id</code> y <code>X-Webhook-Signature: t=…,v1=…</code>. Verifícala así antes de procesarla:</p>
+  <div class="code">
+    <div class="code__bar"><span>Node.js / TypeScript</span><button type="button" class="link" (click)="copy(verifySnippet)">Copiar</button></div>
+    <pre>{{ verifySnippet }}</pre>
+  </div>
+</section>

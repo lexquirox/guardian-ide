@@ -1,0 +1,43 @@
+{
+  "name": "@guardian/desktop",
+  "version": "0.2.6",
+  "private": true,
+  "description": "Guardian IDE para escritorio (macOS, Windows, Linux)",
+  "license": "SEE LICENSE IN LICENSE",
+  "main": "dist/main.js",
+  "type": "module",
+  "author": {
+    "name": "Alexander Quiroz",
+    "url": "https://alexanderquiroz.com"
+  },
+  "homepage": "https://guardian.info-mat.com",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.preload.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.preload.json --noEmit",
+    "start": "npm run libs && npm run ui && npm run build && electron .",
+    "package:mac": "npm run libs && npm run ui && npm run build && electron-builder --mac --publish never",
+    "package:win": "npm run libs && npm run ui && npm run build && electron-builder --win --publish never",
+    "package:linux": "npm run libs && npm run ui && npm run build && electron-builder --linux --publish never",
+    "ui": "npm run build:desktop -w @guardian/ui --prefix ../..",
+    "libs": "npm run build:libs --prefix ../.. && npm run build -w @guardian/server --prefix ../.."
+  },
+  "dependencies": {
+    "@guardian/contracts": "0.1.0",
+    "@guardian/core": "0.1.0",
+    "@guardian/db": "0.1.0",
+    "@guardian/server": "0.1.0",
+    "basic-ftp": "^6.2.6",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/ssh2": "^1.15.6",
+    "electron": "45.4.1",
+    "electron-builder": "^26.0.0",
+    "typescript": "^5.7.0"
+  }
+}

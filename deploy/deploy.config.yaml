@@ -1,0 +1,26 @@
+# Destinos de despliegue. Sin secretos: SSH usa tu ssh-agent y las claves
+# FTP/SFTP se leen del Keychain (servicio "guardian").
+
+docker:
+  # Usuario y servidor SSH (clave en ssh-agent, nunca contraseña)
+  host: deploy@vps.tudominio.com
+  path: /opt/guardian
+  keepReleases: 5
+  env:
+    GUARDIAN_WEB_DOMAIN: ide.tudominio.com
+    GUARDIAN_API_DOMAIN: api.tudominio.com
+    ACME_EMAIL: yo@tudominio.com
+    GUARDIAN_PROJECT_DIR: /srv/guardian/project
+  # Se verifica después de desplegar; si falla, rollback automático.
+  healthUrl: https://api.tudominio.com/api/health
+  sslCheck: [ide.tudominio.com, api.tudominio.com]
+
+# PWA estática en hosting compartido (cPanel, etc.)
+static:
+  protocol: sftp          # sftp | ftps  (FTP sin cifrar está prohibido)
+  host: ftp.tudominio.com
+  port: 22
+  user: deploy
+  remotePath: /public_html/ide
+  # Clave en el Keychain: security add-generic-password -s guardian -a deploy/static_password -w
+  passwordRef: vault://deploy/static_password

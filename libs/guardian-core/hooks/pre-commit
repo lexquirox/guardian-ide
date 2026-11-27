@@ -1,0 +1,8 @@
+#!/bin/sh
+# Instalar en un proyecto:  cp hooks/pre-commit <proyecto>/.git/hooks/pre-commit && chmod +x <proyecto>/.git/hooks/pre-commit
+# Bloquea el commit si hay secretos, archivos prohibidos o patrones inseguros.
+guardian check-staged --project "$(git rev-parse --show-toplevel)" || exit 1
+# Segunda barrera recomendada:
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --redact || exit 1
+fi

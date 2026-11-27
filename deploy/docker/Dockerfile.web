@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1.7
+# PWA + reverse proxy con TLS (Caddy). Sirve ide.tudominio.com y api.tudominio.com.
+
+FROM node:22-alpine AS build
+WORKDIR /src
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY libs/contracts/package.json libs/contracts/
+COPY libs/guardian-core/package.json libs/guardian-core/
+COPY libs/db/package.json libs/db/
+COPY apps/server/package.json apps/server/
+COPY apps/ui/package.json apps/ui/
+COPY apps/desktop/package.json apps/desktop/
+RUN npm ci --ignore-scripts -w @guardian/contracts -w @guardian/ui
+COPY libs/contracts libs/contracts
+COPY apps/ui apps/ui
+COPY scripts/design-tokens.mjs scripts/business-templates.mjs scripts/
+COPY .guardian/design/design.yaml .guardian/design/design.yaml
+COPY .guardian/templates .guardian/templates
+RUN npm run build -w @guardian/contracts && npm run build -w @guardian/ui
+
+FROM caddy:2-alpine
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /src/apps/ui/dist/pwa /srv/pwa

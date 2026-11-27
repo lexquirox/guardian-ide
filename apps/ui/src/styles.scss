@@ -1,0 +1,88 @@
+@use './styles/tokens';
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--color-surface-alt);
+  color: var(--color-text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--font-base);
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1 { font-size: var(--font-xl); margin: 0 0 var(--space-4); }
+h2 { font-size: var(--font-lg); margin: 0 0 var(--space-3); }
+p { margin: 0 0 var(--space-3); }
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--font-base);
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-standard);
+  text-decoration: none;
+}
+.btn:active { transform: scale(0.97); }
+.btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.btn-primary { background: var(--color-primary); color: var(--color-primary-contrast); border-color: var(--color-primary); }
+.btn-danger { color: var(--color-danger); }
+.btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+
+.muted { color: var(--color-text-muted); font-size: var(--font-sm); }
+.stack { display: grid; gap: var(--space-3); }
+.badge {
+  display: inline-block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-alt);
+  font-size: var(--font-xs);
+}
+.badge-danger { color: var(--color-danger); }
+.badge-success { color: var(--color-success); }
+.badge-info { background: var(--color-info-soft); color: var(--color-info); }
+.badge-warn { color: var(--color-warning); }
+
+/* Una carga que falló: el motivo y cómo reintentar (en lugar de una vista rota o vacía). */
+.load-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--color-danger); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-danger); font-size: var(--font-sm); }
+.load-error__retry { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+
+input, textarea, select {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-base);
+}
+label { display: grid; gap: var(--space-1); font-size: var(--font-sm); }
+
+// Transiciones entre pantallas (referencia: .guardian/design/transitions/pantallas.md)
+::view-transition-old(root) {
+  animation: screen-out var(--dur-fast) var(--ease-exit) both;
+}
+::view-transition-new(root) {
+  animation: screen-in var(--dur-base) var(--ease-emphasized) both;
+}
+@keyframes screen-in { from { opacity: 0; transform: translateX(24px); } }
+@keyframes screen-out { to { opacity: 0; } }

@@ -1,0 +1,186 @@
+<div class="db">
+  <aside class="conns" aria-label="Conexiones">
+    <h3>Conexiones</h3>
+    <ul>
+      @for (c of conns(); track c.id) {
+        <li>
+          <button type="button" class="conn" [class.is-on]="c.id === sel()" (click)="pick(c.id)">
+            <app-icon [name]="c.kind === 'ssh' ? 'globe' : 'server'" [size]="16" />
+            <span class="conn__text"><strong>{{ c.name }}</strong><span class="muted">{{ c.kind === 'ssh' ? (c.ssh?.host + ' · SSH') : c.fromProject ? 'DATABASE_URL del proyecto' : c.host + ':' + c.port }}</span></span>
+            <span class="pill" [class.pill--rw]="c.allowWrite">{{ c.allowWrite ? 'cambios' : 'lectura' }}</span>
+          </button>
+        </li>
+      } @empty {
+        <li class="muted">Sin conexiones. Agrega la de tu computadora o la de un servidor.</li>
+      }
+    </ul>
+    <div class="conns__add">
+      <button type="button" class="btn" (click)="newConn('local')"><app-icon name="plus" [size]="14" /> Local</button>
+      <button type="button" class="btn" (click)="newConn('ssh')"><app-icon name="plus" [size]="14" /> Externa (SSH)</button>
+    </div>
+    @if (conn(); as c) {
+      <div class="conns__act">
+        <button type="button" class="link" (click)="test()">Probar</button>
+        <button type="button" class="link" (click)="editConn()">Editar</button>
+        <button type="button" class="link link--bad" (click)="removeConn()">Quitar</button>
+      </div>
+    }
+    <p class="muted small">Las contraseñas y llaves se guardan cifradas en el sistema (Llavero), nunca en archivos del proyecto.</p>
+  </aside>
+
+  <section class="main">
+    @if (error()) { <p class="note note--bad" role="alert">{{ error() }}</p> }
+    @if (status()) { <p class="note" role="status">{{ status() }}</p> }
+
+    @if (draft(); as d) {
+      <form class="form" (ngSubmit)="saveConn()">
+        <h3>{{ d.id ? 'Editar conexión' : d.kind === 'ssh' ? 'Conexión externa por SSH' : 'Conexión local' }}</h3>
+        <label class="field"><span>Nombre</span><input name="name" [ngModel]="d.name" (ngModelChange)="patch({ name: $event })" required /></label>
+        @if (d.kind === 'local') {
+          <label class="check"><input type="checkbox" name="fp" [ngModel]="d.fromProject" (ngModelChange)="patch({ fromProject: $event })" /> Usar la DATABASE_URL del proyecto (.guardian/secrets.map → Llavero)</label>
+        }
+        @if (d.kind === 'ssh') {
+          <fieldset>
+            <legend>Túnel SSH</legend>
+            <div class="grid">
+              <label class="field"><span>Servidor o alias de ~/.ssh/config</span><input name="sh" [ngModel]="d.ssh?.host" (ngModelChange)="patchSsh({ host: $event })" placeholder="web o 192.168.1.20" required /></label>
+              <label class="field field--s"><span>Puerto</span><input name="sp" type="number" [ngModel]="d.ssh?.port" (ngModelChange)="patchSsh({ port: +$event })" /></label>
+              <label class="field"><span>Usuario SSH</span><input name="su" [ngModel]="d.ssh?.user" (ngModelChange)="patchSsh({ user: $event })" placeholder="del alias si lo dejas vacío" /></label>
+              <label class="field"><span>Autenticación</span>
+                <select name="sa" [ngModel]="d.ssh?.auth" (ngModelChange)="patchSsh({ auth: $event })">
+                  <option value="llave">Llave SSH</option>
+                  <option value="agente">Agente SSH</option>
+                  <option value="contrasena">Contraseña</option>
+                </select>
+              </label>
+              @if (d.ssh?.auth === 'llave') {
+                <label class="field"><span>Ruta de la llave (opcional)</span><input name="sk" [ngModel]="d.ssh?.keyPath" (ngModelChange)="patchSsh({ keyPath: $event })" placeholder="~/.ssh/id_ed25519" /></label>
+              }
+              @if (d.ssh?.auth !== 'agente') {
+                <label class="field"><span>{{ d.ssh?.auth === 'contrasena' ? 'Contraseña SSH' : 'Frase de la llave (si tiene)' }}{{ d.hasSshSecret ? ' · guardada' : '' }}</span><input name="ss" type="password" autocomplete="off" [ngModel]="d.sshSecret" (ngModelChange)="patch({ sshSecret: $event })" [placeholder]="d.hasSshSecret ? 'Déjalo vacío para conservarla' : ''" /></label>
+              }
+            </div>
+            <p class="muted small">La primera conexión guarda la huella del servidor; si cambia, Guardian no se conecta.</p>
+          </fieldset>
+        }
+        @if (!(d.kind === 'local' && d.fromProject)) {
+          <fieldset>
+            <legend>Base de datos {{ d.kind === 'ssh' ? '(vista desde el servidor)' : '' }}</legend>
+            <div class="grid">
+              <label class="field"><span>Servidor</span><input name="h" [ngModel]="d.host" (ngModelChange)="patch({ host: $event })" required /></label>
+              <label class="field field--s"><span>Puerto</span><input name="p" type="number" [ngModel]="d.port" (ngModelChange)="patch({ port: +$event })" /></label>
+              <label class="field"><span>Base de datos</span><input name="db" [ngModel]="d.database" (ngModelChange)="patch({ database: $event })" required /></label>
+              <label class="field"><span>Usuario</span><input name="u" [ngModel]="d.user" (ngModelChange)="patch({ user: $event })" required /></label>
+              <label class="field"><span>Contraseña{{ d.hasPassword ? ' · guardada' : '' }}</span><input name="pw" type="password" autocomplete="off" [ngModel]="d.password" (ngModelChange)="patch({ password: $event })" [placeholder]="d.hasPassword ? 'Déjalo vacío para conservarla' : ''" /></label>
+              <label class="check"><input type="checkbox" name="ssl" [ngModel]="d.ssl" (ngModelChange)="patch({ ssl: $event })" /> TLS (verifica el certificado)</label>
+            </div>
+          </fieldset>
+        }
+        <label class="check"><input type="checkbox" name="rw" [ngModel]="d.allowWrite" (ngModelChange)="patch({ allowWrite: $event })" /> Permitir cambios (cada cambio pide tu confirmación y queda en la auditoría)</label>
+        <div class="row">
+          <button type="submit" class="btn btn-primary" [disabled]="busy()">Guardar</button>
+          <button type="button" class="btn" (click)="draft.set(undefined)">Cancelar</button>
+        </div>
+      </form>
+    } @else if (conn()) {
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" [class.is-on]="view() === 'tablas'" (click)="view.set('tablas')">Tablas <span class="muted">{{ tables().length }}</span></button>
+        <button type="button" role="tab" [class.is-on]="view() === 'sql'" (click)="view.set('sql')">SQL</button>
+        <button type="button" role="tab" [class.is-on]="view() === 'diagrama'" (click)="view.set('diagrama')">Diagrama</button>
+        @if (busy()) { <span class="spin" aria-label="Cargando"></span> }
+      </div>
+
+      @switch (view()) {
+        @case ('tablas') {
+          <div class="tables">
+            <ul class="tlist">
+              @for (t of tables(); track t.schema + t.name) {
+                <li><button type="button" [class.is-on]="table()?.name === t.name && table()?.schema === t.schema" (click)="openTable(t)">
+                  <span>{{ t.schema === 'public' ? '' : t.schema + '.' }}{{ t.name }}</span><span class="muted">{{ t.rows }} · {{ t.size }}</span>
+                </button></li>
+              } @empty { <li class="muted">La base no tiene tablas todavía.</li> }
+            </ul>
+            @if (table(); as t) {
+              <div class="grid-wrap">
+                <div class="gridbar">
+                  <select [ngModel]="filterCol()" (ngModelChange)="filterCol.set($event)" aria-label="Columna a filtrar">
+                    @for (c of colsOf(t); track c.name) { <option [value]="c.name">{{ c.name }}</option> }
+                  </select>
+                  <input type="search" placeholder="Filtrar…" [ngModel]="filterVal()" (ngModelChange)="filterVal.set($event)" (keyup.enter)="openTable(t)" aria-label="Filtro" />
+                  <button type="button" class="btn" (click)="openTable(t)">Filtrar</button>
+                  @if (conn()?.allowWrite) { <button type="button" class="btn" (click)="newRow()"><app-icon name="plus" [size]="14" /> Fila</button> }
+                  @if (rows(); as r) {
+                    <span class="muted pager">{{ r.total ? r.offset + 1 : 0 }}–{{ r.offset + r.rows.length }} de {{ r.total }}</span>
+                    <button type="button" class="btn" [disabled]="r.offset === 0" (click)="page(-1)" aria-label="Anterior">‹</button>
+                    <button type="button" class="btn" [disabled]="r.offset + r.limit >= r.total" (click)="page(1)" aria-label="Siguiente">›</button>
+                  }
+                </div>
+                @if (rows(); as r) {
+                  <div class="scroll">
+                    <table class="dgrid">
+                      <thead><tr>@for (c of r.columns; track c) {
+                        <th><button type="button" (click)="sort(c)">{{ c }}@if (r.pk.includes(c)) { <span class="pk">PK</span> }@if (order().col === c) { {{ order().dir === 'asc' ? '▲' : '▼' }} }</button></th>
+                      }</tr></thead>
+                      <tbody>
+                        @for (row of r.rows; track $index) {
+                          <tr (click)="conn()?.allowWrite && editRow(row)" [class.is-click]="conn()?.allowWrite">
+                            @for (c of r.columns; track c) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                  @if (!conn()?.allowWrite) { <p class="muted small">Solo lectura. Para editar filas, habilita «Permitir cambios» en la conexión.</p> }
+                }
+                @if (edit(); as e) {
+                  <form class="edit" (ngSubmit)="saveRow()">
+                    <h4>{{ e.mode === 'insert' ? 'Nueva fila' : 'Editar fila' }}</h4>
+                    <div class="grid">
+                      @for (c of colsOf(t); track c.name) {
+                        @if (e.mode === 'update' || !c.default) {
+                          <label class="field"><span>{{ c.name }} <span class="muted">{{ c.type }}{{ c.nullable ? '' : ' · obligatorio' }}</span></span>
+                            <input [name]="c.name" [ngModel]="e.values[c.name]" (ngModelChange)="setVal(c.name, $event)" [readonly]="e.mode === 'update' && c.pk" />
+                          </label>
+                        }
+                      }
+                    </div>
+                    <div class="row">
+                      <button type="submit" class="btn btn-primary" [disabled]="busy()">{{ e.mode === 'insert' ? 'Crear' : 'Guardar' }}</button>
+                      @if (e.mode === 'update') { <button type="button" class="btn btn-danger" (click)="deleteRow()">Eliminar fila</button> }
+                      <button type="button" class="btn" (click)="edit.set(undefined)">Cerrar</button>
+                    </div>
+                  </form>
+                }
+              </div>
+            }
+          </div>
+        }
+        @case ('sql') {
+          <div class="sql">
+            <textarea rows="6" [ngModel]="sql()" (ngModelChange)="sql.set($event)" spellcheck="false" aria-label="SQL"></textarea>
+            <div class="row">
+              <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="query(false)"><app-icon name="play" [size]="14" /> Consultar (solo lectura)</button>
+              @if (conn()?.allowWrite) { <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="query(true)">Ejecutar cambio…</button> }
+            </div>
+            @if (result(); as r) {
+              <p class="muted small">{{ r.command }} · {{ r.rowCount }} fila(s) · {{ r.ms }} ms{{ r.truncated ? ' · se muestran las primeras 1000' : '' }}</p>
+              @if (r.columns.length) {
+                <div class="scroll">
+                  <table class="dgrid">
+                    <thead><tr>@for (c of r.columns; track c) { <th>{{ c }}</th> }</tr></thead>
+                    <tbody>@for (row of r.rows; track $index) { <tr>@for (c of r.columns; track c) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }</tr> }</tbody>
+                  </table>
+                </div>
+              }
+            }
+          </div>
+        }
+        @case ('diagrama') {
+          @if (er().length) { <app-er-diagram [tables]="er()" /> } @else { <p class="muted">Sin tablas.</p> }
+        }
+      }
+    } @else {
+      <p class="muted empty">Elige o agrega una conexión.</p>
+    }
+  </section>
+</div>

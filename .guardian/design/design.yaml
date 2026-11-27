@@ -1,0 +1,238 @@
+# Sistema de diseño. Guardian lo envía a la IA y bloquea lo que no siga estas reglas.
+# Deja tus ejemplos (imágenes .png/.jpg/.webp/.gif, textos .md, código .html/.scss/.ts)
+# en las carpetas: cards/, headers/, slideshow/, transitions/, buttons/,
+# button-animations/, mobile-nav/, flows/, selection/ y shared/ (aplica a todo).
+
+rules:
+  - "No inventes estilos: cada componente debe seguir una referencia de su carpeta."
+  - "Mobile first: diseña primero para 390px de ancho y luego amplía."
+  - "Áreas táctiles de al menos 44x44px."
+  - "Respeta prefers-reduced-motion: sin animaciones si el usuario lo pide."
+
+tokens:
+  colors:
+    primary: "#4F46E5"
+    primary-contrast: "#FFFFFF"
+    surface: "#FFFFFF"
+    surface-alt: "#F5F5F7"
+    text: "#111827"
+    text-muted: "#6B7280"
+    border: "#E5E7EB"
+    danger: "#DC2626"
+    success: "#16A34A"
+    primary-soft: "#EEF2FF"
+    primary-strong: "#3730A3"
+    info: "#1D4ED8"
+    info-soft: "#DBEAFE"
+    accent: "#6D28D9"
+    accent-soft: "#EDE9FE"
+    shadow-primary: "rgba(79, 70, 229, 0.28)"
+    shadow-soft: "rgba(17, 24, 39, 0.08)"
+    navy: "#1E1B4B"
+    warning: "#F59E0B"
+    warning-soft: "#FEF3C7"
+    success-soft: "#DCFCE7"
+    # Texto fuerte sobre superficies (igual a navy en claro; claro en temas oscuros)
+    ink: "#1E1B4B"
+    # Resplandor radial de fondo (chat y Nueva), estilo "¿Por dónde empezamos?"
+    glow: "rgba(59, 130, 246, 0.20)"
+    glow-soft: "rgba(99, 102, 241, 0.10)"
+  fontSizes:
+    xs: "12px"
+    sm: "14px"
+    base: "16px"
+    lg: "18px"
+    xl: "24px"
+    2xl: "32px"
+    3xl: "40px"
+  radii:
+    sm: "8px"
+    md: "14px"
+    lg: "22px"
+    xl: "28px"
+    full: "999px"
+  spacing:
+    1: "4px"
+    2: "8px"
+    3: "12px"
+    4: "16px"
+    6: "24px"
+    8: "32px"
+  durations:
+    fast: "120ms"
+    base: "220ms"
+    slow: "360ms"
+  easings:
+    standard: "cubic-bezier(0.2, 0, 0, 1)"
+    emphasized: "cubic-bezier(0.3, 0, 0, 1.2)"
+    exit: "cubic-bezier(0.4, 0, 1, 1)"
+
+# Archivos donde se definen los tokens (exentos de los bloqueos)
+tokenFiles:
+  - "**/styles/tokens.scss"
+  - "**/styles/tokens.css"
+  # Generador de paletas del asistente de diseño (colores sugeridos y derivados).
+  - "**/contracts/src/design-tokens.ts"
+
+enforce:
+  colorsOnlyFromTokens: true
+  fontSizesOnlyFromTokens: true
+  motionOnlyFromTokens: true
+  requireReferenceForComponents: true
+
+components:
+  - kind: card
+    title: Card
+    folder: cards
+    detect: ['class="[^"]*\bcard\b', '\.card\b\s*\{', '<app-card\b', 'selector:\s*[''"]app-[a-z-]*card']
+    keywords: [card, tarjeta]
+    rules: ["Imagen arriba, título y acción; sombra suave solo en hover."]
+  - kind: header
+    title: Header
+    folder: headers
+    detect: ['<header\b', '<app-header\b', 'selector:\s*[''"]app-[a-z-]*header']
+    keywords: [header, encabezado, cabecera]
+  - kind: slideshow
+    title: Slideshow / carrusel
+    folder: slideshow
+    detect: ['slideshow|carousel|carrusel|swiper|slider']
+    keywords: [slideshow, carrusel, carousel, slider]
+  - kind: transition
+    title: Transición entre pantallas
+    folder: transitions
+    detect: ['view-transition|withViewTransitions|routeAnimations|@angular/animations']
+    keywords: [transición, transicion, transition, navegación animada]
+  - kind: button
+    title: Botón
+    folder: buttons
+    detect: ['<button\b', 'class="[^"]*\bbtn\b', '\.btn\b\s*\{']
+    keywords: [botón, boton, button]
+  - kind: button-animation
+    title: Animación de botón
+    folder: button-animations
+    detect: ['\.btn[^{]*:(hover|active|focus-visible)[^{]*\{[^}]*(transition|animation|transform)', 'button[^{]*:(hover|active)[^{]*\{[^}]*(transition|animation|transform)']
+    keywords: [animación de botón, hover, ripple]
+  - kind: selection-card
+    title: Tarjeta de selección (bienvenida)
+    folder: selection
+    detect: ['class="[^"]*\bchoice\b', '\.choice\b\s*\{']
+    keywords: [bienvenida, selección, seleccion, onboarding, elegir]
+    rules: ["Tarjetas grandes centradas; la seleccionada se rellena con el color primario y sombra de color."]
+  - kind: composer
+    title: Caja de composición para la IA
+    folder: composer
+    detect: ['class="[^"]*\bcomposer\b']
+    keywords: [composer, prompt, nueva tarea, plantilla]
+  - kind: dashboard
+    title: Panel de dashboard
+    folder: dashboard
+    detect: ['class="[^"]*\bdash-[a-z]+']
+    keywords: [dashboard, inicio, resumen, estadísticas, estadisticas]
+  - kind: editor
+    title: Editor, explorador e inspector de endpoints
+    folder: editor
+    detect: ['app-code-editor|class="[^"]*\binspector\b', 'class="[^"]*\bmethod--']
+    keywords: [editor, explorador, archivos, inspector, endpoint, petición, peticion]
+    rules: ["Métodos HTTP con color propio en monoespaciada; sub-pestañas en píldora; JSON con claves violeta y strings verdes."]
+  - kind: mobile-nav
+    title: Menú inferior de la app
+    folder: mobile-nav
+    detect: ['bottom-nav|tab-bar|app-bottom-nav']
+    keywords: [menú, menu, navegación inferior, tab bar, bottom]
+
+# Temas de la interfaz. "claro" usa los tokens de arriba; los demás sobrescriben colores.
+# El selector de Ajustes ofrece todos + "Sistema" (sigue al sistema operativo con darkTheme).
+defaultTheme: claro
+darkTheme: oscuro
+themes:
+  claro:
+    label: Claro
+    scheme: light
+  oscuro:
+    label: Oscuro
+    scheme: dark
+    colors:
+      primary: "#6366F1"
+      primary-contrast: "#FFFFFF"
+      surface: "#14161D"
+      surface-alt: "#0D0F14"
+      text: "#E5E7EB"
+      text-muted: "#9CA3AF"
+      border: "#2A2F3A"
+      danger: "#F87171"
+      success: "#22C55E"
+      primary-soft: "#1E1B4B"
+      primary-strong: "#C7D2FE"
+      info: "#60A5FA"
+      info-soft: "#172554"
+      accent: "#A78BFA"
+      accent-soft: "#2E1065"
+      shadow-primary: "rgba(99, 102, 241, 0.35)"
+      shadow-soft: "rgba(0, 0, 0, 0.45)"
+      navy: "#1E1B4B"
+      warning: "#FBBF24"
+      warning-soft: "#422006"
+      success-soft: "#052E16"
+      ink: "#E0E7FF"
+      # Resplandor radial de fondo (chat y Nueva), estilo "¿Por dónde empezamos?"
+      glow: "rgba(37, 99, 235, 0.55)"
+      glow-soft: "rgba(56, 189, 248, 0.12)"
+  medianoche:
+    label: Medianoche
+    scheme: dark
+    colors:
+      primary: "#6366F1"
+      primary-contrast: "#FFFFFF"
+      surface: "#111833"
+      surface-alt: "#0A1024"
+      text: "#E6E9F5"
+      text-muted: "#98A2C3"
+      border: "#25305A"
+      danger: "#F87171"
+      success: "#34D399"
+      primary-soft: "#1C2350"
+      primary-strong: "#A5B4FC"
+      info: "#7DD3FC"
+      info-soft: "#0C2A4A"
+      accent: "#C084FC"
+      accent-soft: "#2A1650"
+      shadow-primary: "rgba(99, 102, 241, 0.35)"
+      shadow-soft: "rgba(0, 0, 0, 0.5)"
+      navy: "#0A1024"
+      warning: "#FBBF24"
+      warning-soft: "#3B2A06"
+      success-soft: "#06301F"
+      ink: "#E6E9F5"
+      # Resplandor radial de fondo (chat y Nueva), estilo "¿Por dónde empezamos?"
+      glow: "rgba(37, 99, 235, 0.55)"
+      glow-soft: "rgba(56, 189, 248, 0.12)"
+  alto-contraste:
+    label: Alto contraste
+    scheme: light
+    colors:
+      primary: "#3730A3"
+      text: "#000000"
+      text-muted: "#1F2937"
+      border: "#111827"
+      surface-alt: "#FFFFFF"
+      danger: "#B91C1C"
+      success: "#15803D"
+      ink: "#000000"
+      # Resplandor radial de fondo (chat y Nueva), estilo "¿Por dónde empezamos?"
+      glow: "rgba(0, 0, 0, 0)"
+      glow-soft: "rgba(0, 0, 0, 0)"
+
+# Menú inferior flotante tipo Instagram (lo usa la app en móvil). Referencia: mobile-nav/flotante-instagram.md
+navigation:
+  style: floating
+  showLabels: false
+  items:
+    - { id: home, label: Inicio, icon: home, route: /inicio }
+    - { id: proposals, label: Propuestas, icon: inbox, route: /propuestas }
+    - { id: new, label: Nueva, icon: plus, route: /nueva, emphasized: true }
+    - { id: history, label: Historial, icon: history, route: /historial }
+    - { id: settings, label: Ajustes, icon: settings, route: /ajustes }
+
+previews:
+  mobile: { width: 390, height: 844, label: "iPhone 15" }
+  web: { width: 1440, height: 900 }

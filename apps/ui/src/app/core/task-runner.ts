@@ -1,0 +1,92 @@
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import type { TaskJobDto, TaskRequestDto } from '@guardian/contracts';
+import { GuardianClient } from './guardian-client';
+
+/**
+ * Tareas de la IA en segundo plano. Vive fuera de las pantallas: si cambias de
+ * sección, la tarea sigue en Guardian y aquí se sigue su progreso.
+ */
+@Injectable({ providedIn: 'root' })
+export class TaskRunner {
+  private readonly client = inject(GuardianClient);
+  readonly jobs = signal<TaskJobDto[]>([]);
+  /** Tarea que se muestra en Nueva (la última que enviaste o la que abriste). */
+  readonly current = signal<string | undefined>(undefined);
+  /** En marcha ahora (como mucho una: la IA trabaja de a una). */
+  readonly running = computed(() => this.jobs().filter((j) => j.status === 'running'));
+  /** Esperando turno en la cola de la IA. */
+  readonly queued = computed(() => this.jobs().filter((j) => j.status === 'queued').sort((a, b) => (a.position ?? 99) - (b.position ?? 99)));
+  /** En marcha o en cola. */
+  readonly active = computed(() => [...this.running(), ...this.queued()]);
+  readonly currentJob = computed(() => this.jobs().find((j) => j.id === this.current()));
+  /** Encargo de cada tarea (para editarlo o reintentarlo). */
+  private readonly tasks = new Map<string, string>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    effect(() => {
+      this.client.projectVersion();
+      if (!this.client.connected()) return;
+      untracked(() => {
+        this.current.set(undefined);
+        void this.refresh();
+      });
+    });
+  }
+
+  taskOf(id: string): string | undefined {
+    return this.tasks.get(id);
+  }
+
+  async start(req: TaskRequestDto): Promise<TaskJobDto> {
+    const job = await this.client.taskStart(req);
+    this.tasks.set(job.id, req.task);
+    this.jobs.update((list) => [job, ...list.filter((j) => j.id !== job.id)]);
+    this.current.set(job.id);
+    this.schedule(400);
+    return job;
+  }
+
+  /** Quita de la cola una tarea que aún no empezó. */
+  async cancel(id: string): Promise<void> {
+    const job = await this.client.taskCancel(id);
+    this.jobs.update((list) => list.map((j) => (j.id === id ? { ...job, status: 'error', error: 'La quitaste de la cola antes de empezar.' } : j)));
+    void this.refresh();
+  }
+
+  open(id: string): void {
+    this.current.set(id);
+  }
+
+  clearCurrent(): void {
+    this.current.set(undefined);
+  }
+
+  async refresh(): Promise<void> {
+    try {
+      const list = await this.client.taskJobs();
+      this.jobs.set(list);
+      if (list.some(isActive)) this.schedule(1000);
+    } catch {
+      /* sin conexión: se reintenta en la próxima acción */
+    }
+  }
+
+  private schedule(ms: number): void {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.poll(), ms);
+  }
+
+  /** Solo consulta las que siguen en marcha (barato: lee memoria/disco, sin IA). */
+  private async poll(): Promise<void> {
+    const active = this.jobs().filter(isActive);
+    if (!active.length) return;
+    const fresh = await Promise.all(active.map((j) => this.client.taskJob(j.id).catch(() => j)));
+    this.jobs.update((list) => list.map((j) => fresh.find((f) => f.id === j.id) ?? j));
+    if (fresh.some(isActive)) this.schedule(1000);
+  }
+}
+
+function isActive(j: TaskJobDto): boolean {
+  return j.status === 'running' || j.status === 'queued';
+}

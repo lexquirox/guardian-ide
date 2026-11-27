@@ -1,0 +1,426 @@
+# Política de seguridad. La aplican el gateway (cambios de la IA)
+# y el pre-commit (cambios tuyos). Las regex van entre comillas simples.
+
+# La IA nunca ve ni escribe estos archivos.
+forbiddenPaths:
+  - ".env"
+  - ".env.*"
+  - "*.pem"
+  - "*.key"
+  - "*.p12"
+  - "id_rsa*"
+  - "id_ed25519*"
+  - "**/.ssh/**"
+  - "**/secrets/**"
+  - ".guardian/audit/**"
+  - ".guardian/pending/**"
+  - ".guardian/policies/**"
+  - ".guardian/backups/**"
+  - ".guardian/versions/**"
+  - ".guardian/reports/**"
+  - ".guardian/chat/**"
+  - ".guardian/design/**"
+
+# Cambios aquí exigen aprobación reforzada y análisis de riesgos.
+approvalRequiredPaths:
+  - "src/auth/**"
+  - "src/payments/**"
+  - "**/migrations/**"
+  - "Dockerfile"
+  - ".github/workflows/**"
+
+# Patrones peligrosos generales (los específicos están en securityControls).
+blockedCodePatterns:
+  - id: eval
+    pattern: '\beval\s*\('
+    message: "eval() permite ejecutar código arbitrario."
+  - id: new-function
+    pattern: '\bnew\s+Function\s*\('
+    message: "new Function() equivale a eval."
+  - id: tls-off
+    pattern: 'rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED'
+    message: "No se permite desactivar la verificación TLS."
+  - id: weak-hash
+    pattern: 'createHash\(\s*[''"](md5|sha1)[''"]'
+    message: "md5/sha1 no son aptos para seguridad."
+  - id: shell-exec
+    # Solo child_process (exec importado o cp./childProcess.exec), no métodos .exec() de SQL.
+    pattern: '(?:^|[^.\w]|\b(?:cp|child_?[pP]rocess)\.)exec(Sync)?\s*\(\s*`'
+    message: "exec con template string permite inyección de comandos; usa execFile con argumentos."
+
+directives:
+  - "Los errores no deben exponer stack traces, rutas internas ni datos de otros usuarios."
+  - "Verifica la firma de todo webhook entrante antes de procesarlo."
+  - "Registra eventos de seguridad (login, cambios de permisos, rechazos) sin incluir secretos ni datos sensibles."
+
+# ───────────────────────────────────────────────────────────────────────
+# Catálogo de controles: Guardian los revisa SIEMPRE.
+#  - always: aplica a todo archivo de código.
+#  - triggers: si el código coincide, el control se "detecta" y la IA no
+#    puede marcarlo como no-aplica.
+#  - forbid: patrones prohibidos en cualquier archivo de código.
+#  - requireWhenTriggered: lo que el archivo DEBE contener si se detecta.
+# ───────────────────────────────────────────────────────────────────────
+securityControls:
+  - id: SEC-INPUT
+    title: Validación de entradas
+    always: true
+    requirements:
+      - "Toda entrada externa (body, query, params, headers, webhooks, archivos) se valida con un esquema estricto (class-validator con whitelist + forbidNonWhitelisted, zod, etc.)."
+      - "Rechaza campos desconocidos y limita longitudes y rangos."
+
+  - id: SEC-XSS
+    title: Protección contra XSS
+    triggers:
+      - 'innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|bypassSecurityTrust|v-html|document\.write|res\.send\('
+    requirements:
+      - "Nunca insertes HTML sin sanitizar; en Angular usa el sanitizador por defecto y evita bypassSecurityTrust*."
+      - "Escapa toda salida que venga del usuario; no construyas HTML con interpolación."
+      - "Configura Content-Security-Policy sin 'unsafe-inline' ni 'unsafe-eval'."
+    forbid:
+      - pattern: '\.(innerHTML|outerHTML)\s*='
+        message: "Asignación directa de HTML (usa textContent o sanitiza)."
+      - pattern: 'insertAdjacentHTML\s*\('
+        message: "insertAdjacentHTML inserta HTML sin sanitizar."
+      - pattern: 'dangerouslySetInnerHTML'
+        message: "dangerouslySetInnerHTML no está permitido."
+      - pattern: 'bypassSecurityTrust(Html|Script|Style|Url|ResourceUrl)\s*\('
+        message: "bypassSecurityTrust* desactiva la protección de Angular."
+      - pattern: 'document\.write\s*\('
+        message: "document.write no está permitido."
+      - pattern: '\bv-html\s*='
+        message: "v-html inserta HTML sin sanitizar."
+      - pattern: 'res\.send\(\s*`[^`]*\$\{'
+        message: "Respuesta HTML construida con interpolación (XSS reflejado)."
+
+  - id: SEC-COOKIE
+    title: Cookies y sesiones seguras
+    triggers:
+      - 'res\.cookie\(|\.setCookie\(|[''"]Set-Cookie[''"]|\bsession\(\s*\{|cookieSession\('
+    requirements:
+      - "Cookies de sesión con httpOnly: true, secure: true y sameSite 'strict' o 'lax'; usa el prefijo __Host- cuando sea posible."
+      - "Expiración corta y rotación del identificador de sesión al iniciar sesión o cambiar privilegios."
+      - "Nunca guardes tokens de sesión o JWT en localStorage/sessionStorage."
+    requireWhenTriggered:
+      - pattern: 'httpOnly\s*:\s*true'
+        message: "La cookie debe tener httpOnly: true."
+      - pattern: 'secure\s*:\s*(?!false)\S'
+        message: "La cookie debe tener secure: true (solo HTTPS)."
+      - pattern: 'sameSite\s*:\s*[''"]?(strict|lax)'
+        message: "La cookie debe tener sameSite 'strict' o 'lax'."
+    forbid:
+      - pattern: 'document\.cookie\s*='
+        message: "No escribas cookies desde el navegador; las cookies de sesión las emite el servidor con httpOnly."
+      - pattern: 'httpOnly\s*:\s*false'
+        message: "httpOnly: false expone la cookie a JavaScript (robo por XSS)."
+      - pattern: 'secure\s*:\s*false'
+        message: "secure: false permite enviar la cookie por HTTP."
+      - pattern: 'sameSite\s*:\s*[''"]none[''"]'
+        message: "sameSite 'none' expone la cookie a peticiones de otros sitios."
+      - pattern: '(localStorage|sessionStorage)\.setItem\(\s*[''"`][^''"`]*(token|jwt|session)'
+        message: "Tokens en localStorage/sessionStorage se pueden robar con XSS; usa cookie httpOnly."
+
+  - id: SEC-CSRF
+    title: Protección contra CSRF
+    triggers:
+      - '@(Post|Put|Patch|Delete)\(|\b(app|router|fastify|server)\.(post|put|patch|delete)\('
+    requirements:
+      - "Si la autenticación usa cookies, las mutaciones requieren token CSRF (double-submit o sincronizado) o SameSite=strict más verificación de Origin."
+      - "Ninguna operación que cambie estado se expone por GET."
+
+  - id: SEC-DDOS
+    title: Protección contra abuso y DDoS
+    triggers:
+      - '@Controller\(|@(Get|Post|Put|Patch|Delete)\(|\b(app|router|fastify|server)\.(get|post|put|patch|delete|route|all)\('
+    requirements:
+      - "Rate-limit global y más estricto en login, registro, recuperación de contraseña, pagos y búsquedas (@nestjs/throttler, express-rate-limit o @fastify/rate-limit)."
+      - "Límite de tamaño del body y de archivos; paginación con máximo fijo (Math.min(valor, MAX))."
+      - "Timeouts en llamadas externas y consultas a BD; nada de consultas sin límite."
+      - "En el borde: reglas de Rate Limiting/WAF y protección de bots en Cloudflare para endpoints públicos."
+      - "Evita regex construidas con datos del usuario (ReDoS)."
+    forbid:
+      - pattern: 'limit\s*:\s*[''"]\d{3,}\s*mb[''"]'
+        message: "Límite de body excesivo (100mb o más)."
+      - pattern: 'new RegExp\(\s*(req|request|ctx\.request)\.(body|query|params)'
+        message: "Regex construida con datos del usuario (ReDoS)."
+      - pattern: '\b(take|limit)\s*:\s*(Number\(|parseInt\(|\+)?\s*(req\.)?(query|dto|params)\.\w+\s*\)?\s*[,}\n]'
+        message: "Paginación sin máximo: usa Math.min(valor, MAX)."
+
+  - id: SEC-HEADERS
+    title: Cabeceras de seguridad HTTP
+    triggers:
+      - 'NestFactory\.create\(|\bexpress\(\s*\)|\bFastify\(|\bfastify\(\s*\{'
+    requirements:
+      - "Usa helmet (@fastify/helmet en Fastify): CSP, HSTS, X-Frame-Options/frame-ancestors, X-Content-Type-Options, Referrer-Policy."
+      - "Oculta X-Powered-By y no expongas versiones del servidor."
+    requireWhenTriggered:
+      - pattern: 'helmet'
+        message: "La app debe registrar helmet (CSP, HSTS, X-Frame-Options, nosniff)."
+
+  - id: SEC-CORS
+    title: CORS restringido
+    triggers:
+      - 'enableCors\(|\bcors\(|@fastify/cors'
+    requirements:
+      - "Lista explícita de orígenes permitidos por entorno; nunca '*' con credenciales."
+    requireWhenTriggered:
+      - pattern: 'origin\s*:'
+        message: "Define una lista explícita de orígenes permitidos (origin: [...])."
+    forbid:
+      - pattern: 'origin\s*:\s*[''"]\*[''"]'
+        message: "CORS abierto a cualquier origen."
+      - pattern: 'origin\s*:\s*true'
+        message: "origin: true refleja cualquier origen."
+
+  - id: SEC-AUTHZ
+    title: Autenticación y autorización por recurso
+    triggers:
+      - '@Controller\('
+    requirements:
+      - "Todo endpoint está protegido por defecto; las rutas abiertas se marcan explícitamente con @Public()."
+      - "Verifica que el usuario es dueño del recurso o tiene el rol requerido (evita IDOR/BOLA)."
+    requireWhenTriggered:
+      - pattern: '@UseGuards\(|@Public\(\)|guardian:\s*global-guard'
+        message: "Controller sin @UseGuards ni @Public(). Si usas un guard global, agrega el comentario // guardian: global-guard."
+
+  - id: SEC-SQLI
+    title: Inyección SQL / NoSQL
+    triggers:
+      - '\b(query|execute|raw|createQueryBuilder)\s*\(|\$queryRaw|\$executeRaw'
+    requirements:
+      - "Usa consultas parametrizadas u ORM; nunca concatenes ni interpoles valores del usuario."
+      - "En NoSQL, valida tipos para evitar operadores inyectados ($ne, $gt)."
+    forbid:
+      - pattern: '\b(query|execute|raw)\s*\(\s*`[^`]*\$\{'
+        message: "SQL con interpolación de strings: usa parámetros."
+      - pattern: '\.exec\(\s*`[^`]*\$\{'
+        message: "SQL ejecutado con interpolación: usa parámetros ($1, $2…)."
+      - pattern: '\$(queryRaw|executeRaw)Unsafe\s*\('
+        message: "$queryRawUnsafe/$executeRawUnsafe permiten inyección."
+      - pattern: '\b(query|execute)\s*\(\s*[''"][^''"]*[''"]\s*\+'
+        message: "SQL construido con concatenación."
+
+  - id: SEC-SSRF
+    title: Peticiones salientes (SSRF)
+    triggers:
+      - '\bfetch\(|\baxios\.|\bhttps?\.request\(|\bgot\('
+    requirements:
+      - "Las URLs salientes vienen de una lista permitida; bloquea IPs privadas, localhost y metadata (169.254.169.254)."
+      - "Timeouts en toda petición saliente."
+    forbid:
+      - pattern: '(fetch|axios\.(get|post|request)|got)\(\s*(req|request)\.(body|query|params)'
+        message: "URL saliente controlada por el usuario (SSRF)."
+
+  - id: SEC-UPLOAD
+    title: Subida de archivos
+    triggers:
+      - 'multer\(|FileInterceptor\(|FilesInterceptor\(|@fastify/multipart'
+    requirements:
+      - "Límite de tamaño, tipo validado por contenido (magic bytes), nombre aleatorio y almacenamiento fuera del webroot."
+    requireWhenTriggered:
+      - pattern: 'fileSize|limits\s*:'
+        message: "La subida de archivos debe definir límites de tamaño."
+
+  - id: SEC-ERRORS
+    title: Manejo de errores y logs
+    always: true
+    requirements:
+      - "Respuestas de error genéricas al cliente; el detalle va solo al log interno."
+      - "Nunca registres contraseñas, tokens ni datos sensibles."
+    forbid:
+      - pattern: '\.(send|json)\([^)]*\.stack'
+        message: "No devuelvas stack traces al cliente."
+      - pattern: 'console\.(log|info|debug)\([^)]*\b(password|token|secret|apiKey)\b'
+        message: "No registres secretos en logs."
+
+  - id: SEC-SECRETS
+    title: Manejo de secretos
+    always: true
+    requirements:
+      - "Sin secretos en código ni en archivos .env; usa referencias vault:// y 'guardian run'."
+
+  - id: SEC-TLS
+    title: SSL/TLS obligatorio
+    triggers:
+      - 'https?://|\btls\b|\bssl\b|minVersion|createServer\(|\bfetch\(|\baxios\b'
+    requirements:
+      - "Toda comunicación externa usa HTTPS/TLS 1.2+ (ideal TLS 1.3); http:// solo para localhost en desarrollo."
+      - "Nunca desactives la verificación de certificados ni bajes la versión mínima de TLS."
+      - "HSTS de al menos un año con includeSubDomains; con Cloudflare, modo SSL Full (strict) y certificado de origen."
+      - "Conexiones a bases de datos remotas con TLS verificado."
+    forbid:
+      - pattern: '[''"`]http://(?!localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[^''"`\s]+'
+        message: "URL sin TLS (http://) fuera de localhost: usa https://."
+      - pattern: 'minVersion\s*:\s*[''"]TLSv1(\.1)?[''"]|secureProtocol\s*:\s*[''"]TLSv1_|SSLv3'
+        message: "Versión de TLS insegura (mínimo TLSv1.2)."
+      - pattern: 'ssl\s*:\s*\{\s*rejectUnauthorized\s*:\s*false|sslmode=(disable|allow|prefer)'
+        message: "Conexión a base de datos sin TLS verificado."
+
+  # ── Controles ampliados (pueden apagarse por proyecto en Ajustes → Seguridad) ──
+  - id: SEC-JWT
+    title: Tokens JWT y rotación de llaves
+    triggers:
+      - 'jwt\.(sign|verify)\(|JwtModule\.|jsonwebtoken|from [''"]jose[''"]|signAsync\(|verifyAsync\('
+    requirements:
+      - "Fija el algoritmo (ES256/RS256/EdDSA; HS256 solo con secreto de 256 bits desde vault://) tanto al firmar como al verificar."
+      - "Access token corto (≤15 min); verifica issuer, audience y exp; nunca ignores la expiración."
+      - "Incluye kid en el header y soporta 2 llaves activas para rotar sin cortar sesiones."
+      - "Nunca confíes en jwt.decode() para autorizar: siempre verify."
+    forbid:
+      - pattern: 'algorithms?\s*:\s*\[?\s*[''"]none[''"]'
+        message: "El algoritmo 'none' desactiva la firma del token."
+      - pattern: 'ignoreExpiration\s*:\s*true'
+        message: "ignoreExpiration: true acepta tokens vencidos."
+
+  - id: SEC-REFRESH
+    title: Refresh tokens (web y móvil)
+    triggers:
+      - 'refresh_?token|refreshToken'
+    requirements:
+      - "Web: refresh token en cookie __Host- httpOnly, secure, sameSite strict, path limitado al endpoint de refresh."
+      - "Móvil: refresh token en almacenamiento seguro del sistema (Keychain/Keystore vía Capacitor Secure Storage), nunca en Preferences/localStorage."
+      - "Rotación en cada uso; detecta reutilización (familia de tokens) y revoca toda la familia y la sesión."
+      - "Guarda en servidor solo el hash del refresh token, con expiración y revocación por usuario/dispositivo."
+    forbid:
+      - pattern: '(localStorage|sessionStorage|Preferences)\.(setItem|set)\(\s*\{?\s*(key\s*:\s*)?[''"`][^''"`]*refresh'
+        message: "El refresh token no puede guardarse en almacenamiento accesible por JavaScript."
+
+  - id: SEC-PASSWORD
+    title: Contraseñas y credenciales
+    triggers:
+      - 'bcrypt|argon2|scrypt|pbkdf2|\bpassword(Hash)?\b\s*[:=]'
+    requirements:
+      - "Hash con argon2id (o bcrypt con costo ≥ 12); nunca md5/sha1/sha256 directo para contraseñas."
+      - "Longitud mínima 12, sin reglas de composición forzada; rechaza contraseñas filtradas conocidas."
+      - "Mensajes genéricos en login y recuperación (no revelar si el usuario existe); límite de intentos por usuario e IP."
+      - "Compara con funciones de tiempo constante; nunca registres ni devuelvas la contraseña o su hash."
+    forbid:
+      - pattern: 'createHash\(\s*[''"](md5|sha1)[''"]\s*\)'
+        message: "md5/sha1 son algoritmos rotos: no los uses para contraseñas ni integridad."
+      - pattern: 'bcrypt\w*\.hash(Sync)?\([^,]+,\s*([1-9]|1[01])\s*\)'
+        message: "El costo de bcrypt debe ser 12 o más."
+
+  - id: SEC-IDEMPOTENCY
+    title: Idempotencia y concurrencia optimista
+    appliesToPaths:
+      - '**/payments/**'
+      - '**/orders/**'
+      - '**/checkout/**'
+      - '**/billing/**'
+      - '**/transfers/**'
+      - '**/reservations/**'
+    triggers:
+      - 'Idempotency-Key|idempotency'
+    requirements:
+      - "Toda operación POST que cree dinero, pedidos o reservas acepta el header Idempotency-Key; guarda clave + hash del cuerpo con TTL y responde lo mismo si se repite."
+      - "Si la clave se repite con otro cuerpo, responde 409 Conflict (o 422)."
+      - "Las actualizaciones usan concurrencia optimista: campo version/updatedAt e If-Match; si no coincide, 409/412."
+      - "Las transiciones de estado siguen una máquina de estados explícita; transiciones inválidas devuelven 409."
+
+  - id: SEC-MASS-ASSIGN
+    title: Asignación masiva (mass assignment)
+    triggers:
+      - '\.(create|update|save|insert|merge)\(\s*(req\.)?body\b|Object\.assign\([^,]+,\s*(req\.)?body\b'
+    requirements:
+      - "Mapea solo los campos permitidos desde un DTO con whitelist; forbidNonWhitelisted: true."
+      - "Campos como role, isAdmin, ownerId, tenantId, price, status o balance nunca vienen del cliente."
+    forbid:
+      - pattern: '\.\.\.\s*req\.body\b'
+        message: "No copies req.body completo a la entidad: mapea campos permitidos."
+
+  - id: SEC-REDIRECT
+    title: Redirecciones abiertas
+    triggers:
+      - 'res\.redirect\(|reply\.redirect\(|window\.location(\.href)?\s*=|navigateByUrl\('
+    requirements:
+      - "Solo redirige a rutas relativas o a una lista blanca de dominios; nunca a una URL recibida tal cual."
+    forbid:
+      - pattern: '(res|reply)\.redirect\([^)]*req\.(query|body|params)'
+        message: "Redirección abierta: valida el destino contra una lista blanca."
+
+  - id: SEC-PATH
+    title: Recorrido de rutas (path traversal)
+    triggers:
+      - 'sendFile\(|res\.download\(|createReadStream\(|path\.(join|resolve)\([^)]*req\.'
+    requirements:
+      - "Resuelve la ruta y verifica que quede dentro del directorio permitido (realpath + startsWith)."
+      - "Rechaza '..', rutas absolutas y bytes nulos; usa nombres generados por el servidor."
+    forbid:
+      - pattern: '(sendFile|download|readFile\w*|createReadStream|unlink\w*)\([^)]*req\.(params|query|body)'
+        message: "Ruta de archivo construida con datos del cliente: riesgo de path traversal."
+
+  - id: SEC-PROTO
+    title: Contaminación de prototipos
+    triggers:
+      - '\b(merge|deepMerge|defaultsDeep|set)\(|__proto__|constructor\.prototype'
+    requirements:
+      - "No mezcles objetos del cliente en objetos existentes; usa DTOs validados u Object.create(null)."
+      - "Rechaza claves __proto__, constructor y prototype en datos dinámicos."
+    forbid:
+      - pattern: '(_|lodash)\.(merge|defaultsDeep|set)\([^)]*req\.(body|query)'
+        message: "Mezclar datos del cliente con merge/set permite contaminar prototipos."
+
+  - id: SEC-WEBHOOK
+    title: Webhooks firmados
+    triggers:
+      - '@Post\(\s*[''"][^''"]*webhook|\.post\(\s*[''"][^''"]*webhook'
+    requirements:
+      - "Verifica la firma HMAC sobre el cuerpo crudo con timingSafeEqual (o el SDK del proveedor)."
+      - "Rechaza eventos con timestamp fuera de ±5 minutos y eventos repetidos (guarda el id del evento)."
+      - "Responde 2xx rápido y procesa en segundo plano; nunca confíes en datos del webhook sin verificar con el proveedor."
+    requireWhenTriggered:
+      - pattern: 'timingSafeEqual|constructEvent|verifySignature|verifyWebhook|validateSignature'
+        message: "El webhook debe verificar la firma (timingSafeEqual o el SDK del proveedor)."
+
+  - id: SEC-RANDOM
+    title: Aleatoriedad criptográfica
+    triggers:
+      - 'Math\.random\('
+    requirements:
+      - "Tokens, códigos OTP, ids públicos, salts y nonces usan crypto.randomBytes / randomUUID / getRandomValues."
+    forbid:
+      - pattern: '(token|secret|otp|nonce|salt|password|code)\w*\s*[:=][^;\n]*Math\.random'
+        message: "Math.random no es criptográfico: usa crypto.randomBytes o randomUUID."
+
+  - id: SEC-REGEX
+    title: Expresiones regulares (ReDoS)
+    triggers:
+      - 'new RegExp\('
+    requirements:
+      - "Nunca construyas regex con datos del cliente; si es necesario, escápalos y limita la longitud de la entrada."
+    forbid:
+      - pattern: 'new RegExp\([^)]*req\.(query|body|params)'
+        message: "Regex construida con datos del cliente: riesgo de ReDoS."
+
+  - id: SEC-LOGS
+    title: Registros sin datos sensibles
+    triggers:
+      - 'console\.(log|info|warn|error|debug)\(|logger\.(log|info|warn|error|debug)\('
+    requirements:
+      - "No registres contraseñas, tokens, cookies, headers Authorization ni datos de tarjetas; enmascara PII."
+      - "Incluye requestId en cada registro para correlacionar con la auditoría."
+    forbid:
+      - pattern: '(console|logger)\.\w+\([^)]*\b(password|authorization|refreshToken|accessToken|cardNumber|cvv)\b'
+        message: "No registres secretos ni datos de pago."
+
+  - id: SEC-AUDIT-TRAIL
+    title: Auditoría de acciones de negocio
+    appliesToPaths:
+      - '**/payments/**'
+      - '**/orders/**'
+      - '**/billing/**'
+      - '**/admin/**'
+      - '**/users/**'
+    requirements:
+      - "Cada acción que cambia estado registra: actor, requestId, regla de negocio (BR-…), recurso, diff saneado antes/después y resultado."
+      - "La auditoría es append-only; los secretos y PII se enmascaran en el diff."
+
+# Controles apagados en este proyecto (Ajustes → Seguridad los gestiona y guarda una versión).
+disabledControls: []
+
+# Pruebas de endpoints obligatorias: cada endpoint creado o modificado necesita una
+# prueba que lo LLAME (método + ruta); los protegidos, también un caso 401/403.
+endpointTesting:
+  enabled: true
+  requireAuthTests: true
+  publicMarkers: ['@Public(', '@AllowAnonymous(', '@SkipAuth(']

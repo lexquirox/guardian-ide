@@ -1,0 +1,12 @@
+id: BR-014-LIMITES-TRANSACCION
+title: Límites de transacción por cliente
+description: >
+  Un cliente no puede superar el límite diario de transacciones definido
+  en su plan. Las transacciones por encima del límite se rechazan y se notifican.
+criticality: high
+paths:
+  - "src/payments/**"
+requirements:
+  - "El límite se valida en el servidor, nunca solo en el frontend."
+  - "El cálculo usa la zona horaria America/Santo_Domingo para definir el día."
+  - "Cada rechazo por límite queda registrado con el id del cliente."

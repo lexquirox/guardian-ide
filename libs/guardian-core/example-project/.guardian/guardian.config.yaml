@@ -1,0 +1,31 @@
+# Configuración de Guardian para este proyecto.
+# Aquí NO van secretos: la API key y el token viven en el Keychain de macOS.
+server:
+  host: 127.0.0.1
+  port: 7777
+
+provider:
+  # anthropic | claude-code | openai | gemini | ollama | openai-compatible
+  # (en escritorio se elige en Ajustes → Asistente de IA y tiene prioridad)
+  name: anthropic
+  model: claude-sonnet-5-5
+  maxTokens: 8000
+  keychainService: guardian
+  keychainAccount: anthropic_api_key
+
+pipeline:
+  # Veces que Guardian devuelve la respuesta al modelo para que corrija
+  maxRetries: 2
+
+automation:
+  # Cadenas de solicitudes: Guardian revisa SIN IA si el paso actual está aplicado y
+  # sus comprobaciones pasan; solo entonces pide a la IA el siguiente paso.
+  # Cada propuesta sigue esperando tu aprobación.
+  enabled: true
+  # Crear la cadena sola cuando una propuesta trae solicitudes siguientes (followUps)
+  autoCreate: true
+  # Cada cuántos minutos se revisa (también se revisa al aplicar una propuesta)
+  everyMinutes: 5
+  # Tope de llamadas a la IA por hora entre todas las cadenas
+  maxAiCallsPerHour: 6
+  maxSteps: 12

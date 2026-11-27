@@ -1,0 +1,12 @@
+id: BR-001-AUTH-MFA
+title: Autenticación con MFA para administradores
+description: >
+  Todo usuario con rol admin debe completar un segundo factor antes de
+  acceder al panel. Las sesiones de admin expiran a los 30 minutos de inactividad.
+criticality: critical
+paths:
+  - "src/auth/**"
+requirements:
+  - "Un admin sin MFA verificado no puede obtener un token de sesión completo."
+  - "Sesión de admin expira tras 30 minutos de inactividad."
+  - "Intentos fallidos de MFA se limitan a 5 por 15 minutos."

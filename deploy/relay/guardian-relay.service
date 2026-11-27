@@ -1,0 +1,47 @@
+# Relay de Guardian: une la app de escritorio (WebSocket saliente) con los teléfonos vinculados.
+# Escucha solo en 127.0.0.1; nginx lo publica en /relay/.
+[Unit]
+Description=Guardian relay (teléfono ↔ escritorio)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=guardian-relay
+Group=guardian-relay
+Environment=NODE_ENV=production
+Environment=GUARDIAN_RELAY_PORT=__RELAY_PUERTO__
+Environment=GUARDIAN_RELAY_ORIGIN=https://__DOMINIO__
+Environment=GUARDIAN_RELAY_STATE=/var/lib/guardian-relay/estado.json
+ExecStart=__NODE__ /opt/guardian-relay/guardian-relay.mjs
+Restart=on-failure
+RestartSec=3
+StateDirectory=guardian-relay
+StateDirectoryMode=0700
+UMask=0077
+
+# Endurecimiento: sin privilegios, sistema de archivos de solo lectura salvo su estado.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=false
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

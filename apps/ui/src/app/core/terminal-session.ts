@@ -1,0 +1,169 @@
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { GuardianClient, type TermEventDto } from './guardian-client';
+
+export type BlockStatus = 'running' | 'ok' | 'error' | 'blocked' | 'denied' | 'info';
+
+export interface TermBlock {
+  key: number;
+  procId?: string;
+  command: string;
+  cwd: string;
+  admin: boolean;
+  status: BlockStatus;
+  out: string;
+  reasons?: string[];
+  warnings?: string[];
+  code?: number | null;
+  durationMs?: number;
+  note?: string;
+  at: number;
+}
+
+const MAX_BLOCKS = 60;
+const MAX_OUT = 300_000;
+const MAX_HISTORY = 100;
+
+function readHistory(key: string): string[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    const v = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(-MAX_HISTORY) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Estado de la terminal de Guardian (bloques, carpeta actual, historial).
+ * Vive fuera del componente para no perder la salida al cambiar de pantalla.
+ * Ningún comando se ejecuta sin el permiso nativo que muestra el escritorio.
+ */
+@Injectable({ providedIn: 'root' })
+export class TerminalSession {
+  private readonly client = inject(GuardianClient);
+  readonly available = this.client.isDesktop;
+
+  readonly open = signal(false);
+  readonly maximized = signal(false);
+  readonly blocks = signal<TermBlock[]>([]);
+  readonly cwd = signal('');
+  readonly adminNext = signal(false);
+  /** Comando sugerido (Ejecutar, chat…) que espera en la línea: NO se ejecuta solo. */
+  readonly prefill = signal<{ command: string; admin: boolean; at: number } | undefined>(undefined);
+  readonly history = signal<string[]>([]);
+  readonly running = computed(() => this.blocks().filter((b) => b.status === 'running').length);
+  readonly waiting = signal(false);
+
+  private seq = 0;
+  private historyKey = 'guardian.term.history';
+
+  constructor() {
+    if (!this.available) return;
+    this.client.terminal.onEvent((ev) => this.onEvent(ev));
+    // Al cambiar de proyecto: el escritorio detiene los procesos; aquí se limpia.
+    effect(() => {
+      this.client.projectVersion();
+      const path = this.client.project().path ?? '';
+      untracked(() => {
+        this.historyKey = `guardian.term.history.${path}`;
+        this.history.set(readHistory(this.historyKey));
+        this.blocks.set([]);
+        this.cwd.set('');
+      });
+    });
+  }
+
+  toggle(): void {
+    this.open.update((v) => !v);
+  }
+
+  /** Abre la terminal con un comando listo para revisar. La persona decide ejecutarlo. */
+  suggest(command: string, admin = false): void {
+    this.open.set(true);
+    this.prefill.set({ command, admin, at: Date.now() });
+  }
+
+  clear(): void {
+    this.blocks.update((list) => list.filter((b) => b.status === 'running'));
+  }
+
+  async run(raw: string, admin = this.adminNext()): Promise<void> {
+    const command = raw.trim();
+    if (!command || !this.available || this.waiting()) return;
+    this.remember(command);
+    const cwd = this.cwd();
+    this.waiting.set(true);
+    try {
+      const r = await this.client.terminal.run(command, cwd, admin);
+      switch (r.kind) {
+        case 'clear':
+          this.clear();
+          break;
+        case 'cd':
+          this.cwd.set(r.cwd);
+          break;
+        case 'started':
+          this.push({ procId: r.id, command: r.command, cwd, admin: r.admin, status: 'running', out: '', warnings: r.warnings });
+          this.adminNext.set(false);
+          break;
+        case 'blocked':
+          this.push({ command, cwd, admin, status: 'blocked', out: '', reasons: r.reasons });
+          break;
+        case 'denied':
+          this.push({ command, cwd, admin, status: 'denied', out: '', note: 'No diste permiso: no se ejecutó nada.' });
+          break;
+        case 'error':
+          this.push({ command, cwd, admin, status: 'error', out: '', note: r.message });
+          break;
+      }
+    } catch (e) {
+      this.push({ command, cwd, admin, status: 'error', out: '', note: e instanceof Error ? e.message : String(e) });
+    } finally {
+      this.waiting.set(false);
+    }
+  }
+
+  async input(block: TermBlock, text: string): Promise<void> {
+    if (!block.procId) return;
+    this.append(block.procId, `${text}\n`);
+    const ok = await this.client.terminal.input(block.procId, text);
+    if (!ok) this.append(block.procId, '(el proceso ya no acepta entrada)\n');
+  }
+
+  async kill(block: TermBlock): Promise<void> {
+    if (block.procId) await this.client.terminal.kill(block.procId);
+  }
+
+  private push(b: Omit<TermBlock, 'key' | 'at'>): void {
+    this.blocks.update((list) => [...list, { ...b, key: ++this.seq, at: Date.now() }].slice(-MAX_BLOCKS));
+  }
+
+  private append(procId: string, text: string): void {
+    this.blocks.update((list) =>
+      list.map((b) => {
+        if (b.procId !== procId) return b;
+        const out = b.out + text;
+        return { ...b, out: out.length > MAX_OUT ? `… (salida anterior recortada)\n${out.slice(-MAX_OUT)}` : out };
+      }),
+    );
+  }
+
+  private onEvent(ev: TermEventDto): void {
+    if (ev.type === 'data') {
+      this.append(ev.id, ev.text);
+      return;
+    }
+    this.blocks.update((list) =>
+      list.map((b) => (b.procId === ev.id ? { ...b, status: ev.code === 0 ? 'ok' : 'error', code: ev.code, durationMs: ev.durationMs, note: ev.code === 0 ? undefined : ev.note } : b)),
+    );
+  }
+
+  private remember(command: string): void {
+    this.history.update((h) => [...h.filter((c) => c !== command), command].slice(-MAX_HISTORY));
+    try {
+      globalThis.localStorage?.setItem(this.historyKey, JSON.stringify(this.history()));
+    } catch {
+      /* sin almacenamiento: el historial dura la sesión */
+    }
+  }
+}

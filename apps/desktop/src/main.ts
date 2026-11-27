@@ -1,0 +1,1001 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  protocol,
+  session,
+  shell,
+  utilityProcess,
+  type IpcMainInvokeEvent,
+  type UtilityProcess,
+} from 'electron';
+import { APP_ORIGIN, isAllowedMethod, isExternalEditor, isPlainJson, isSafeRelPath, safePreviewUrl, type ExternalEditor, type HostRequest, type HostResponse } from './ipc-contract.js';
+import { deleteSecret, getSecret, setSecret } from './secret-store.js';
+import { startCrashTrail, trail } from './crash-trail.js';
+import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deployTest, initDeploy } from './deploy.js';
+import { closeAllDb, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, initDbAdmin } from './db-admin.js';
+import { RemoteLink, type RemoteSettings } from './remote.js';
+import { audit as runAudit, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript } from './runner.js';
+import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from './preview-shot.js';
+import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
+import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
+import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
+import { ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, ensureRunSetup, refreshRunLauncher, initProject, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
+
+/**
+ * Las apps abiertas desde el Dock/escritorio heredan un PATH mínimo y no ven
+ * herramientas instaladas desde la Terminal (claude, ollama, git…).
+ */
+function fixPath(): void {
+  if (process.platform === 'win32') return;
+  try {
+    const shell = process.env.SHELL || '/bin/zsh';
+    const out = spawnSync(shell, ['-ilc', 'printf "__P__%s__P__" "$PATH"'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '';
+    const m = /__P__(.*)__P__/.exec(out);
+    if (m?.[1]) process.env.PATH = m[1];
+  } catch {
+    /* se mantiene el PATH actual */
+  }
+}
+fixPath();
+startCrashTrail();
+
+const here = dirname(fileURLToPath(import.meta.url));
+const UI_DIR = app.isPackaged ? join(process.resourcesPath, 'ui') : resolve(here, '..', '..', 'ui', 'dist', 'desktop');
+
+// CSP de la app: sin scripts externos ni eval; iframes solo para la vista previa (localhost / https).
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self' https:",
+  'frame-src http://localhost:* http://127.0.0.1:* https:',
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
+
+// ── Proceso de Guardian (aislado) ────────────────────────────────────────
+let host: UtilityProcess | undefined;
+let hostReady: Promise<void> | undefined;
+let nextId = 1;
+const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+
+function settingsFile(): string {
+  return join(app.getPath('userData'), 'settings.json');
+}
+interface Settings {
+  projectDir?: string;
+  /** Proyectos abiertos antes (solo se reabren rutas elegidas por ti en el diálogo). */
+  recent?: string[];
+  llm?: { id: string; model?: string; baseUrl?: string };
+  /** Control desde el teléfono (el secreto del equipo va cifrado en secret-store). */
+  remote?: RemoteSettings;
+}
+function readSettings(): Settings {
+  try {
+    return JSON.parse(readFileSync(settingsFile(), 'utf8')) as Settings;
+  } catch {
+    return {};
+  }
+}
+function writeSettings(patch: Partial<Settings>): void {
+  writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), ...patch }), { mode: 0o600 });
+}
+
+/** Solo la clave del proveedor elegido viaja (en memoria) al proceso de Guardian. */
+function keysFor(llm: Settings['llm']): Record<string, string> {
+  const name = llm ? presetOf(llm.id).keyName : 'anthropic_api_key';
+  const value = name ? getSecret(name) : undefined;
+  return name && value ? { [name]: value } : {};
+}
+
+function startHost(projectDir: string): void {
+  host?.kill();
+  for (const p of pending.values()) p.reject(new Error('Guardian se reinició.'));
+  pending.clear();
+
+  host = utilityProcess.fork(join(here, 'guardian-host.js'), [], { serviceName: 'guardian-host', stdio: 'inherit' });
+  const proc = host;
+  hostReady = new Promise<void>((resolveReady, rejectReady) => {
+    proc.on('message', (msg: HostResponse) => {
+      if (msg.type === 'ready') return msg.ok ? resolveReady() : rejectReady(new Error(msg.error));
+      const p = pending.get(msg.id);
+      if (!p) return;
+      clearTimeout(p.timer);
+      pending.delete(msg.id);
+      if (msg.ok) p.resolve(msg.value);
+      else p.reject(new Error(msg.error));
+    });
+    proc.on('exit', () => rejectReady(new Error('El proceso de Guardian terminó.')));
+  });
+
+  const init: HostRequest = {
+    type: 'init',
+    projectDir,
+    dataDir: join(app.getPath('userData'), 'pgdata'),
+    llm: readSettings().llm,
+    keys: keysFor(readSettings().llm),
+    version: app.getVersion(),
+  };
+  proc.postMessage(init);
+}
+
+async function callHost(method: string, args: unknown[]): Promise<unknown> {
+  if (!host || !hostReady) throw new Error('Abre un proyecto (menú Archivo → Abrir proyecto…).');
+  await hostReady;
+  if (!isAllowedMethod(method)) throw new Error('Método no permitido.');
+  const id = nextId++;
+  return new Promise((resolveCall, rejectCall) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      rejectCall(new Error('Tiempo de espera agotado.'));
+    }, 10 * 60_000);
+    pending.set(id, { resolve: resolveCall, reject: rejectCall, timer });
+    host!.postMessage({ type: 'call', id, method, args } satisfies HostRequest);
+  });
+}
+
+let justInitialized: { path: string; stack: string[] } | undefined;
+
+async function projectStatus(): Promise<{ path?: string; name?: string; ready: boolean; error?: string; initialized?: boolean; stack?: string[] }> {
+  const path = readSettings().projectDir;
+  if (!path || !hostReady) return { ready: false };
+  try {
+    await hostReady;
+    const init = justInitialized?.path === path ? justInitialized : undefined;
+    justInitialized = undefined;
+    return { path, name: basename(path), ready: true, initialized: !!init, stack: init?.stack };
+  } catch (e) {
+    return { path, name: basename(path), ready: false, error: (e as Error).message };
+  }
+}
+
+async function chooseProject(win?: BrowserWindow): Promise<void> {
+  const r = await dialog.showOpenDialog(win ?? BrowserWindow.getFocusedWindow()!, {
+    title: 'Abrir proyecto con carpeta .guardian',
+    properties: ['openDirectory'],
+  });
+  const dir = r.filePaths[0];
+  if (r.canceled || !dir) return;
+  if (!existsSync(join(dir, '.guardian'))) {
+    const answer = await dialog.showMessageBox(win ?? BrowserWindow.getFocusedWindow()!, {
+      type: 'question',
+      buttons: ['Preparar con Guardian', 'Cancelar'],
+      defaultId: 0,
+      cancelId: 1,
+      message: `"${basename(dir)}" todavía no usa Guardian`,
+      detail:
+        'Guardian creará solo la carpeta .guardian/ (política de seguridad, configuración, plantillas y guías de reglas y diseño) y añadirá sus registros al .gitignore. Tu código no se modifica.\n\nDespués verás un diagnóstico de adecuación con las mejoras sugeridas.',
+    });
+    if (answer.response !== 0) return;
+    const r = initProject(dir);
+    justInitialized = { path: dir, stack: r.stack };
+  }
+  useProject(dir);
+}
+
+function useProject(dir: string): void {
+  stopScript();
+  killTerminals();
+  const recent = [dir, ...(readSettings().recent ?? []).filter((p) => p !== dir)].slice(0, 8);
+  writeSettings({ projectDir: dir, recent });
+  startHost(dir);
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('project:changed');
+}
+
+function recentProjects(): { path: string; name: string; available: boolean }[] {
+  return (readSettings().recent ?? []).map((p) => ({ path: p, name: basename(p), available: existsSync(join(p, '.guardian')) }));
+}
+
+// ── IPC: solo desde la propia app ───────────────────────────────────────
+function fromApp(e: IpcMainInvokeEvent): boolean {
+  const url = e.senderFrame?.url ?? '';
+  return url.startsWith(`${APP_ORIGIN}/`);
+}
+
+// ── Control desde el teléfono (relay) ────────────────────────────────────
+const remote = new RemoteLink({
+  call: (method, args) => {
+    trail('telefono', method);
+    return callHost(method, args);
+  },
+  local: (method, args) => {
+    trail('telefono', method);
+    if (method === 'runState') return Promise.resolve(remoteRun(runSnapshot()));
+    if (method === 'runPreview') {
+      const [url, path, size] = args as [unknown, unknown, { width?: unknown; height?: unknown } | undefined];
+      return capturePreview(allowedPreviewUrl(runSnapshot(), url, path), size ?? {});
+    }
+    return undefined;
+  },
+  info: async () => {
+    const st = await projectStatus();
+    return { name: st.name, path: st.path, ready: st.ready };
+  },
+  readSettings: () => readSettings().remote ?? {},
+  writeSettings: (r) => writeSettings({ remote: r }),
+  getSecret: () => getSecret('relay_device_secret'),
+  setSecret: (v) => setSecret('relay_device_secret', v),
+  notify: (st) => {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('remote:changed', st);
+  },
+});
+ipcMain.handle('remote:status', (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return remote.status();
+});
+ipcMain.handle('remote:enable', (e, on: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof on !== 'boolean') throw new Error('Valor inválido.');
+  return remote.setEnabled(on);
+});
+ipcMain.handle('remote:relay', (e, url: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof url !== 'string' || url.length > 300) throw new Error('URL inválida.');
+  return remote.setRelay(url);
+});
+ipcMain.handle('remote:pair', (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return remote.pair();
+});
+ipcMain.handle('remote:revoke', (e, phoneId: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return remote.revoke(String(phoneId ?? ''));
+});
+
+ipcMain.handle('guardian:call', async (e, method: unknown, args: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (!isAllowedMethod(method)) throw new Error('Método no permitido.');
+  if (!/^(pipelineStatus|listPending|taskJobs|taskJob|automationList|automationGet|progress|activity|health|chatList|chatGet|workspaceTree|workspaceRead|policy|production|designOverview|guardianVersions)$/.test(String(method))) trail('ui', String(method));
+  if (!Array.isArray(args) || !isPlainJson(args, method === 'chatSend' || method === 'designSetup' ? 40_000_000 : method === 'designReferenceAdd' ? 6_000_000 : method === 'submitTask' || method === 'taskStart' ? 20_000_000 : method === 'workspaceWriteAsset' ? 3_000_000 : method === 'workspaceWrite' || method === 'workspaceDiagnose' || method === 'workspaceInspect' ? 12_000_000 : 2_000_000)) throw new Error('Argumentos inválidos.');
+  return callHost(method, args);
+});
+
+// ── Abrir en un editor externo (VS Code, WebStorm) o mostrar en Finder ───
+/** Ejecuta un CLI sin shell; si no existe, prueba la alternativa. */
+function launch(cmd: string, args: string[], fallback?: () => void): void {
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  child.on('error', () => fallback?.());
+  child.unref();
+}
+
+function openInEditor(editor: ExternalEditor, target: string, line?: number): void {
+  const mac = process.platform === 'darwin';
+  const win = process.platform === 'win32';
+  const isFile = statSync(target).isFile();
+  if (editor === 'finder') {
+    // Mostrar, nunca ejecutar: así un archivo ejecutable no se lanza por accidente.
+    shell.showItemInFolder(target);
+    return;
+  }
+  if (editor === 'vscode') {
+    const args = isFile && line ? ['-g', `${target}:${line}`] : [target];
+    launch(win ? 'code.cmd' : 'code', args, () => {
+      if (mac) launch('open', ['-a', 'Visual Studio Code', target]);
+    });
+    return;
+  }
+  // WebStorm: CLI "webstorm" (Toolbox o Tools → Create Command-line Launcher).
+  const args = isFile && line ? ['--line', String(line), target] : [target];
+  launch(win ? 'webstorm64.exe' : 'webstorm', args, () => {
+    if (mac) launch('open', ['-na', 'WebStorm.app', '--args', ...args]);
+  });
+}
+
+ipcMain.handle('editor:open', async (e, editor: unknown, rel: unknown, line: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (!isExternalEditor(editor)) throw new Error('Editor no permitido.');
+  const root = readSettings().projectDir;
+  if (!root) throw new Error('Abre un proyecto primero.');
+  const relPath = rel === undefined || rel === '' ? '' : rel;
+  if (!isSafeRelPath(relPath)) throw new Error('Ruta inválida.');
+  const base = realpathSync(root);
+  const target = resolve(base, relPath || '.');
+  if (!existsSync(target)) throw new Error('El archivo no existe.');
+  const real = realpathSync(target);
+  if (real !== base && !real.startsWith(base + sep)) throw new Error('La ruta sale del proyecto.');
+  const n = typeof line === 'number' && Number.isInteger(line) && line > 0 && line < 1e7 ? line : undefined;
+  openInEditor(editor, real, n);
+  return { ok: true };
+});
+
+ipcMain.handle('project:status', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return projectStatus();
+});
+
+// ── Ejecutar el proyecto (npm run …) ────────────────────────────────────
+onRunUpdate((st) => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('run:update', st);
+});
+
+function projectRoot(): string {
+  const root = readSettings().projectDir;
+  if (!root) throw new Error('Abre un proyecto primero.');
+  return root;
+}
+
+ipcMain.handle('run:scripts', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return listScripts(projectRoot());
+});
+
+ipcMain.handle('run:start', async (e, name: unknown, port: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof name !== 'string') throw new Error('Script inválido.');
+  const root = projectRoot();
+  try {
+    refreshRunLauncher(root);
+  } catch {
+    /* sin arquitectura o sin permisos: se ejecuta tal cual */
+  }
+  const cmd = listScripts(root).find((x) => x.name === name)?.command;
+  // Ejecutar la aplicación SIEMPRE pide permiso, cada vez.
+  const granted = await askPermission(e, {
+    message: `¿Ejecutar la aplicación con "npm run ${name}"?`,
+    command: `npm run ${name}${cmd ? `  →  ${cmd}` : ''}${typeof port === 'number' ? `  (puerto ${port})` : ''}`,
+    cwd: root,
+    warnings: ['Arranca un proceso en tu equipo que puede leer y escribir archivos del proyecto y abrir un puerto local.'],
+    okLabel: 'Ejecutar la aplicación',
+  });
+  runAudit(root, 'run.permission', { command: `npm run ${name}`, issue: 'start', granted });
+  if (!granted) return { ...runSnapshot(), log: [...runSnapshot().log, `Permiso denegado: npm run ${name}`] };
+  return startScript(root, name, { port: typeof port === 'number' ? port : undefined });
+});
+
+/**
+ * Aplica una solución del diagnóstico. La UI solo dice CUÁL (issue + índice); el
+ * comando sale del diagnóstico calculado aquí. Si ejecuta algo en tu equipo, Guardian
+ * te pide permiso con un diálogo nativo y lo deja en la auditoría.
+ */
+ipcMain.handle('run:fix', async (e, issueId: unknown, index: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const root = projectRoot();
+  const st = runSnapshot();
+  const issue = st.issues.find((i) => i.id === issueId);
+  const fix = issue?.fixes[typeof index === 'number' ? index : -1];
+  if (!issue || !fix) throw new Error('Esa solución ya no aplica.');
+  if (fix.kind === 'port') {
+    if (!st.script || !fix.port) throw new Error('Falta el script.');
+    const ok = await askPermission(e, { message: `¿Ejecutar la aplicación en el puerto ${fix.port}?`, command: `npm run ${st.script} (puerto ${fix.port})`, cwd: root, warnings: [], okLabel: 'Ejecutar la aplicación' });
+    runAudit(root, 'run.permission', { command: `npm run ${st.script}`, issue: issue.id, port: fix.port, granted: ok });
+    if (!ok) return st;
+    return startScript(root, st.script, { port: fix.port });
+  }
+  if (fix.kind !== 'install' && fix.kind !== 'install-package') throw new Error('Esta solución se aplica desde la interfaz.');
+  const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+  const answer = await dialog.showMessageBox(win!, {
+    type: 'warning',
+    buttons: ['Permitir y ejecutar', 'Cancelar'],
+    defaultId: 1,
+    cancelId: 1,
+    message: 'Guardian necesita tu permiso para ejecutar un comando',
+    detail: `Comando: ${fix.command}\nCarpeta: ${root}\n\nMotivo: ${issue.title}.\nDescarga paquetes de npm y modifica node_modules y package-lock.json. Queda registrado en la auditoría.${st.script ? `\n\nAl terminar se volverá a ejecutar "npm run ${st.script}".` : ''}`,
+  });
+  const granted = answer.response === 0;
+  runAudit(root, 'run.permission', { command: fix.command, issue: issue.id, granted });
+  if (!granted) return { ...st, log: [...st.log, `Permiso denegado: ${fix.command}`] };
+  const script = st.script;
+  return runFix(root, fix, script ? () => startScript(root, script) : undefined);
+});
+
+// ── Terminal de Guardian ────────────────────────────────────────────────
+onTermEvent((ev) => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('term:event', ev);
+});
+
+/** Diálogo nativo de permiso. Se muestra en CADA ejecución: no hay "recordar". */
+async function askPermission(
+  e: IpcMainInvokeEvent,
+  o: { message: string; command: string; cwd: string; warnings: string[]; admin?: boolean; okLabel?: string },
+): Promise<boolean> {
+  const win = BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow();
+  const lines = [`Comando: ${o.command}`, `Carpeta: ${o.cwd}`];
+  if (o.admin) {
+    lines.push('', 'Se ejecutará como ADMINISTRADOR.', process.platform === 'darwin' ? 'macOS te pedirá tu contraseña; Guardian no la ve ni la guarda.' : 'El sistema te pedirá tu contraseña; Guardian no la ve ni la guarda.');
+  }
+  if (o.warnings.length) lines.push('', 'Antes de permitirlo:', ...o.warnings.map((w) => `• ${w}`));
+  lines.push('', 'Queda registrado en la auditoría de Guardian.');
+  const opts = {
+    type: o.admin ? ('warning' as const) : ('question' as const),
+    buttons: [o.okLabel ?? (o.admin ? 'Ejecutar como administrador' : 'Ejecutar'), 'Cancelar'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    message: o.message,
+    detail: lines.join('\n'),
+  };
+  const answer = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+  return answer.response === 0;
+}
+
+function isTermText(v: unknown, max: number): v is string {
+  return typeof v === 'string' && v.length <= max && !v.includes('\0');
+}
+
+ipcMain.handle('term:run', async (e, command: unknown, cwd: unknown, asAdmin: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof command === 'string' && command.length > 4000) throw new Error('El comando es demasiado largo (máximo 4.000 caracteres).');
+  if (!isTermText(command, 4000)) throw new Error('Comando inválido.');
+  const rel = typeof cwd === 'string' && cwd !== '' ? cwd : '';
+  if (rel && !isSafeRelPath(rel)) throw new Error('Carpeta inválida.');
+  const root = projectRoot();
+  let forbiddenPaths: string[] = [];
+  try {
+    forbiddenPaths = loadProject(root).policy.forbiddenPaths;
+  } catch {
+    /* sin política: se aplican los secretos por defecto */
+  }
+  const check = classifyCommand(command, { forbiddenPaths });
+  if (check.builtin?.name === 'clear') return { kind: 'clear' };
+  if (check.builtin?.name === 'cd') {
+    const next = resolveCd(rel, check.builtin.target);
+    if ('error' in next) return { kind: 'error', message: next.error };
+    try {
+      const target = resolveInside(root, next.cwd);
+      if (!statSync(target.abs).isDirectory()) return { kind: 'error', message: `${next.cwd} no es una carpeta.` };
+      return { kind: 'cd', cwd: target.rel === '.' ? '' : target.rel };
+    } catch (err) {
+      return { kind: 'error', message: err instanceof Error ? err.message : 'Carpeta inválida.' };
+    }
+  }
+  const admin = check.level === 'admin' || asAdmin === true;
+  if (check.level === 'blocked') {
+    termAudit(root, { phase: 'blocked', command, cwd: rel, reasons: check.reasons });
+    return { kind: 'blocked', reasons: check.reasons };
+  }
+  let cwdAbs: string;
+  try {
+    cwdAbs = resolveInside(root, rel).abs;
+  } catch (err) {
+    return { kind: 'error', message: err instanceof Error ? err.message : 'Carpeta inválida.' };
+  }
+  const granted = await askPermission(e, {
+    message: admin ? 'Guardian necesita tu permiso de administrador' : '¿Permites que Guardian ejecute este comando?',
+    command: check.command,
+    cwd: rel ? `${root}/${rel}` : root,
+    warnings: check.warnings,
+    admin,
+  });
+  termAudit(root, { phase: 'permission', command: check.command, cwd: rel, admin, granted, warnings: check.warnings });
+  if (!granted) return { kind: 'denied' };
+  try {
+    const id = startCommand(root, cwdAbs, check.command, admin);
+    return { kind: 'started', id, admin, command: check.command, warnings: check.warnings };
+  } catch (err) {
+    return { kind: 'error', message: err instanceof Error ? err.message : 'No se pudo ejecutar.' };
+  }
+});
+
+ipcMain.handle('term:input', async (e, id: unknown, text: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (!isTermText(id, 40) || !isTermText(text, 10_000)) throw new Error('Entrada inválida.');
+  return sendInput(id, text);
+});
+
+ipcMain.handle('term:kill', async (e, id: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (!isTermText(id, 40)) throw new Error('Id inválido.');
+  return killCommand(id);
+});
+
+// Preparar para ejecutar: scripts dev/build y lanzador web + API (no reemplaza los existentes).
+ipcMain.handle('project:writeAccess', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return writeAccess(projectRoot());
+});
+
+ipcMain.handle('run:setup', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  try {
+    return ensureRunSetup(projectRoot());
+  } catch (err) {
+    if (err instanceof ArchitectureError) throw new Error(err.message);
+    throw err;
+  }
+});
+
+ipcMain.handle('run:stop', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return stopScript();
+});
+
+ipcMain.handle('run:status', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return runSnapshot();
+});
+
+app.on('before-quit', () => {
+  stopScript();
+  killTerminals();
+});
+
+ipcMain.handle('project:recent', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return recentProjects();
+});
+
+// Solo reabre rutas que ya están en la lista de recientes (elegidas por ti en el diálogo).
+ipcMain.handle('project:openRecent', async (e, path: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const entry = recentProjects().find((r) => r.path === path);
+  if (!entry) throw new Error('Ese proyecto no está en tus recientes.');
+  if (!entry.available) throw new Error('La carpeta ya no existe o no tiene .guardian/.');
+  useProject(entry.path);
+  return projectStatus();
+});
+
+ipcMain.handle('project:open', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  await chooseProject(BrowserWindow.fromWebContents(e.sender) ?? undefined);
+  return projectStatus();
+});
+
+// Crear una app nueva: el usuario elige la carpeta padre en el diálogo; Guardian
+// crea <padre>/<nombre> con la arquitectura elegida y la abre como proyecto.
+ipcMain.handle('project:create', async (e, input: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  // Hasta 60 MB: el diseño puede traer imágenes de referencia de las pantallas.
+  if (!isPlainJson(input, 60_000_000) || typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('Datos inválidos.');
+  const req = input as { name?: unknown; blueprint?: unknown; database?: unknown; auth?: unknown; data?: unknown; design?: unknown; platforms?: unknown };
+  const name = String(req.name ?? '');
+  if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(name)) throw new Error('Nombre inválido: minúsculas, números y guiones (2 a 40 caracteres).');
+  const win = BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow()!;
+  const r = await dialog.showOpenDialog(win, { title: `¿Dónde crear «${name}»?`, buttonLabel: 'Crear aquí', properties: ['openDirectory', 'createDirectory'] });
+  const parent = r.filePaths[0];
+  if (r.canceled || !parent) return { canceled: true };
+  const dir = join(parent, name);
+  if (existsSync(dir)) throw new Error(`Ya existe una carpeta «${name}» en ${parent}. Elige otro nombre u otra carpeta.`);
+  mkdirSync(dir);
+  try {
+    createApp(dir, {
+      name,
+      blueprint: String(req.blueprint ?? ''),
+      database: req.database as never,
+      auth: req.auth as never,
+      data: (req.data && typeof req.data === 'object' ? req.data : undefined) as never,
+      design: (req.design && typeof req.design === 'object' && !Array.isArray(req.design) ? req.design : undefined) as never,
+      platforms: Array.isArray(req.platforms) ? req.platforms.filter((x): x is 'movil' | 'escritorio' => x === 'movil' || x === 'escritorio') : undefined,
+    });
+  } catch (err) {
+    if (err instanceof ArchitectureError || err instanceof DesignSetupError) throw new Error(err.message);
+    throw err;
+  }
+  useProject(dir);
+  return { canceled: false, status: await projectStatus() };
+});
+
+ipcMain.handle('preview:open', async (e, rawUrl: unknown, mode: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const url = safePreviewUrl(rawUrl);
+  const m = mode === 'web' || mode === 'mobile' || mode === 'both' ? mode : 'both';
+  if (!url) throw new Error('URL no válida (solo http/https).');
+  openPreviewWindow(url, m);
+});
+
+ipcMain.handle('secrets:set', async (e, name: unknown, value: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof name !== 'string' || typeof value !== 'string') throw new Error('Datos inválidos.');
+  setSecret(name, value);
+  const dir = readSettings().projectDir;
+  if (dir && host) startHost(dir); // recarga con la nueva clave, que nunca vuelve a la UI
+});
+
+// ── Base de datos (local y externa por SSH) ─────────────────────────────
+initDbAdmin({
+  dataDir: app.getPath('userData'),
+  projectRoot: () => projectRoot(),
+  projectDatabaseUrl: async () => {
+    const root = projectRoot();
+    const map = join(root, '.guardian', 'secrets.map');
+    if (!existsSync(map)) return undefined;
+    const ref = /^\s*DATABASE_URL\s*=\s*(\S+)/m.exec(readFileSync(map, 'utf8'))?.[1];
+    if (!ref) return undefined;
+    return readKeychainSecret(loadProject(root).config.provider.keychainService, parseVaultRef(ref));
+  },
+  getSecret,
+  setSecret,
+  deleteSecret,
+  confirm: async (o) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const opts = { type: 'warning' as const, buttons: [o.okLabel, 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, message: o.message, detail: o.detail };
+    return (win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)).response === 0;
+  },
+  audit: (data) => {
+    try {
+      new AuditLog(auditFile(projectRoot())).append('db.admin', 'base-de-datos', data);
+    } catch {
+      /* sin proyecto */
+    }
+  },
+});
+const dbHandlers: Record<string, (...a: unknown[]) => Promise<unknown> | unknown> = {
+  list: () => dbList(),
+  save: (c, s) => dbSave(c as never, (s ?? {}) as never),
+  remove: (id) => dbRemove(String(id)),
+  test: (id) => dbTest(String(id)),
+  tables: (id) => dbTables(String(id)),
+  rows: (id, schema, table, o) => dbRows(String(id), schema, table, (o ?? {}) as never),
+  query: (id, sql) => dbQuery(String(id), sql),
+  exec: (id, sql) => dbExec(String(id), sql),
+  mutate: (id, schema, table, op, key, values) => dbMutate(String(id), schema, table, op, key as never, values as never),
+};
+ipcMain.handle('db:call', async (e, action: unknown, args: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const fn = typeof action === 'string' ? dbHandlers[action] : undefined;
+  trail('base-de-datos', String(action));
+  if (!fn) throw new Error('Acción no permitida.');
+  const list = Array.isArray(args) ? args : [];
+  if (!isPlainJson(list, 1_000_000)) throw new Error('Datos inválidos.');
+  return fn(...list);
+});
+app.on('before-quit', () => void closeAllDb());
+
+// ── Despliegue a producción (SSH/SFTP, hosting SFTP/FTPS, agente y nube) ──
+initDeploy({
+  dataDir: app.getPath('userData'),
+  projectRoot: () => projectRoot(),
+  getSecret,
+  setSecret,
+  deleteSecret,
+  confirm: async (o) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const opts = { type: 'warning' as const, buttons: [o.okLabel, 'Cancelar'], defaultId: 1, cancelId: 1, noLink: true, message: o.message, detail: o.detail };
+    return (win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)).response === 0;
+  },
+  audit: (data) => {
+    try {
+      new AuditLog(auditFile(projectRoot())).append('deploy.run', 'despliegue', data);
+    } catch {
+      /* sin proyecto */
+    }
+  },
+  production: () => {
+    try {
+      const r = checkProduction(loadProject(projectRoot()));
+      return { ready: r.ready, score: r.score, failing: r.checks.filter((c) => c.status === 'fail').map((c) => c.title) };
+    } catch {
+      return { ready: false, score: 0, failing: ['No se pudo evaluar el pase a producción'] };
+    }
+  },
+  notify: (run) => {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('deploy:update', run);
+  },
+});
+const deployHandlers: Record<string, (...a: unknown[]) => Promise<unknown> | unknown> = {
+  layout: () => deployLayoutNow(),
+  list: () => deployList(),
+  save: (t, s) => deploySave(t as never, (s ?? {}) as never),
+  remove: (id) => deployRemove(String(id)),
+  plan: (id) => deployPlanFor(String(id)),
+  setupScript: (id) => deploySetupScript(String(id)),
+  test: (id) => deployTest(String(id)),
+  run: (id) => deployRun(String(id)),
+  rollback: (id) => deployRollback(String(id)),
+  createServer: (id) => deployCreateServer(String(id)),
+  refreshServer: (id) => deployRefreshServer(String(id)),
+  runs: () => deployRuns(),
+  current: () => deployCurrent(),
+  cancel: () => deployCancel(),
+  saveScript: async (id) => {
+    const { filename, script } = deploySetupScript(String(id));
+    const win = BrowserWindow.getFocusedWindow() ?? undefined;
+    const opts = { defaultPath: join(app.getPath('downloads'), filename), filters: [{ name: 'Script de bash', extensions: ['sh'] }] };
+    const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return undefined;
+    writeFileSync(r.filePath, script, { mode: 0o644 });
+    return r.filePath;
+  },
+};
+ipcMain.handle('deploy:call', async (e, action: unknown, args: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const fn = typeof action === 'string' ? deployHandlers[action] : undefined;
+  trail('despliegue', String(action));
+  if (!fn) throw new Error('Acción no permitida.');
+  const list = Array.isArray(args) ? args : [];
+  if (!isPlainJson(list, 200_000)) throw new Error('Datos inválidos.');
+  return fn(...list);
+});
+app.on('before-quit', () => void closeDeploy());
+app.on('before-quit', () => closePreviewWindow());
+
+// ── Auditoría de seguridad (skill de Cloudflare con Claude Code) ─────────
+// Carpeta sin espacios (las reglas de permisos de Claude Code van por ruta): ~/.guardian-ide
+const auditData = () => join(app.getPath('home'), '.guardian-ide');
+onAuditUpdate((st) => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audit:update', st);
+});
+ipcMain.handle('audit:status', (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return auditStatus();
+});
+ipcMain.handle('audit:runs', (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return auditRuns(auditData(), projectRoot());
+});
+ipcMain.handle('audit:run', (e, id: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return auditRun(auditData(), projectRoot(), id);
+});
+ipcMain.handle('audit:start', async (e, profile: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+  const label = profile === 'deep' ? 'profunda' : profile === 'standard' ? 'estándar' : 'rápida';
+  const opts = {
+    type: 'question' as const,
+    buttons: ['Iniciar auditoría', 'Cancelar'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+    message: `¿Iniciar la auditoría de seguridad ${label}?`,
+    detail: [
+      'Claude Code ejecutará el skill security-audit de Cloudflare sobre este proyecto con tu sesión.',
+      'Puede tardar de minutos a horas y usa tu plan de Claude (lanza varios agentes).',
+      '',
+      'Permisos: lee el proyecto, escribe solo en la carpeta de resultados (fuera del proyecto), sin red y sin ejecutar código del proyecto.',
+      'Queda registrado en la auditoría de Guardian.',
+    ].join('\n'),
+  };
+  const ok = (win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)).response === 0;
+  if (!ok) throw new Error('Cancelado: no se inició la auditoría.');
+  const sel = readSettings().llm;
+  return startAudit({ dataDir: auditData(), root: projectRoot(), profile, model: sel?.id === 'claude-code' ? sel.model : undefined });
+});
+ipcMain.handle('audit:cancel', (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return cancelAudit();
+});
+
+/** «Probar» de la documentación de la API: solo contra tu API local (localhost). */
+ipcMain.handle('api:try', async (e, req: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (!isPlainJson([req], 300_000)) throw new Error('Datos inválidos.');
+  const r = req as { method?: unknown; url?: unknown; headers?: unknown; body?: unknown };
+  const method = typeof r.method === 'string' && /^(GET|POST|PUT|PATCH|DELETE)$/.test(r.method) ? r.method : undefined;
+  if (!method || typeof r.url !== 'string') throw new Error('Petición inválida.');
+  const u = new URL(r.url);
+  if (!['http:', 'https:'].includes(u.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) throw new Error('Solo se puede probar contra tu API local (localhost).');
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries((r.headers ?? {}) as Record<string, unknown>)) {
+    if (typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(k) && v.length < 4000 && !/^(host|content-length|connection)$/i.test(k)) headers[k] = v;
+  }
+  const body = typeof r.body === 'string' && r.body && method !== 'GET' ? r.body : undefined;
+  if (body && !headers['content-type'] && !headers['Content-Type']) headers['content-type'] = 'application/json';
+  const t = Date.now();
+  const res = await fetch(u, { method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(15_000) }).catch((err: Error) => {
+    throw new Error(/ECONNREFUSED|fetch failed/.test(String(err.cause ?? err.message)) ? 'La API no responde: ejecútala desde «Ejecutar».' : err.message);
+  });
+  const text = await res.text();
+  const keep = ['content-type', 'x-request-id', 'ratelimit-remaining', 'retry-after', 'location', 'set-cookie'];
+  return {
+    status: res.status,
+    ms: Date.now() - t,
+    headers: Object.fromEntries([...res.headers].filter(([k]) => keep.includes(k)).map(([k, v]) => [k, k === 'set-cookie' ? v.replace(/=([^;]{6})[^;]*/g, '=$1…') : v])),
+    body: text.length > 200_000 ? `${text.slice(0, 200_000)}\n… (recortado)` : text,
+  };
+});
+
+// ── Asistente de IA ─────────────────────────────────────────────────────
+ipcMain.handle('llm:status', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const keys: Record<string, boolean> = {};
+  for (const p of PROVIDER_PRESETS) if (p.keyName) keys[p.id] = !!getSecret(p.keyName);
+  return {
+    presets: PROVIDER_PRESETS.map(({ id, label, description, auth, customBaseUrl, defaultModel, modelHint, docsUrl }) => ({
+      id, label, description, auth, customBaseUrl, defaultModel, modelHint, docsUrl,
+    })),
+    selected: readSettings().llm,
+    keys,
+  };
+});
+
+ipcMain.handle('llm:save', async (e, dto: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const d = (dto ?? {}) as Record<string, unknown>;
+  if (typeof d.id !== 'string') throw new Error('Proveedor inválido.');
+  const preset = presetOf(d.id);
+  const model = typeof d.model === 'string' ? d.model.trim().slice(0, 120) : undefined;
+  if (model && !/^[\w.:/@-]+$/.test(model)) throw new Error('Nombre de modelo inválido.');
+  const baseUrl = preset.customBaseUrl ? assertSafeBaseUrl(String(d.baseUrl ?? '')) : undefined;
+  if (typeof d.apiKey === 'string' && d.apiKey.trim()) {
+    if (!preset.keyName) throw new Error('Este proveedor no usa clave.');
+    setSecret(preset.keyName, d.apiKey.trim());
+  }
+  writeSettings({ llm: { id: preset.id, model: model || undefined, baseUrl } });
+  const dir = readSettings().projectDir;
+  if (dir && host) startHost(dir);
+  return { ok: true };
+});
+
+ipcMain.handle('llm:test', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const sel = readSettings().llm ?? { id: 'anthropic' };
+  if (sel.id === 'claude-code') {
+    const st = await checkClaudeCode({ model: sel.model });
+    return { ok: st.loggedIn, error: st.error, claudeCode: { installed: st.installed, version: st.version, loggedIn: st.loggedIn } };
+  }
+  try {
+    const provider = createProvider({ id: sel.id as ProviderId, model: sel.model, baseUrl: sel.baseUrl, maxTokens: 50 }, async (name) => {
+      const k = getSecret(name);
+      if (!k) throw new Error('Falta la API key: guárdala primero.');
+      return k;
+    });
+    return await testProvider(provider);
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+});
+
+/** Abre la Terminal con el CLI oficial para que inicies sesión tú mismo (/login). */
+ipcMain.handle('llm:login', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (process.platform === 'darwin') {
+    spawn('osascript', ['-e', 'tell application "Terminal" to do script "claude"', '-e', 'tell application "Terminal" to activate'], { detached: true, stdio: 'ignore' }).unref();
+  } else if (process.platform === 'win32') {
+    spawn('cmd.exe', ['/c', 'start', 'cmd', '/k', 'claude'], { detached: true, stdio: 'ignore' }).unref();
+  } else {
+    spawn('x-terminal-emulator', ['-e', 'claude'], { detached: true, stdio: 'ignore' }).on('error', () => undefined).unref();
+  }
+  return { ok: true };
+});
+
+// ── Ventanas ─────────────────────────────────────────────────────────────
+const secureWebPreferences = {
+  preload: join(here, 'preload.cjs'),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  webSecurity: true,
+  spellcheck: false,
+} as const;
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 380,
+    title: 'Guardian IDE',
+    backgroundColor: '#FFFFFF',
+    show: false,
+    webPreferences: secureWebPreferences,
+  });
+  win.once('ready-to-show', () => win.show());
+  void win.loadURL(`${APP_ORIGIN}/inicio`);
+  return win;
+}
+
+/** Pantalla emergente con la vista previa web/móvil del proyecto en desarrollo. */
+function openPreviewWindow(url: string, mode: 'web' | 'mobile' | 'both'): void {
+  const win = new BrowserWindow({
+    width: mode === 'mobile' ? 480 : 1440,
+    height: 940,
+    title: `Vista previa — ${mode}`,
+    alwaysOnTop: false,
+    webPreferences: secureWebPreferences,
+  });
+  const q = new URLSearchParams({ url, modo: mode, ventana: '1' });
+  void win.loadURL(`${APP_ORIGIN}/vista-previa?${q.toString()}`);
+}
+
+function buildMenu(): void {
+  const isMac = process.platform === 'darwin';
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(isMac ? [{ role: 'appMenu' as const }] : []),
+      {
+        label: 'Archivo',
+        submenu: [
+          { label: 'Abrir proyecto…', accelerator: 'CmdOrCtrl+O', click: () => void chooseProject() },
+          { type: 'separator' },
+          isMac ? { role: 'close' } : { role: 'quit' },
+        ],
+      },
+      { role: 'editMenu' },
+      {
+        label: 'Ver',
+        submenu: [
+          { role: 'reload' },
+          ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }]),
+          { type: 'separator' },
+          { role: 'resetZoom' },
+          { role: 'zoomIn' },
+          { role: 'zoomOut' },
+          { role: 'togglefullscreen' },
+        ],
+      },
+      { role: 'windowMenu' },
+    ]),
+  );
+}
+
+// ── Endurecimiento global ────────────────────────────────────────────────
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-navigate', (ev, url) => {
+    if (!url.startsWith(`${APP_ORIGIN}/`)) ev.preventDefault();
+  });
+  contents.on('will-attach-webview', (ev) => ev.preventDefault());
+  contents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+});
+
+app.enableSandbox();
+
+// Acerca de (menú de la app en macOS / Ayuda): versión y derechos del desarrollador.
+app.setAboutPanelOptions({
+  applicationName: 'Guardian IDE',
+  applicationVersion: app.getVersion(),
+  version: '',
+  copyright: `© ${Math.max(new Date().getFullYear(), 2026)} Alexander Quiroz. Todos los derechos reservados.`,
+  credits: 'Diseñado y desarrollado por Alexander Quiroz · alexanderquiroz.com',
+  website: 'https://alexanderquiroz.com',
+  authors: ['Alexander Quiroz'],
+});
+
+void app.whenReady().then(() => {
+  // Sin permisos de cámara, micrófono, notificaciones, etc.
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
+  // app://guardian/… sirve la UI compilada (con fallback a index.html para las rutas).
+  protocol.handle('app', (req) => {
+    const u = new URL(req.url);
+    if (u.host !== 'guardian') return new Response('No encontrado', { status: 404 });
+    const rel = normalize(decodeURIComponent(u.pathname)).replace(/^([/\\])+/, '');
+    let file = resolve(UI_DIR, rel);
+    if (!file.startsWith(UI_DIR + sep) && file !== UI_DIR) return new Response('Prohibido', { status: 403 });
+    if (!existsSync(file) || statSync(file).isDirectory()) file = join(UI_DIR, 'index.html');
+    const type = MIME[extname(file)] ?? 'application/octet-stream';
+    return new Response(readFileSync(file), {
+      headers: {
+        'content-type': type,
+        'content-security-policy': CSP,
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+      },
+    });
+  });
+
+  buildMenu();
+  remote.boot();
+  // No se reabre el último proyecto en silencio: la bienvenida muestra los proyectos
+  // abiertos recientemente y tú eliges con cuál trabajar.
+  createMainWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  host?.kill();
+  if (process.platform !== 'darwin') app.quit();
+});

@@ -1,0 +1,32 @@
+# Presupuestos de rendimiento. Los scripts fallan (exit 1) si no se cumplen.
+
+api:
+  # Usuarios virtuales simultáneos y duración por escenario
+  users: 50
+  durationSeconds: 20
+  thresholds:
+    p95Ms: 150
+    p99Ms: 400
+    maxErrorRate: 0.01     # 1 %
+    minRps: 200
+  # Flujo que repite cada usuario virtual (solo lecturas: no consume la IA)
+  flow:
+    - { method: GET, path: /api/health }
+    - { method: GET, path: /api/guardian/pending }
+    - { method: GET, path: /api/guardian/policy }
+    - { method: GET, path: /api/guardian/history }
+
+# Escalones para la prueba de estrés: se sube la carga hasta romper los umbrales.
+stress:
+  steps: [10, 50, 100, 200, 400]
+  durationSeconds: 10
+
+web:
+  # Lighthouse (lhci) sobre la PWA compilada
+  minScores:
+    performance: 0.9
+    accessibility: 0.9
+    best-practices: 0.9
+    seo: 0.8
+  # Tamaño máximo del bundle inicial (también en angular.json → budgets)
+  maxInitialKb: 350

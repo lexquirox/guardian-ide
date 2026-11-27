@@ -1,0 +1,901 @@
+import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter, map } from 'rxjs';
+import type { ChatListItemDto, ChatMessageDto, ChatSessionDto, PendingProposalDto } from '@guardian/contracts';
+import { Attention } from '../core/attention';
+import { AttentionAlerts } from './attention-alerts';
+import { GuardianClient } from '../core/guardian-client';
+import { WorkContext } from '../core/work-context';
+import { Icon } from './icon';
+import { PipelineStatus } from './pipeline-status';
+import { Markdown } from './markdown';
+import { Mascot } from './mascot';
+import { MascotMoodService } from '../core/mascot-mood';
+import { TerminalSession } from '../core/terminal-session';
+import { ProposalCard } from './proposal-card';
+
+interface PendingImage {
+  name: string;
+  mediaType: string;
+  base64: string;
+  url: string;
+}
+
+interface Part {
+  kind: 'text' | 'code';
+  text: string;
+  lang?: string;
+  /** Índice del bloque de código (para cruzarlo con la revisión de Guardian). */
+  block?: number;
+}
+
+interface ApplyState {
+  status: 'running' | 'ok' | 'bad' | 'error';
+  taskId?: string;
+  detail?: string;
+  /** No se pudo aplicar tal cual: ofrecer que la IA lo integre. */
+  integrate?: () => void;
+}
+
+/** Reconocimiento de voz del navegador (Chrome/Edge/Safari). En Electron no siempre existe. */
+type SpeechCtor = new () => {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  start(): void;
+  stop(): void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+};
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const MAX_IMAGE = 5_000_000;
+const ROUTE_LABEL: Record<string, string> = {
+  inicio: 'Inicio', propuestas: 'Propuestas', nueva: 'Nueva tarea', historial: 'Historial', archivos: 'Archivos',
+  adecuacion: 'Adecuación', seguridad: 'Seguridad', ajustes: 'Ajustes', ejecutar: 'Ejecutar', estudio: 'Estudio',
+};
+
+/**
+ * Burbuja de chat de desarrollo: conversación continua con la IA (misma sesión,
+ * como en la terminal), con el contexto de la pantalla y las reglas de Guardian.
+ * Acepta imágenes (adjuntar, pegar, arrastrar) y dictado por voz.
+ */
+@Component({
+  selector: 'app-chat-bubble',
+  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.is-page]': 'page()' },
+  template: `
+    @if (!open() && !page()) {
+      <button type="button" class="fab" [class.fab--alert]="attention.count()" (click)="fabMascot.bark(); openSoon()" [attr.aria-label]="attention.count() ? 'Abrir el chat: ' + attention.count() + ' cosa(s) para revisar' : 'Abrir el chat con la IA'" title="Chat con la IA (⌘J)">
+        <app-mascot #fabMascot [size]="56" [mood]="mood.mood()" [attention]="mood.needsYou()" />
+        @if (attention.count()) { <span class="fab__badge" aria-hidden="true">{{ attention.count() }}</span> }
+      </button>
+    } @else {
+      <section class="panel" [class.panel--wide]="wide()" [class.panel--page]="page()" role="dialog" aria-label="Chat con la IA" (dragover)="$event.preventDefault()" (drop)="onDrop($event)">
+        <header class="head">
+          <button type="button" class="avatar-btn" (click)="headMascot.bark()" title="Guardian" aria-label="Guardian (ladra)"><app-mascot #headMascot [size]="34" [mood]="mood.mood()" [attention]="mood.needsYou()" /></button>
+          <span class="head__title">
+            <strong>{{ session()?.title ?? 'Nueva conversación' }}</strong>
+            <span class="muted">{{ client.project().name ?? 'Sin proyecto' }} · {{ session()?.providerSession ? 'sesión de Claude Code activa' : 'reglas de Guardian' }}</span>
+          </span>
+          <button type="button" class="icon-btn" (click)="toggleProposals()" [class.is-on]="showProposals()" title="Propuestas pendientes" aria-label="Propuestas pendientes">
+            <app-icon name="inbox" [size]="16" />
+            @if (proposals().length) { <span class="dot-count">{{ proposals().length }}</span> }
+          </button>
+          <button type="button" class="icon-btn" (click)="showHistory.set(!showHistory())" [class.is-on]="showHistory()" title="Conversaciones" aria-label="Conversaciones"><app-icon name="history" [size]="16" /></button>
+          <button type="button" class="icon-btn" (click)="newChat()" title="Nueva conversación" aria-label="Nueva conversación"><app-icon name="plus" [size]="16" /></button>
+          @if (!page()) {
+            <button type="button" class="icon-btn" (click)="wide.set(!wide())" [title]="wide() ? 'Reducir' : 'Ampliar'" [attr.aria-label]="wide() ? 'Reducir' : 'Ampliar'"><app-icon name="expand" [size]="16" /></button>
+            <button type="button" class="icon-btn" (click)="toggle()" title="Cerrar" aria-label="Cerrar chat"><app-icon name="x" [size]="16" /></button>
+          }
+        </header>
+
+        <app-pipeline-status />
+
+        <app-attention-alerts (review)="reviewAlert($event)" (more)="toggleProposals()" />
+
+        @if (showProposals()) {
+          <div class="props">
+            <p class="props__title">Propuestas esperando tu decisión</p>
+            @for (p of proposals(); track p.taskId) {
+              <app-proposal-card [proposal]="p" [compact]="true" (decided)="refreshProposals(1500)" />
+            } @empty { <p class="muted pad">No hay propuestas pendientes.</p> }
+          </div>
+        }
+        @if (showHistory()) {
+          <ul class="history" role="list">
+            @for (c of chats(); track c.id) {
+              <li><button type="button" class="history__item" [class.is-active]="c.id === session()?.id" (click)="load(c.id)">
+                <span>{{ c.title }}</span><span class="muted">{{ c.updatedAt | date: 'd MMM, HH:mm' }} · {{ c.messages }} msj.</span>
+              </button></li>
+            } @empty { <li class="muted pad">Todavía no hay conversaciones.</li> }
+          </ul>
+        }
+
+        <div class="messages" #scroller aria-live="polite">
+          @if (!messages().length) {
+            <div class="hello">
+              <button type="button" class="avatar-btn" (click)="helloMascot.bark()" aria-label="Guardian (ladra)"><app-mascot #helloMascot [size]="88" [glow]="true" /></button>
+              <p><strong>¿En qué trabajamos?</strong></p>
+              <p class="muted">Pregunta sobre lo que tienes en pantalla. Conozco tus reglas de negocio, seguridad y diseño. Para cambiar código preparo el encargo y Guardian lo valida.</p>
+              <div class="suggest">
+                @for (s of suggestions(); track s) { <button type="button" (click)="draft.set(s)">{{ s }}</button> }
+              </div>
+            </div>
+          }
+          @for (m of messages(); track $index) {
+            <article class="msg" [class.msg--me]="m.role === 'user'">
+              @if (m.role === 'user' && m.context && (m.context.file || m.context.endpoint)) {
+                <span class="msg__ctx">{{ m.context.file }}{{ m.context.line ? ':' + m.context.line : '' }} {{ m.context.endpoint }}</span>
+              }
+              @for (img of localImages()[$index] ?? []; track img) { <img class="msg__img" [src]="img" alt="Imagen adjunta" /> }
+              @if (!localImages()[$index]) { @for (img of m.images ?? []; track img.file) { <span class="chip"><app-icon name="image" [size]="12" /> {{ img.name }}</span> } }
+              <div class="bubble">
+                @for (p of parts(display(m)); track $index) {
+                  @if (p.kind === 'code') {
+                    @let rv = blockReview(m, p.block!);
+                    <div class="codebox" [class.codebox--bad]="rv?.violations?.length">
+                      <pre class="code">{{ p.text }}</pre>
+                      @if (m.role === 'assistant') {
+                        <div class="codebox__bar">
+                          @if (rv) {
+                            <span class="mini" [class.mini--ok]="!rv.violations.length" [class.mini--bad]="rv.violations.length">
+                              <app-icon [name]="rv.violations.length ? 'alert' : 'shield'" [size]="11" /> {{ rv.violations.length ? rv.violations.length + ' problema(s)' : 'Cumple' }}
+                            </span>
+                            @if (rv.file) { <span class="mini mono">{{ rv.file }}</span> }
+                          }
+                          <span class="spacer"></span>
+                          <button type="button" class="act" (click)="copy(p.text)"><app-icon name="copy" [size]="11" /> Copiar</button>
+                          @if (isShell(p.lang) && client.isDesktop) {
+                            <button type="button" class="act" (click)="toTerminal(p.text)" title="Lo deja escrito en la terminal del IDE; Guardian lo revisa y te pide permiso al ejecutarlo"><app-icon name="terminal" [size]="11" /> Llevar a la terminal</button>
+                          }
+                          @if (rv && !rv.violations.length) {
+                            @if (isDirect(p.text)) {
+                              <button type="button" class="act act--primary" [disabled]="apply()[key(-1, m, p.block)]?.status === 'running'" (click)="applyCode(m, $index, p)"
+                                title="Guardian convierte este bloque en una propuesta SIN volver a llamar a la IA: lo valida y espera tu aprobación"><app-icon name="check" [size]="11" /> Aplicar tal cual</button>
+                            } @else {
+                              <button type="button" class="act" [disabled]="apply()[key(-1, m, p.block)]?.status === 'running'" (click)="integrate(m, p)"
+                                title="Es un fragmento: aplicarlo tal cual borraría el resto del archivo. La IA lo integra en el archivo y Guardian valida el resultado"><app-icon name="spark" [size]="11" /> Pedir a la IA que lo integre</button>
+                            }
+                          }
+                        </div>
+                        @for (v of rv?.violations ?? []; track $index) { <p class="viol">[{{ v.code }}] {{ v.message }}</p> }
+                        @if (apply()[key(-1, m, p.block)]; as st) { <ng-container [ngTemplateOutlet]="applyTpl" [ngTemplateOutletContext]="{ $implicit: st }" /> }
+                      }
+                    </div>
+                  } @else { @if (m.role === 'assistant') { <app-md [text]="p.text" [unknown]="m.review?.unknown ?? []" /> } @else { <p class="text">{{ p.text }}</p> } }
+                }
+              </div>
+              @if (m.role === 'assistant') {
+                @if (m.review; as r) {
+                  <details class="review" [class.review--bad]="!r.ok">
+                    <summary>
+                      <span class="review__state"><app-icon [name]="r.ok ? 'shield' : 'alert'" [size]="12" /> Chequeo de Guardian: {{ r.ok ? 'cumple' : 'revisar' }}</span>
+                      @if (r.checks?.length) { <span class="mini">{{ passed(r) }}/{{ r.checks!.length }}</span> }
+                      @if (r.corrected) { <span class="mini" title="La primera respuesta no cumplía y la IA la corrigió">corregida</span> }
+                      @for (c of r.missing; track c) { <span class="mini mini--warn" title="Guardian lo detectó en el código pero la IA no lo citó">{{ c }}?</span> }
+                    </summary>
+                    <ul class="checks">
+                      @for (c of r.checks ?? []; track c.id) {
+                        <li [class.is-bad]="!c.ok"><app-icon [name]="c.ok ? 'check' : 'alert'" [size]="12" /><span>{{ c.label }}@if (c.detail) { <span class="muted"> · {{ c.detail }}</span> }</span></li>
+                      }
+                      @for (s of r.structure ?? []; track s) { <li class="is-bad"><app-icon name="alert" [size]="12" /><span>{{ s }}</span></li> }
+                    </ul>
+                  </details>
+                }
+                <div class="msg__actions">
+                  @if (taskOf(m.content); as task) {
+                    <button type="button" class="act act--primary" [disabled]="apply()[msgKey(m)]?.status === 'running'" (click)="applyTask(m, task)"><app-icon name="check" [size]="12" /> Aplicar con Guardian</button>
+                    <button type="button" class="act" (click)="toTask(task)"><app-icon name="arrow" [size]="12" /> Editar como tarea</button>
+                  }
+                  <button type="button" class="act" (click)="copy(m.content)"><app-icon name="copy" [size]="12" /> Copiar</button>
+                </div>
+                @if (apply()[msgKey(m)]; as st) { <ng-container [ngTemplateOutlet]="applyTpl" [ngTemplateOutletContext]="{ $implicit: st }" /> }
+              }
+            </article>
+          }
+          @if (busy()) { <div class="typing" aria-label="La IA está respondiendo"><span></span><span></span><span></span></div> }
+          @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+        </div>
+
+        <footer class="composer">
+          @if (!page()) {
+          <div class="ctx">
+            <label class="ctx__toggle"><input type="checkbox" [checked]="withContext()" (change)="withContext.set(!withContext())" /> Contexto</label>
+            @if (withContext()) {
+              <span class="chip">{{ routeLabel() }}</span>
+              @if (ctx().file) { <span class="chip chip--file" [title]="ctx().file!">{{ fileName(ctx().file!) }}{{ ctx().line ? ':' + ctx().line : '' }}</span> }
+              @if (ctx().endpoint) { <span class="chip chip--ep">{{ ctx().endpoint }}</span> }
+            }
+          </div>
+          }
+          @if (pending().length) {
+            <div class="thumbs">
+              @for (p of pending(); track p.url) {
+                <span class="thumb"><img [src]="p.url" [alt]="p.name" /><button type="button" aria-label="Quitar imagen" (click)="removeImage(p)"><app-icon name="x" [size]="10" /></button></span>
+              }
+            </div>
+          }
+          @if (voiceTip()) { <p class="tip">{{ voiceTip() }}</p> }
+          <div class="input">
+            <textarea
+              #box
+              rows="1"
+              [value]="draft()"
+              (input)="draft.set($any($event.target).value); grow()"
+              (keydown.enter)="onEnter($any($event))"
+              (paste)="onPaste($event)"
+              placeholder="Escribe, pega una imagen o dicta…"
+              aria-label="Mensaje para la IA"
+            ></textarea>
+            <label class="icon-btn" title="Adjuntar imagen">
+              <app-icon name="image" [size]="18" />
+              <input class="sr-only" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple (change)="onFiles($event)" />
+            </label>
+            <button type="button" class="icon-btn" [class.is-rec]="listening()" (click)="toggleVoice()" [title]="listening() ? 'Detener dictado' : 'Dictar por voz'" [attr.aria-label]="listening() ? 'Detener dictado' : 'Dictar por voz'">
+              <app-icon name="mic" [size]="18" />
+            </button>
+            <button type="button" class="send" [disabled]="busy() || (!draft().trim() && !pending().length)" (click)="send()" aria-label="Enviar">
+              <app-icon name="up" [size]="18" />
+            </button>
+          </div>
+        </footer>
+      </section>
+    }
+
+    <ng-template #applyTpl let-st>
+      <div class="applied" [class.applied--ok]="st.status === 'ok'" [class.applied--bad]="st.status === 'bad' || st.status === 'error'">
+        @switch (st.status) {
+          @case ('running') { <span>{{ st.detail ?? 'Guardian está validando la propuesta…' }}</span> }
+          @case ('ok') {
+            @if (proposalById(st.taskId); as prop) {
+              <app-proposal-card class="inline-card" [proposal]="prop" [compact]="true" (decided)="refreshProposals(1500)" />
+            } @else {
+              <span>Propuesta lista para tu aprobación.</span> <button type="button" class="act act--primary" (click)="openProposal(st.taskId)">Revisar y aplicar <app-icon name="arrow" [size]="11" /></button>
+            }
+          }
+          @case ('bad') { <span>{{ st.detail }}</span> @if (st.integrate) { <button type="button" class="act" (click)="st.integrate()"><app-icon name="spark" [size]="11" /> Pedir a la IA que lo integre</button> } }
+          @case ('error') { <span>{{ st.detail }}</span> @if (st.integrate) { <button type="button" class="act" (click)="st.integrate()"><app-icon name="spark" [size]="11" /> Pedir a la IA que lo integre</button> } }
+        }
+      </div>
+    </ng-template>
+  `,
+  styles: `
+    :host { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: 40; }
+    .fab {
+      display: grid; place-items: center; width: 64px; height: 64px; padding: 0;
+      border: 0; border-radius: var(--radius-full);
+      background: transparent; color: var(--color-primary-contrast);
+      cursor: pointer;
+      transition: transform var(--dur-fast) var(--ease-standard);
+    }
+    .avatar-btn { display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: var(--radius-full); background: transparent; cursor: pointer; }
+    .avatar-btn:focus-visible, .fab:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .fab:hover { transform: translateY(-2px); }
+    .panel {
+      display: flex; flex-direction: column;
+      width: 420px; height: min(680px, calc(100dvh - 2 * var(--space-6)));
+      border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+      background:
+        radial-gradient(120% 55% at 50% 115%, var(--color-glow), transparent 70%),
+        radial-gradient(80% 40% at 15% -10%, var(--color-glow-soft), transparent 70%),
+        var(--color-surface);
+      box-shadow: 0 24px 60px var(--color-shadow-soft);
+      overflow: hidden;
+    }
+    .panel--wide { width: min(760px, calc(100vw - 2 * var(--space-6))); }
+    .head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border); }
+    .head__title { display: grid; flex: 1; min-width: 0; }
+    .head__title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-sm); }
+    .avatar { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--radius-full); background: var(--color-primary-soft); color: var(--color-primary); }
+    .avatar--big { width: 48px; height: 48px; }
+    .muted { color: var(--color-text-muted); font-size: var(--font-xs); }
+    .pad { padding: var(--space-3) var(--space-4); }
+    .icon-btn { position: relative; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); cursor: pointer; }
+    .icon-btn:hover, .icon-btn.is-on { background: var(--color-surface-alt); color: var(--color-text); }
+    .icon-btn.is-rec { background: var(--color-warning-soft); color: var(--color-danger); }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .history { max-height: 220px; margin: 0; padding: var(--space-2); overflow: auto; list-style: none; border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); }
+    .history__item { display: grid; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
+    .history__item:hover, .history__item.is-active { background: var(--color-surface); }
+    .messages { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-4); padding: var(--space-4); overflow: auto; }
+    .head, .history, .composer { flex: none; }
+    .hello { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-6) var(--space-2); text-align: center; }
+    .hello p { margin: 0; }
+    .suggest { display: grid; gap: var(--space-2); width: 100%; margin-top: var(--space-3); }
+    .suggest button { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
+    .suggest button:hover { background: var(--color-surface-alt); }
+    .msg { display: grid; justify-items: start; gap: var(--space-1); max-width: 92%; }
+    .msg--me { justify-self: end; justify-items: end; }
+    /* La respuesta de la IA usa todo el ancho: app-md es un contenedor (container-type) sin ancho propio y,
+       ajustada a su contenido, la burbuja se encogía hasta dejar dos o tres palabras por línea. */
+    .msg:not(.msg--me) { width: 100%; justify-items: stretch; }
+    .msg__ctx { color: var(--color-text-muted); font: var(--font-xs) ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .msg__img { max-width: 220px; max-height: 160px; border-radius: var(--radius-md); }
+    .bubble { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--color-surface-alt); color: var(--color-text); font-size: var(--font-sm); line-height: 1.55; min-width: 0; max-width: 100%; }
+    .msg--me .bubble { background: var(--color-primary); color: var(--color-primary-contrast); }
+    .text { margin: 0 0 var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .text:last-child { margin-bottom: 0; }
+    .code { margin: var(--space-2) 0; padding: var(--space-3); overflow: auto; border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font: var(--font-xs) / 1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .msg__actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+    .codebox { margin: var(--space-2) 0; border-radius: var(--radius-sm); background: var(--color-surface); overflow: hidden; }
+    .codebox .code { margin: 0; }
+    .codebox--bad { box-shadow: inset 0 0 0 1px var(--color-danger); }
+    .codebox__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); border-top: 1px solid var(--color-border); }
+    .spacer { flex: 1; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mini { display: inline-flex; align-items: center; gap: 2px; padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--color-surface-alt); color: var(--color-text-muted); font-size: var(--font-xs); }
+    .mini--ok { background: var(--color-success-soft); color: var(--color-success); }
+    .mini--bad { background: var(--color-warning-soft); color: var(--color-danger); }
+    .mini--warn { background: var(--color-warning-soft); color: var(--color-warning); }
+    .viol { margin: 0; padding: var(--space-1) var(--space-3); color: var(--color-danger); font-size: var(--font-xs); }
+    .review { width: 100%; font-size: var(--font-xs); }
+    .review summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); cursor: pointer; list-style: none; }
+    .review summary::-webkit-details-marker { display: none; }
+    .checks { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-alt); list-style: none; }
+    .checks li { display: flex; align-items: flex-start; gap: var(--space-2); color: var(--color-success); }
+    .checks li span { color: var(--color-text); }
+    .checks li.is-bad { color: var(--color-warning); }
+    .review__state { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-success); font-size: var(--font-xs); font-weight: 600; }
+    .review--bad .review__state { color: var(--color-danger); }
+    .inline-card { flex-basis: 100%; }
+    .props { flex: none; display: grid; gap: var(--space-2); max-height: 50%; padding: var(--space-3); overflow: auto; border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); }
+    .props__title { margin: 0; color: var(--color-text-muted); font-size: var(--font-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    .dot-count { position: absolute; top: 2px; right: 2px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--radius-full); background: var(--color-warning); color: var(--color-navy); font-size: var(--font-xs); line-height: 14px; text-align: center; transform: scale(0.8); }
+    .applied { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-alt); font-size: var(--font-xs); }
+    .applied--ok { background: var(--color-success-soft); }
+    .applied--bad { background: var(--color-warning-soft); color: var(--color-danger); }
+    .act[disabled] { opacity: 0.5; cursor: default; }
+    .act { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2); border: 0; border-radius: var(--radius-full); background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+    .act:hover { background: var(--color-surface-alt); color: var(--color-text); }
+    .act--primary { background: var(--color-primary-soft); color: var(--color-primary-strong); }
+    .typing { display: inline-flex; gap: 4px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--color-surface-alt); justify-self: start; }
+    .typing span { width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-text-muted); animation: blink var(--dur-slow) var(--ease-standard) infinite alternate; }
+    .typing span:nth-child(2) { animation-delay: var(--dur-fast); }
+    .typing span:nth-child(3) { animation-delay: var(--dur-base); }
+    @keyframes blink { from { opacity: 0.25; } to { opacity: 1; } }
+    .error { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-warning-soft); color: var(--color-danger); font-size: var(--font-sm); }
+    .composer { display: grid; gap: var(--space-2); padding: var(--space-3); border-top: 1px solid var(--color-border); }
+    .ctx { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+    .ctx__toggle { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-1); color: var(--color-text-muted); font-size: var(--font-xs); cursor: pointer; }
+    .ctx__toggle input { accent-color: var(--color-primary); }
+    .chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 200px; padding: 1px var(--space-2); overflow: hidden; border-radius: var(--radius-full); background: var(--color-surface-alt); color: var(--color-text-muted); font-size: var(--font-xs); text-overflow: ellipsis; white-space: nowrap; }
+    .chip--file { color: var(--color-info); }
+    .chip--ep { color: var(--color-warning); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .thumbs { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+    .thumb { position: relative; }
+    .thumb img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--radius-sm); }
+    .thumb button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: var(--radius-full); background: var(--color-text); color: var(--color-surface); cursor: pointer; }
+    .tip { margin: 0; color: var(--color-text-muted); font-size: var(--font-xs); }
+    .input { display: flex; align-items: flex-end; gap: var(--space-1); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+    .input:focus-within { border-color: var(--color-primary); }
+    .input textarea { flex: 1; min-height: 32px; max-height: 160px; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: none; }
+    .input textarea:focus-visible { outline: none; }
+    .send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 0; border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-primary-contrast); cursor: pointer; }
+    .send[disabled] { opacity: 0.4; cursor: default; }
+    @media (max-width: 959px) {
+      :host { right: var(--space-4); bottom: calc(88px + env(safe-area-inset-bottom)); }
+      .panel, .panel--wide { position: fixed; inset: 0; width: auto; height: auto; border-radius: 0; }
+    }
+    .fab { position: relative; }
+    .fab__badge { position: absolute; top: 0; right: 0; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-danger); color: var(--color-primary-contrast); font-size: var(--font-xs); font-weight: 700; box-shadow: 0 0 0 2px var(--color-surface); }
+    .fab--alert { animation: ring var(--dur-slow) var(--ease-emphasized) 3; }
+    @keyframes ring { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
+    @media (prefers-reduced-motion: reduce) { .fab--alert { animation: none; } }
+    /* Modo página (teléfono): el chat ocupa su contenedor, sin flotar. */
+    :host(.is-page) { position: static; display: flex; flex: 1; min-height: 0; }
+    .panel.panel--page { position: static; flex: 1; width: 100%; height: auto; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+    .panel--page .composer { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
+    @media (prefers-reduced-motion: reduce) {
+      .fab { transition: none; }
+      .typing span { animation: none; }
+    }
+  `,
+})
+export class ChatBubble implements OnDestroy {
+  protected readonly client = inject(GuardianClient);
+  private readonly router = inject(Router);
+  private readonly term = inject(TerminalSession);
+  private readonly work = inject(WorkContext);
+  private readonly scroller = viewChild<ElementRef<HTMLDivElement>>('scroller');
+  private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
+  private readonly headMascot = viewChild<Mascot>('headMascot');
+
+  /** Modo página: siempre abierto y ocupando la pantalla (PWA del teléfono). */
+  readonly page = input(false);
+  protected readonly open = signal(false);
+  protected readonly attention = inject(Attention);
+  protected readonly mood = inject(MascotMoodService);
+  protected readonly wide = signal(false);
+  protected readonly showHistory = signal(false);
+  protected readonly session = signal<ChatSessionDto | undefined>(undefined);
+  protected readonly chats = signal<ChatListItemDto[]>([]);
+  protected readonly draft = signal('');
+  protected readonly pending = signal<PendingImage[]>([]);
+  /** Miniaturas de imágenes enviadas en esta sesión de la app (por índice de mensaje). */
+  protected readonly localImages = signal<Record<number, string[]>>({});
+  protected readonly busy = signal(false);
+  protected readonly error = signal('');
+  protected readonly withContext = signal(true);
+  protected readonly listening = signal(false);
+  /** Estado de "Aplicar con Guardian" por mensaje o por bloque de código. */
+  protected readonly apply = signal<Record<string, ApplyState>>({});
+  protected readonly proposals = signal<PendingProposalDto[]>([]);
+  protected readonly showProposals = signal(false);
+  protected readonly voiceTip = signal('');
+  private recognizer?: InstanceType<SpeechCtor>;
+
+  private readonly url = toSignal(this.router.events.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd), map((e) => e.urlAfterRedirects)), { initialValue: this.router.url });
+  protected readonly messages = computed<ChatMessageDto[]>(() => this.session()?.messages ?? []);
+  protected readonly ctx = computed(() => this.work.current());
+  protected readonly routeLabel = computed(() => ROUTE_LABEL[this.url().split(/[/?#]/)[1] ?? ''] ?? (this.url().split('?')[0] || '/'));
+  protected readonly suggestions = computed(() => {
+    const c = this.ctx();
+    if (c.endpoint) return [`¿Qué recibe y qué devuelve ${c.endpoint}? ¿Le falta alguna prueba?`, `Revisa ${c.endpoint} contra los controles de seguridad`];
+    if (c.file) return [`Explícame ${this.fileName(c.file)} y sus riesgos`, `¿Qué reglas de negocio aplican a ${this.fileName(c.file)}?`];
+    return ['¿Qué controles de seguridad aplican a mi proyecto?', 'Ayúdame a planear la siguiente funcionalidad', '¿Qué endpoints no tienen pruebas?'];
+  });
+
+  private readonly keyHandler = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      this.toggle();
+    }
+  };
+
+  constructor() {
+    document.addEventListener('keydown', this.keyHandler);
+    // Llega algo para revisar: se actualiza la lista de propuestas del chat.
+    effect(() => {
+      if (this.attention.pulse() && this.open()) untracked(() => void this.refreshProposals());
+    });
+    // En modo página el chat arranca abierto, con la lista de conversaciones y las propuestas.
+    effect(() => {
+      if (!this.page()) return;
+      this.client.projectVersion();
+      untracked(() => {
+        this.open.set(true);
+        void this.refreshList();
+        void this.refreshProposals();
+      });
+    });
+    effect(() => {
+      this.messages();
+      this.busy();
+      queueMicrotask(() => {
+        const el = this.scroller()?.nativeElement;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    });
+    // Otras pantallas (p. ej. Ejecutar) pueden abrir el chat con una pregunta lista.
+    effect(() => {
+      const req = this.work.ask();
+      if (!req) return;
+      queueMicrotask(() => this.work.ask.set(undefined));
+      this.open.set(true);
+      this.draft.set(req.text);
+      void this.refreshList();
+      setTimeout(() => {
+        this.grow();
+        this.box()?.nativeElement.focus();
+      }, 30);
+    });
+    // Al cambiar de proyecto, la conversación anterior ya no aplica.
+    effect(() => {
+      this.client.projectVersion();
+      this.session.set(undefined);
+      this.localImages.set({});
+    });
+  }
+
+  ngOnDestroy(): void {
+    document.removeEventListener('keydown', this.keyHandler);
+    this.recognizer?.stop();
+    for (const p of this.pending()) URL.revokeObjectURL(p.url);
+  }
+
+  /** Deja ver el ladrido de la mascota antes de abrir el panel. */
+  protected openSoon(): void {
+    const reduce = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => { if (!this.open()) this.toggle(); }, reduce ? 0 : 520);
+  }
+
+  protected toggle(): void {
+    this.open.update((v) => !v);
+    if (this.open()) {
+      void this.refreshList();
+      void this.refreshProposals();
+      setTimeout(() => this.box()?.nativeElement.focus(), 30);
+    }
+  }
+
+  private async refreshList(): Promise<void> {
+    try {
+      this.chats.set(await this.client.chatList());
+    } catch {
+      /* sin proyecto o sin conexión */
+    }
+  }
+
+  protected newChat(): void {
+    this.session.set(undefined);
+    this.localImages.set({});
+    this.showHistory.set(false);
+    this.error.set('');
+  }
+
+  protected async load(id: string): Promise<void> {
+    try {
+      this.session.set(await this.client.chatGet(id));
+      this.localImages.set({});
+      this.showHistory.set(false);
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+  }
+
+  protected fileName(path: string): string {
+    return path.split('/').pop() ?? path;
+  }
+
+  /** El mensaje del usuario se guarda con el bloque <contexto>; en pantalla se muestra limpio. */
+  protected display(m: ChatMessageDto): string {
+    return m.role === 'user' ? m.content.replace(/^<contexto>[\s\S]*?<\/contexto>\s*/, '') : m.content;
+  }
+
+  protected parts(text: string): Part[] {
+    const out: Part[] = [];
+    const re = /```([\w-]*)\n?([\s\S]*?)```/g;
+    let last = 0;
+    let block = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      if (m.index > last) out.push({ kind: 'text', text: text.slice(last, m.index).trim() });
+      out.push({ kind: 'code', text: m[2]!.replace(/\n$/, ''), lang: m[1] || undefined, block: block++ });
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push({ kind: 'text', text: text.slice(last).trim() });
+    return out.filter((p) => p.text);
+  }
+
+  protected taskOf(content: string): string | undefined {
+    const m = /##\s*Encargo para Guardian\s*\n([\s\S]+)/i.exec(content);
+    return m?.[1]?.trim() || undefined;
+  }
+
+  protected async refreshProposals(delay = 0): Promise<void> {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    try {
+      this.proposals.set([...(await this.client.listPending())].reverse());
+    } catch {
+      /* sin proyecto */
+    }
+  }
+
+  /** Abre la propuesta del aviso; en el chat se ve la lista para decidir sin salir. */
+  protected reviewAlert(id: string): void {
+    this.attention.dismiss(id);
+    this.showProposals.set(true);
+    this.showHistory.set(false);
+    void this.refreshProposals();
+    if (!this.open()) this.open.set(true);
+    if (this.page()) return;
+    void this.router.navigate(['/propuestas', id]);
+  }
+
+  protected toggleProposals(): void {
+    this.showProposals.update((v) => !v);
+    this.showHistory.set(false);
+    if (this.showProposals()) void this.refreshProposals();
+  }
+
+  protected proposalById(id?: string): PendingProposalDto | undefined {
+    return id ? this.proposals().find((p) => p.taskId === id) : undefined;
+  }
+
+  protected passed(r: { checks?: { ok: boolean }[] }): number {
+    return (r.checks ?? []).filter((c) => c.ok).length;
+  }
+
+  protected blockReview(m: ChatMessageDto, block: number) {
+    return m.review?.blocks.find((b) => b.index === block);
+  }
+
+  protected msgKey(m: ChatMessageDto): string {
+    return `m:${m.at}`;
+  }
+
+  protected key(_i: number, m: ChatMessageDto, block?: number): string {
+    return `b:${m.at}:${block ?? 0}`;
+  }
+
+  /** Archivo de contexto del mensaje del usuario al que responde esta respuesta. */
+  private contextFileFor(m: ChatMessageDto): string | undefined {
+    const list = this.messages();
+    const i = list.indexOf(m);
+    for (let j = i - 1; j >= 0; j--) if (list[j]!.role === 'user') return list[j]!.context?.file;
+    return undefined;
+  }
+
+  private async filesFor(paths: (string | undefined)[]): Promise<{ path: string; content: string }[]> {
+    if (!this.client.isDesktop) return [];
+    const out: { path: string; content: string }[] = [];
+    for (const p of [...new Set(paths.filter((x): x is string => !!x))]) {
+      try {
+        const f = await this.client.workspace.read(p);
+        // Un archivo grande llega por partes: enviar una parte como si fuera el archivo
+        // completo haría que la IA lo reescriba truncado. Va sin contenido.
+        if (!f.readOnly) out.push({ path: f.path, content: f.content });
+      } catch {
+        /* archivo nuevo o protegido: va sin contenido */
+      }
+    }
+    return out;
+  }
+
+  private async submit(stateKey: string, task: string, paths: (string | undefined)[]): Promise<void> {
+    this.apply.update((a) => ({ ...a, [stateKey]: { status: 'running' } }));
+    const done = this.mood.begin(`aplicar:${stateKey}`);
+    try {
+      const files = await this.filesFor(paths);
+      const r = (await this.client.submitTask({ task, files })) as { status: string; taskId: string; violations?: unknown[] };
+      this.apply.update((a) => ({
+        ...a,
+        [stateKey]: r.status === 'pending_approval'
+          ? { status: 'ok' as const, taskId: r.taskId }
+          : { status: 'bad', taskId: r.taskId, detail: `Guardian rechazó la propuesta (${r.violations?.length ?? 0} problema(s)). Edítala como tarea para ajustarla.` },
+      }));
+      await this.refreshProposals();
+      if (r.status === 'pending_approval') this.mood.celebrate();
+      else this.mood.fail();
+    } catch (e) {
+      this.apply.update((a) => ({ ...a, [stateKey]: { status: 'error', detail: (e as Error).message } }));
+      this.mood.fail();
+    } finally {
+      done();
+    }
+  }
+
+  /** Envía el encargo de la respuesta por el flujo completo de Guardian (sin salir del chat). */
+  protected applyTask(m: ChatMessageDto, task: string): void {
+    const controls = m.review?.cited.length ? `\n\nControles y reglas indicados en el chat: ${m.review.cited.join(', ')}` : '';
+    const files = [this.contextFileFor(m), ...(m.review?.blocks.map((b) => b.file) ?? [])];
+    void this.submit(this.msgKey(m), `${task}${controls}`, files);
+  }
+
+  /** ¿El bloque dice exactamente qué hacer (archivo completo o reemplazos exactos)? Entonces se aplica tal cual. */
+  protected isDirect(code: string): boolean {
+    return /^[ \t]*(?:\/\/|#|<!--|\/\*)[ \t]*archivo:[ \t]*\S+[ \t]*\((completo|reemplazar)\)/i.test(code);
+  }
+
+  /**
+   * Aplica el bloque TAL CUAL: Guardian lo convierte en propuesta sin volver a llamar a la IA
+   * (rápido y sin reinterpretar el código). Si no se puede (fragmento, reemplazo que no cuadra,
+   * algo marcado con ⚠), ofrece que la IA lo integre.
+   */
+  protected async applyCode(m: ChatMessageDto, _i: number, p: Part): Promise<void> {
+    const chatId = this.session()?.id;
+    const stateKey = this.key(-1, m, p.block);
+    if (!chatId || !this.isDirect(p.text)) return this.integrate(m, p);
+    this.apply.update((a) => ({ ...a, [stateKey]: { status: 'running', detail: 'Guardian valida el bloque tal cual (sin IA)…' } }));
+    const done = this.mood.begin(`aplicar:${stateKey}`);
+    const integrate = () => this.integrate(m, p);
+    try {
+      const r = await this.client.chatApplyBlock({ chatId, at: m.at, block: p.block! });
+      if (r.status === 'pending_approval') {
+        this.apply.update((a) => ({ ...a, [stateKey]: { status: 'ok', taskId: r.taskId } }));
+        await this.refreshProposals();
+        this.mood.celebrate();
+      } else if (r.status === 'rejected_by_guardian') {
+        const first = r.violations.slice(0, 2).map((v) => `${v.message}`).join(' · ');
+        this.apply.update((a) => ({ ...a, [stateKey]: { status: 'bad', taskId: r.taskId, detail: `Guardian no lo acepta tal cual (${r.violations.length} problema(s)): ${first}`, integrate } }));
+        this.mood.fail();
+      } else {
+        this.apply.update((a) => ({ ...a, [stateKey]: { status: 'bad', detail: r.message, integrate } }));
+        this.mood.fail();
+      }
+    } catch (e) {
+      this.apply.update((a) => ({ ...a, [stateKey]: { status: 'error', detail: (e as Error).message, integrate } }));
+      this.mood.fail();
+    } finally {
+      done();
+    }
+  }
+
+  /** La IA integra el bloque en el archivo (flujo de tarea completo, con reintentos). */
+  protected integrate(m: ChatMessageDto, p: Part): void {
+    const rv = this.blockReview(m, p.block!);
+    const file = rv?.file ?? this.contextFileFor(m);
+    const task = [
+      `Aplica este cambio${file ? ` en ${file}` : ''} tal como se acordó en el chat de desarrollo.`,
+      '',
+      '```' + (p.lang ?? ''),
+      p.text,
+      '```',
+      '',
+      `Contexto: ${this.taskOf(m.content) ?? this.display(m).split('\n').slice(0, 6).join(' ')}`,
+      m.review?.cited.length ? `Controles: ${m.review.cited.join(', ')}` : '',
+    ].join('\n');
+    void this.submit(this.key(-1, m, p.block), task, [file]);
+  }
+
+  protected openProposal(id?: string): void {
+    if (id) void this.router.navigate(['/propuestas', id]);
+  }
+
+  protected toTask(task: string): void {
+    void this.router.navigate(['/nueva'], { queryParams: { tarea: task } });
+  }
+
+  protected async copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      /* portapapeles no disponible */
+    }
+  }
+
+  protected grow(): void {
+    const el = this.box()?.nativeElement;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }
+
+  protected onEnter(e: KeyboardEvent): void {
+    if (e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    void this.send();
+  }
+
+  // ── imágenes ─────────────────────────────────────────────────────────
+  private async addFiles(files: Iterable<File>): Promise<void> {
+    for (const f of files) {
+      if (!IMAGE_TYPES.includes(f.type)) {
+        this.error.set(`Solo imágenes PNG, JPG, GIF o WebP (${f.name}).`);
+        continue;
+      }
+      if (f.size > MAX_IMAGE) {
+        this.error.set(`${f.name} supera 5 MB.`);
+        continue;
+      }
+      if (this.pending().length >= 6) break;
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(f);
+      });
+      this.pending.update((list) => [...list, { name: f.name || 'imagen.png', mediaType: f.type, base64, url: URL.createObjectURL(f) }]);
+    }
+  }
+
+  protected onFiles(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    void this.addFiles(Array.from(input.files ?? []));
+    input.value = '';
+  }
+
+  protected onPaste(e: ClipboardEvent): void {
+    const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+    if (files.length) {
+      e.preventDefault();
+      void this.addFiles(files);
+    }
+  }
+
+  protected onDrop(e: DragEvent): void {
+    e.preventDefault();
+    void this.addFiles(Array.from(e.dataTransfer?.files ?? []));
+  }
+
+  protected removeImage(p: PendingImage): void {
+    URL.revokeObjectURL(p.url);
+    this.pending.update((list) => list.filter((x) => x !== p));
+  }
+
+  // ── voz ──────────────────────────────────────────────────────────────
+  protected toggleVoice(): void {
+    if (this.listening()) {
+      this.recognizer?.stop();
+      return;
+    }
+    const w = window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    const mac = navigator.userAgent.includes('Mac');
+    const fallback = mac
+      ? 'Usa el dictado de macOS: con el cursor en el mensaje pulsa dos veces la tecla Fn (o 🎤) y habla.'
+      : 'Usa el dictado de tu sistema (Windows: tecla Windows + H) con el cursor en el mensaje.';
+    if (!Ctor) {
+      this.voiceTip.set(fallback);
+      this.box()?.nativeElement.focus();
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = 'es-DO';
+    rec.interimResults = true;
+    rec.continuous = true;
+    const base = this.draft() ? `${this.draft().trimEnd()} ` : '';
+    rec.onresult = (ev) => {
+      let text = '';
+      for (let i = 0; i < ev.results.length; i++) text += ev.results[i]![0]!.transcript;
+      this.draft.set(base + text);
+      this.grow();
+    };
+    rec.onerror = (ev) => {
+      this.voiceTip.set(ev.error === 'not-allowed' ? 'Permite el micrófono para dictar.' : fallback);
+      this.listening.set(false);
+    };
+    rec.onend = () => this.listening.set(false);
+    this.recognizer = rec;
+    this.voiceTip.set('');
+    this.listening.set(true);
+    rec.start();
+  }
+
+  // ── enviar ───────────────────────────────────────────────────────────
+  protected isShell(lang?: string): boolean {
+    return !!lang && /^(bash|sh|shell|zsh|console|terminal|shell-session)$/i.test(lang);
+  }
+
+  /** Primera orden del bloque → terminal del IDE (no se ejecuta sola). */
+  protected toTerminal(text: string): void {
+    const lines = text.split('\n').map((l) => l.replace(/^\s*\$\s+/, '').trim()).filter((l) => l && !l.startsWith('#'));
+    if (!lines[0]) return;
+    this.term.suggest(lines[0], /^sudo\s/.test(lines[0]));
+    void this.router.navigate(['/archivos']);
+  }
+
+  protected async send(): Promise<void> {
+    const text = this.draft().trim();
+    const images = this.pending();
+    if (this.busy() || (!text && !images.length)) return;
+    this.recognizer?.stop();
+    this.busy.set(true);
+    const done = this.mood.begin('chat');
+    this.error.set('');
+    const index = this.messages().length;
+    // En el teléfono la ruta de la PWA no dice nada del proyecto: sin contexto de pantalla.
+    const context = this.withContext() && !this.page() ? { ...this.ctx(), route: this.url().split('?')[0] } : undefined;
+
+    // Muestra el mensaje enseguida, antes de la respuesta.
+    const optimistic: ChatMessageDto = { role: 'user', content: text, at: new Date().toISOString(), context };
+    const prev = this.session();
+    this.session.set({
+      id: prev?.id ?? '',
+      title: prev?.title ?? (text || 'Imagen').slice(0, 70),
+      createdAt: prev?.createdAt ?? optimistic.at,
+      updatedAt: optimistic.at,
+      providerSession: prev?.providerSession,
+      messages: [...(prev?.messages ?? []), optimistic],
+    });
+    if (images.length) this.localImages.update((m) => ({ ...m, [index]: images.map((i) => i.url) }));
+    this.draft.set('');
+    this.pending.set([]);
+    this.grow();
+
+    try {
+      const r = await this.client.chatSend({
+        sessionId: prev?.id || undefined,
+        text,
+        images: images.map(({ name, mediaType, base64 }) => ({ name, mediaType, base64 })),
+        context,
+      });
+      this.session.set(r.session);
+      void this.refreshList();
+    } catch (e) {
+      this.session.set(prev);
+      this.draft.set(text);
+      this.pending.set(images);
+      this.error.set((e as Error).message);
+      this.mood.fail();
+    } finally {
+      this.busy.set(false);
+      done();
+    }
+  }
+}

@@ -1,0 +1,89 @@
+# Producción en tu VPS. Uso (lo hace scripts/deploy.mjs):
+#   TAG=1.2.3 docker compose -f docker-compose.yml up -d
+# Secretos: archivos en /etc/guardian/secrets (root:root, 0400). Nunca .env.
+
+name: guardian
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: guardian
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password]
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d guardian"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Sin puertos publicados: solo accesible desde la red interna.
+
+  migrate:
+    image: guardian-server:${TAG:?Indica TAG}
+    command: ["node", "apps/server/dist/migrate.js"]
+    restart: "no"
+    secrets: [db_admin_password, db_password]
+    networks: [internal]
+    depends_on:
+      db: { condition: service_healthy }
+
+  server:
+    image: guardian-server:${TAG:?Indica TAG}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    secrets: [db_password, api_token, anthropic_api_key, origin_auth]
+    volumes:
+      - ${GUARDIAN_PROJECT_DIR:-/srv/guardian/project}:/data/project
+    networks: [internal]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 768M }
+
+  web:
+    image: guardian-web:${TAG:?Indica TAG}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      GUARDIAN_WEB_DOMAIN: ${GUARDIAN_WEB_DOMAIN:?Indica el dominio de la PWA}
+      GUARDIAN_API_DOMAIN: ${GUARDIAN_API_DOMAIN:?Indica el dominio de la API}
+      ACME_EMAIL: ${ACME_EMAIL:?Indica el correo para Let's Encrypt}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      # Modo Cloudflare Full (strict): - /etc/guardian/certs:/certs:ro
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [internal, public]
+    depends_on:
+      server: { condition: service_healthy }
+
+secrets:
+  db_admin_password: { file: /etc/guardian/secrets/db_admin_password }
+  db_password: { file: /etc/guardian/secrets/db_password }
+  api_token: { file: /etc/guardian/secrets/api_token }
+  anthropic_api_key: { file: /etc/guardian/secrets/anthropic_api_key }
+  origin_auth: { file: /etc/guardian/secrets/origin_auth }
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    internal: true
+  public:

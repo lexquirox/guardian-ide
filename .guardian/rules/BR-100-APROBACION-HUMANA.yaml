@@ -1,0 +1,14 @@
+id: BR-100-APROBACION-HUMANA
+title: Ningún cambio de la IA se aplica sin aprobación humana
+description: >
+  El IDE nunca escribe en disco ni despliega una propuesta de la IA sin que el
+  usuario la apruebe explícitamente y quede registrada en la auditoría.
+criticality: critical
+paths:
+  - "libs/guardian-core/src/core/apply.ts"
+  - "libs/guardian-core/src/core/pipeline.ts"
+  - "apps/server/src/guardian/**"
+  - "apps/desktop/src/**"
+requirements:
+  - "apply solo acepta propuestas con aprobación registrada en la auditoría."
+  - "La UI exige una nota al aprobar propuestas de aprobación reforzada."

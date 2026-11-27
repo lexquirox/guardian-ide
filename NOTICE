@@ -1,0 +1,27 @@
+Guardian IDE
+Copyright (c) 2026 Alexander Quiroz y colaboradores
+
+Required Notice: Copyright (c) 2026 Alexander Quiroz (https://alexanderquiroz.com) — Guardian IDE, creado y mantenido por Alexander Quiroz. Repositorio oficial: https://github.com/lexquirox/guardian-ide · Descarga oficial: https://guardian.info-mat.com
+
+Este software se distribuye bajo la licencia PolyForm Shield 1.0.0 (ver LICENSE
+o https://polyformproject.org/licenses/shield/1.0.0). Toda copia, completa o
+parcial, modificada o no, debe incluir este archivo NOTICE y la licencia.
+
+El nombre «Guardian IDE», el logotipo y la mascota son propiedad de Alexander
+Quiroz y no forman parte de la licencia del código.
+
+Mantenedores
+------------
+- Alexander Quiroz — creador y mantenedor principal (https://alexanderquiroz.com)
+
+Colaboradores
+-------------
+Quienes aportan mediante Pull Requests aceptados quedan registrados en el
+historial de Git del repositorio oficial.
+
+Componentes de terceros
+-----------------------
+- libs/guardian-core/templates/security-audit/: skill «security-audit» de
+  Cloudflare (https://github.com/cloudflare/security-audit-skill), licencia MIT.
+  Ver libs/guardian-core/templates/security-audit/LICENSE y ORIGEN.md.
+- Las dependencias instaladas con npm conservan sus propias licencias.

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas, preguntas y conversación
+    url: https://github.com/lexquirox/guardian-ide/discussions
+    about: Para dudas o ideas que aún no son una propuesta concreta.
+  - name: Reportar una vulnerabilidad (en privado)
+    url: https://github.com/lexquirox/guardian-ide/security/advisories/new
+    about: Nunca publiques un fallo de seguridad en un issue abierto.
+  - name: Descargar Guardian IDE
+    url: https://guardian.info-mat.com
+    about: Instaladores oficiales.

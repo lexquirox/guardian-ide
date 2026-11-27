@@ -1,0 +1,57 @@
+{
+  "name": "@guardian/core",
+  "version": "0.1.0",
+  "description": "Motor de verificaci\u00f3n (guardian-core) y API local (gateway) para controlar todo lo que propone la IA: contexto, c\u00f3digo, reglas de negocio y seguridad.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "guardian": "./dist/cli/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./gateway": {
+      "types": "./dist/gateway/server.d.ts",
+      "default": "./dist/gateway/server.js"
+    },
+    "./adapters/keychain": {
+      "types": "./dist/adapters/keychain.d.ts",
+      "default": "./dist/adapters/keychain.js"
+    },
+    "./adapters/anthropic": {
+      "types": "./dist/adapters/anthropic.d.ts",
+      "default": "./dist/adapters/anthropic.js"
+    },
+    "./adapters/providers": {
+      "types": "./dist/adapters/providers.d.ts",
+      "default": "./dist/adapters/providers.js"
+    },
+    "./adapters/claude-code": {
+      "types": "./dist/adapters/claude-code.d.ts",
+      "default": "./dist/adapters/claude-code.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "tsx src/cli/index.ts serve --project ./example-project",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0",
+    "yaml": "^2.6.0",
+    "zod": "^3.24.0",
+    "@fastify/helmet": "^13.2.0",
+    "@guardian/contracts": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

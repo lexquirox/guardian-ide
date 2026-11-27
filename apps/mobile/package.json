@@ -1,0 +1,24 @@
+{
+  "name": "@guardian/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Guardian en Android e iOS con el mismo código Angular (Capacitor).",
+  "scripts": {
+    "sync": "npm run build:mobile -w @guardian/ui --prefix ../.. && cap sync",
+    "add:android": "cap add android",
+    "add:ios": "cap add ios",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios",
+    "build:android": "npm run sync && cd android && ./gradlew bundleRelease",
+    "build:ios": "npm run sync && xcodebuild -workspace ios/App/App.xcworkspace -scheme App -configuration Release -archivePath ../../release/mobile/Guardian.xcarchive archive",
+    "assets": "npx @capacitor/assets generate --iconBackgroundColor '#1E1B4B' --iconBackgroundColorDark '#0A1024' --splashBackgroundColor '#1E1B4B' --splashBackgroundColorDark '#0A1024'"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/ios": "^8.6.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.2"
+  }
+}

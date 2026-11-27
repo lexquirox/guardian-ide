@@ -1,0 +1,10 @@
+id: BR-001-EJEMPLO
+title: Nombre corto de la regla
+description: >
+  Qué debe cumplirse siempre en el negocio, en lenguaje claro.
+criticality: high          # low | medium | high | critical (high/critical exigen tests)
+paths:
+  - "src/app/modulo/**"     # archivos que implementan la regla
+requirements:
+  - "Requisito verificable 1."
+  - "Requisito verificable 2."

@@ -1,0 +1,12 @@
+# Pase a producción: Guardian verifica estos controles antes de desplegar
+# (pantalla Producción, `guardian release-check` y scripts/deploy.mjs).
+enabled: true
+# Controles desactivados (cada cambio se hace desde la pantalla, con motivo, y queda versionado).
+# PROD-SECRETS no se puede desactivar.
+disabledChecks: []
+# Servicios anti-bots aceptados para login y registro (verificación en el servidor).
+botProtection: [turnstile, recaptcha, hcaptcha]
+# Bordes aceptados en producción (WAF, SSL, origen protegido).
+edgeProviders: [cloudflare, fastly, cloudfront, akamai, vercel, netlify]
+# Antigüedad máxima del diagnóstico de Adecuación para publicar.
+maxAssessmentAgeDays: 14

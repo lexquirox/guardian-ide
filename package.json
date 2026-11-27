@@ -1,0 +1,39 @@
+{
+  "name": "guardian-ide",
+  "private": true,
+  "version": "0.2.6",
+  "description": "IDE personal con control total de la IA: Angular + Electron + Capacitor + NestJS + PostgreSQL/PGlite, con Guardian como motor de verificación.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "workspaces": [
+    "libs/contracts",
+    "libs/guardian-core",
+    "libs/db",
+    "apps/server",
+    "apps/relay",
+    "apps/ui",
+    "apps/desktop"
+  ],
+  "scripts": {
+    "build:libs": "npm run build -w @guardian/contracts -w @guardian/core -w @guardian/db",
+    "build": "node scripts/build.mjs",
+    "test": "npm run build:libs && npm test -w @guardian/core -w @guardian/db -w @guardian/server -w @guardian/relay",
+    "typecheck": "npm run build:libs && npm run typecheck --workspaces --if-present",
+    "deploy": "node scripts/deploy.mjs",
+    "perf:api": "node scripts/stress.mjs --local",
+    "perf:stress": "node scripts/stress.mjs --local --stress",
+    "perf:bench": "npm run build:libs && node scripts/benchmark.mjs",
+    "perf:web": "npm run build -w @guardian/ui && lhci autorun --config=apps/ui/lighthouserc.json",
+    "i18n:check": "node scripts/i18n-extract.mjs --check",
+    "i18n": "node scripts/i18n-extract.mjs",
+    "build:cli": "node scripts/build-cli.mjs"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "autocannon": "^9.0.0",
+    "yaml": "^2.6.0",
+    "@lhci/cli": "^0.16.1"
+  }
+}
