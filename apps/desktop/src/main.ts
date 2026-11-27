@@ -600,6 +600,11 @@ ipcMain.handle('preview:open', async (e, rawUrl: unknown, mode: unknown) => {
   openPreviewWindow(url, m);
 });
 
+ipcMain.handle('editor:detach', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  openEditorWindow();
+});
+
 ipcMain.handle('secrets:set', async (e, name: unknown, value: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   if (typeof name !== 'string' || typeof value !== 'string') throw new Error('Datos inválidos.');
@@ -889,6 +894,29 @@ function createMainWindow(): BrowserWindow {
   win.once('ready-to-show', () => win.show());
   void win.loadURL(`${APP_ORIGIN}/inicio`);
   return win;
+}
+
+/** El editor desacoplado: una sola ventana; si ya existe, se trae al frente. */
+let editorWindow: BrowserWindow | null = null;
+function openEditorWindow(): void {
+  if (editorWindow && !editorWindow.isDestroyed()) {
+    if (editorWindow.isMinimized()) editorWindow.restore();
+    editorWindow.focus();
+    return;
+  }
+  editorWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 720,
+    minHeight: 480,
+    title: 'Editor · Guardian',
+    backgroundColor: '#0B0D14',
+    show: false,
+    webPreferences: secureWebPreferences,
+  });
+  editorWindow.once('ready-to-show', () => editorWindow?.show());
+  editorWindow.on('closed', () => (editorWindow = null));
+  void editorWindow.loadURL(`${APP_ORIGIN}/archivos?ventana=1`);
 }
 
 /** Pantalla emergente con la vista previa web/móvil del proyecto en desarrollo. */

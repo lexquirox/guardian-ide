@@ -79,6 +79,7 @@ interface DesktopBridge {
   call(method: keyof GuardianApi | keyof WorkspaceApi, ...args: unknown[]): Promise<unknown>;
   openInEditor(editor: ExternalEditor, path?: string, line?: number): Promise<{ ok: boolean }>;
   openPreview(url: string, mode: 'web' | 'mobile' | 'both'): Promise<void>;
+  detachEditor(): Promise<void>;
   projectStatus(): Promise<ProjectStatusDto>;
   projectWriteAccess(): Promise<WriteAccessDto>;
   openProject(): Promise<ProjectStatusDto>;
@@ -710,6 +711,12 @@ export class GuardianClient implements GuardianApi {
     if (!this.isDesktop) throw new Error('El proveedor de IA del servidor se configura en .guardian/guardian.config.yaml.');
     const g = window.guardian!;
     return { status: () => g.llmStatus(), save: (d: LlmSaveDto) => g.llmSave(d), test: () => g.llmTest(), openLogin: () => g.llmOpenLogin() };
+  }
+
+  /** Abre el editor en su propia ventana (escritorio) o en otra pestaña del navegador. */
+  async detachEditor(): Promise<void> {
+    if (this.isDesktop) return window.guardian!.detachEditor();
+    window.open('/archivos?ventana=1', 'guardian-editor');
   }
 
   async openPreview(url: string, mode: 'web' | 'mobile' | 'both'): Promise<void> {

@@ -86,8 +86,18 @@ function readExplorerLayout(): ExplorerLayout {
         <h1>Explorador de archivos</h1>
         <p class="muted">Abrir y editar archivos del proyecto está disponible en la app de escritorio, donde Guardian accede a tu carpeta sin exponerla por la red.</p>
       </section>
+    } @else if (elsewhere() && !detached()) {
+      <section class="card empty">
+        <app-icon name="external" [size]="28" />
+        <h1>El editor está en otra ventana</h1>
+        <p class="muted">Lo desacoplaste para trabajar más cómodo. Tus pestañas te esperan allí; al cerrarla, vuelven aquí.</p>
+        <div class="empty__cta">
+          <button type="button" class="btn-save" (click)="client.detachEditor()"><app-icon name="external" [size]="14" /> Ir a la ventana</button>
+          <button type="button" class="tool" (click)="dock()">Traer de vuelta</button>
+        </div>
+      </section>
     } @else {
-      <section class="ws" [class.no-inspector]="!showInspector()" [class.no-tree]="!showTree()" [style.--tree-w.px]="treeWidth()">
+      <section class="ws" [class.is-window]="detached()" [class.no-inspector]="!showInspector()" [class.no-tree]="!showTree()" [style.--tree-w.px]="treeWidth()">
         @if (showTree()) {
         <aside class="tree" aria-label="Explorador del proyecto" (contextmenu)="openRootMenu($event)">
           <header class="tree__head">
@@ -273,6 +283,15 @@ function readExplorerLayout(): ExplorerLayout {
               </div>
             }
             <span class="spacer"></span>
+            @if (detached()) {
+              <button type="button" class="icon-btn" (click)="dock()" title="Acoplar: volver a la ventana principal" aria-label="Acoplar el editor a la ventana principal">
+                <app-icon name="collapse" [size]="16" />
+              </button>
+            } @else {
+              <button type="button" class="icon-btn" (click)="detach()" [disabled]="hasUnsaved()" [title]="hasUnsaved() ? 'Guarda los cambios antes de desacoplar el editor' : 'Desacoplar: abrir el editor en su propia ventana'" aria-label="Desacoplar el editor en otra ventana">
+                <app-icon name="external" [size]="16" />
+              </button>
+            }
             <button type="button" class="icon-btn" [class.is-on]="term.open()" (click)="term.toggle()" title="Terminal (Ctrl+\`)" aria-label="Mostrar u ocultar la terminal">
               <app-icon name="terminal" [size]="16" />
             </button>
@@ -381,16 +400,16 @@ function readExplorerLayout(): ExplorerLayout {
     }
   `,
   styles: `
-    :host { display: block; height: 100%; }
+    :host { display: block; flex: 1; height: 100%; min-height: 0; }
+    .ws.is-window { height: 100dvh; }
+    .empty__cta { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
     .empty, .welcome { display: grid; justify-items: center; gap: var(--space-3); max-width: 520px; margin: var(--space-8) auto; text-align: center; }
     .ws {
       display: grid;
       grid-template-columns: var(--tree-w, 260px) minmax(0, 1fr) 380px;
       grid-template-rows: minmax(0, 1fr) auto;
-      height: calc(100dvh - 2 * var(--space-8));
-      min-height: 520px;
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
+      height: 100%;
+      min-height: 0;
       background: var(--color-surface);
       overflow: hidden;
     }
@@ -574,6 +593,14 @@ export class Archivos implements OnDestroy {
   protected readonly ruleError = signal('');
   /** /archivos?ruta=.guardian/benchmark.yaml&clave=resources.pid abre el archivo en esa clave. */
   readonly clave = input<string>('');
+  /** /archivos?ventana=1: el editor desacoplado en su propia ventana. */
+  readonly ventana = input<string>('');
+  protected readonly detached = computed(() => this.ventana() === '1');
+  /** El editor está abierto en otra ventana (visto desde la principal). */
+  protected readonly elsewhere = signal(false);
+  protected readonly hasUnsaved = computed(() => this.tabs().some((t) => t.content !== t.saved));
+  /** Avisos entre la ventana principal y la desacoplada (mismo origen). */
+  private readonly channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('guardian.editor');
   protected readonly showTree = signal(this.layout.tree);
   protected readonly treeWidth = signal(this.layout.width);
   protected readonly endpointsHeight = signal(this.layout.endpointsHeight);
@@ -629,6 +656,7 @@ export class Archivos implements OnDestroy {
       void this.loadEndpoints();
       void this.loadGuardianFiles();
       void this.restoreTabs();
+      this.listenWindows();
     }
     // Recuerda las pestañas abiertas de cada proyecto para retomarlo donde lo dejaste.
     effect(() => {
@@ -703,6 +731,55 @@ export class Archivos implements OnDestroy {
 
   ngOnDestroy(): void {
     this.work.clear(['file', 'line', 'snippet', 'endpoint']);
+    if (this.detached()) this.channel?.postMessage('cerrado');
+    window.removeEventListener('pagehide', this.onPageHide);
+    this.channel?.close();
+  }
+
+  private readonly onPageHide = () => {
+    if (this.detached()) this.channel?.postMessage('cerrado');
+  };
+
+  /** Ventana principal ↔ desacoplada: quién tiene el editor y cuándo vuelve. */
+  private listenWindows(): void {
+    const ch = this.channel;
+    if (!ch) return;
+    window.addEventListener('pagehide', this.onPageHide);
+    ch.onmessage = (ev: MessageEvent) => {
+      if (this.detached()) {
+        if (ev.data === 'quien') ch.postMessage('abierto');
+        if (ev.data === 'acoplar') window.close();
+        return;
+      }
+      if (ev.data === 'abierto') this.elsewhere.set(true);
+      if (ev.data === 'cerrado' && this.elsewhere()) {
+        // Vuelve con las pestañas que dejaste en la otra ventana.
+        this.elsewhere.set(false);
+        this.restoring = true;
+        this.tabs.set([]);
+        this.active.set('');
+        void this.restoreTabs();
+      }
+    };
+    if (this.detached()) ch.postMessage('abierto');
+    else ch.postMessage('quien');
+  }
+
+  /** Abre el editor en su propia ventana; aquí queda un aviso para traerlo de vuelta. */
+  protected detach(): void {
+    if (this.hasUnsaved()) return;
+    this.elsewhere.set(true);
+    void this.client.detachEditor();
+  }
+
+  /** Vuelve el editor a la ventana principal (cierra la desacoplada). */
+  protected dock(): void {
+    if (this.detached()) {
+      if (this.hasUnsaved() && !confirm('Hay cambios sin guardar. ¿Cerrar la ventana del editor de todos modos?')) return;
+      window.close();
+      return;
+    }
+    this.channel?.postMessage('acoplar');
   }
 
   protected name(path: string): string {

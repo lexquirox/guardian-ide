@@ -4,6 +4,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('guardian', {
   call: (method: string, ...args: unknown[]) => ipcRenderer.invoke('guardian:call', method, args),
   openPreview: (url: string, mode: 'web' | 'mobile' | 'both') => ipcRenderer.invoke('preview:open', url, mode),
+  /** Abre el editor en su propia ventana (o la trae al frente si ya está abierta). */
+  detachEditor: () => ipcRenderer.invoke('editor:detach'),
   setSecret: (name: string, value: string) => ipcRenderer.invoke('secrets:set', name, value),
   projectStatus: () => ipcRenderer.invoke('project:status'),
   projectWriteAccess: () => ipcRenderer.invoke('project:writeAccess'),

@@ -2905,5 +2905,14 @@
 "USING / WITH CHECK": "USING / WITH CHECK",
 "Vistas materializadas para reportes": "Materialized views for reports",
 "Ya cumple": "Already meets",
-"Zoom": "Zoom"
+"Zoom": "Zoom",
+"El editor está en otra ventana": "The editor is in another window",
+"Lo desacoplaste para trabajar más cómodo. Tus pestañas te esperan allí; al cerrarla, vuelven aquí.": "You detached it to work more comfortably. Your tabs are waiting there; when you close it, they come back here.",
+"Ir a la ventana": "Go to the window",
+"Traer de vuelta": "Bring it back",
+"Acoplar: volver a la ventana principal": "Dock: back to the main window",
+"Acoplar el editor a la ventana principal": "Dock the editor to the main window",
+"Guarda los cambios antes de desacoplar el editor": "Save your changes before detaching the editor",
+"Desacoplar: abrir el editor en su propia ventana": "Detach: open the editor in its own window",
+"Desacoplar el editor en otra ventana": "Detach the editor into another window"
 }

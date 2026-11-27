@@ -98,7 +98,7 @@ function readFolded(): Set<string> {
         </span>
       </header>
 
-      <main class="content">
+      <main class="content" [class.content--flush]="flush()">
         @defer (on idle) { <app-write-access-banner /> }
         <router-outlet />
       </main>
@@ -143,6 +143,8 @@ function readFolded(): Set<string> {
         radial-gradient(70% 55% at 50% 110%, var(--color-glow), transparent 70%) fixed,
         radial-gradient(45% 35% at 50% 0%, var(--color-glow-soft), transparent 80%) fixed;
     }
+    /* En pantallas estrechas se deja sitio al menú flotante de abajo. */
+    .content--flush { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0 0 calc(80px + env(safe-area-inset-bottom)); }
     .rail__job { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-info-soft); color: var(--color-text); text-decoration: none; }
     .rail__job-dot { flex: none; width: 10px; height: 10px; border-radius: var(--radius-full); background: var(--color-info); box-shadow: 0 0 0 4px var(--color-glow-soft); animation: jobpulse calc(var(--dur-slow) * 4) var(--ease-standard) infinite alternate; }
     .rail__job-text { display: grid; min-width: 0; font-size: var(--font-xs); }
@@ -174,7 +176,8 @@ function readFolded(): Set<string> {
     @media (min-width: 960px) {
       .shell {
         grid-template-columns: 240px 1fr;
-        grid-template-rows: 1fr;
+        /* La fila no crece con el menú lateral: el menú y el contenido tienen su propio scroll. */
+        grid-template-rows: minmax(0, 1fr);
         transition: grid-template-columns var(--dur-base) var(--ease-standard);
       }
       .shell.is-collapsed { grid-template-columns: 76px 1fr; }
@@ -250,6 +253,7 @@ function readFolded(): Set<string> {
       .content { padding: var(--space-8); }
       .toast { bottom: var(--space-6); }
       .is-collapsed .rail__job { justify-content: center; padding: var(--space-2); }
+      .content.content--flush { padding: 0; }
     }
     @media (prefers-reduced-motion: reduce) {
       .shell { transition: none; }
@@ -375,4 +379,6 @@ export class App {
     return u.startsWith('/bienvenida') || u.startsWith('/nueva-app') || u.startsWith('/chat') || u.startsWith('/vincular') || u.startsWith('/estudio') || u.includes('ventana=1');
   });
   protected readonly studio = computed(() => this.url().startsWith('/estudio'));
+  /** El editor de archivos ocupa todo el espacio, sin márgenes alrededor. */
+  protected readonly flush = computed(() => this.url().startsWith('/archivos'));
 }
