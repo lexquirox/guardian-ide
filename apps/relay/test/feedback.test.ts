@@ -6,7 +6,7 @@ import { after, before, test } from 'node:test';
 import { createAdminKey } from '../src/feedback.js';
 import { createRelay, type Relay } from '../src/relay.js';
 
-/** Opiniones de la página principal: envío anónimo, moderación y contador público. */
+/** Opiniones de la página principal: envío anónimo, publicación transparente y contador público. */
 const ORIGIN = 'https://guardian.example.test';
 let relay: Relay;
 let base = '';
@@ -30,18 +30,23 @@ async function post(path: string, body: unknown, headers: Record<string, string>
 const admin = (body: unknown, k = key) => post('/relay/feedback/admin', body, { ...hdr, authorization: `Bearer ${k}` });
 const list = async () => (await (await fetch(`${base}/relay/feedback`)).json()) as { stats: Record<string, number>; items: Record<string, any>[] };
 
-test('una opinión nueva es privada hasta que se marca; el correo nunca se publica', async () => {
-  const r = await post('/relay/feedback', { kind: 'idea', text: 'Exportar el historial a PDF sería útil', contact: 'ana@correo.com', appVersion: '0.2.6' });
+test('una opinión se publica al momento, sin datos personales; el correo nunca se publica', async () => {
+  const r = await post('/relay/feedback', { kind: 'idea', text: 'Exportar el historial a PDF sería útil. Escríbeme a ana@correo.com o al 809-555-1234', contact: 'ana@correo.com', appVersion: '0.2.6' });
   assert.equal(r.status, 200);
   assert.equal(r.body.stats.received, 1);
+  assert.equal(r.body.item.status, 'nuevo');
   let pub = await list();
-  assert.equal(pub.items.length, 0, 'sin moderar no se publica');
-  assert.equal(pub.stats.received, 1, 'pero cuenta como recibida');
+  assert.equal(pub.items.length, 1, 'transparente: se publica sin esperar');
+  assert.equal(pub.items[0]!.status, 'nuevo');
+  assert.equal(pub.items[0]!.contact, undefined);
+  assert.doesNotMatch(pub.items[0]!.text, /ana@correo\.com|555-1234/, 'correo y teléfono ocultos');
+  assert.match(pub.items[0]!.text, /\[correo\].*\[teléfono\]/);
 
   const all = await admin({ action: 'list' });
   assert.equal(all.status, 200);
   const it = all.body.items[0];
   assert.equal(it.contact, 'ana@correo.com');
+  assert.match(it.text, /ana@correo\.com/, 'el administrador ve el original');
   assert.equal(it.voters, undefined);
   const up = await admin({ action: 'update', id: it.id, status: 'hecho', doneIn: '0.2.7', response: 'Listo en Historial → Exportar.', publicText: 'Exportar el historial a PDF' });
   assert.equal(up.status, 200);
@@ -49,20 +54,24 @@ test('una opinión nueva es privada hasta que se marca; el correo nunca se publi
   assert.equal(pub.items.length, 1);
   assert.equal(pub.items[0]!.text, 'Exportar el historial a PDF');
   assert.equal(pub.items[0]!.doneIn, '0.2.7');
-  assert.equal(pub.items[0]!.contact, undefined);
   assert.equal(pub.stats.done, 1);
   assert.equal((statSync(join(stateFile, '..', 'opiniones.json')).mode & 0o777).toString(8), '600');
   assert.doesNotMatch(readFileSync(join(stateFile, '..', 'opiniones.json'), 'utf8'), /127\.0\.0\.1/, 'la IP no se guarda');
 });
 
-test('votos: uno por persona', async () => {
+test('votos: uno por persona; lo oculto por spam no se lista ni se vota', async () => {
   const id = (await list()).items[0]!.id;
   assert.equal((await post('/relay/feedback/vote', { id })).body.votes, 1);
   assert.equal((await post('/relay/feedback/vote', { id })).body.votes, 1);
-  const r = await post('/relay/feedback', { text: 'Corto pero válido para votar después' });
+  const r = await post('/relay/feedback', { text: 'Compra seguidores baratos en mi tienda' });
   assert.equal(r.status, 200);
-  const priv = (await admin({ action: 'list' })).body.items.find((i: { status: string }) => i.status === 'nuevo');
-  assert.equal((await post('/relay/feedback/vote', { id: priv.id })).status, 404, 'no se vota lo que no es público');
+  const spam = r.body.item.id as string;
+  assert.ok((await list()).items.some((i) => i.id === spam), 'primero se publica');
+  assert.equal((await admin({ action: 'update', id: spam, status: 'oculto' })).status, 200);
+  const pub = await list();
+  assert.ok(!pub.items.some((i) => i.id === spam), 'oculto: fuera de la lista');
+  assert.equal(pub.stats.hidden, 1, 'y queda contado como oculto');
+  assert.equal((await post('/relay/feedback/vote', { id: spam })).status, 404, 'no se vota lo oculto');
 });
 
 test('protecciones: origen, bots, textos cortos, límite por IP y clave de administración', async () => {

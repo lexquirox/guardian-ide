@@ -3,8 +3,11 @@
  *
  * - Cualquiera puede enviar una opinión (sin cuenta). Límite por IP, trampa para bots y
  *   textos cortos. La IP nunca se guarda: solo un hash con sal para no contar dos votos.
- * - Nada se publica solo: una opinión nueva es privada hasta que el administrador la marca
- *   (planeada, en curso, hecha). Puede reescribir el texto público para quitar datos personales.
+ * - Transparencia: toda opinión se publica al momento con su estado (recibida, planeada,
+ *   en curso, hecha o descartada) y la respuesta del equipo. Solo se oculta el spam o el abuso
+ *   (estado «oculto»), y eso queda reflejado en el contador.
+ * - Antes de mostrarla se ocultan correos, teléfonos, enlaces y cadenas con forma de clave.
+ *   El administrador puede además reescribir el texto público.
  * - El correo de contacto (opcional) nunca se publica.
  * - Administración con una clave: solo se guarda su hash sha256 en el servidor
  *   (`guardian-relay.mjs crear-clave-opiniones` la genera y la muestra una sola vez).
@@ -15,10 +18,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 
 export type FeedbackKind = 'idea' | 'error' | 'comentario';
-export type FeedbackStatus = 'nuevo' | 'planeado' | 'en-curso' | 'hecho' | 'descartado';
+export type FeedbackStatus = 'nuevo' | 'planeado' | 'en-curso' | 'hecho' | 'descartado' | 'oculto';
 const KINDS: FeedbackKind[] = ['idea', 'error', 'comentario'];
-const STATUSES: FeedbackStatus[] = ['nuevo', 'planeado', 'en-curso', 'hecho', 'descartado'];
-const PUBLIC: FeedbackStatus[] = ['planeado', 'en-curso', 'hecho'];
+const STATUSES: FeedbackStatus[] = ['nuevo', 'planeado', 'en-curso', 'hecho', 'descartado', 'oculto'];
+/** Todo es público salvo lo oculto por spam o abuso. */
+const PUBLIC: FeedbackStatus[] = ['nuevo', 'planeado', 'en-curso', 'hecho', 'descartado'];
 
 export interface FeedbackItem {
   id: string;
@@ -83,6 +87,21 @@ function clean(v: unknown, max: number): string {
     .slice(0, max);
 }
 
+/** Oculta datos personales y secretos antes de publicar un texto escrito por una persona. */
+export function redact(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[dato oculto]')
+    .replace(/\b(?:sk|rk|pk)[-_](?:live|test|ant|proj)?[-_]?[A-Za-z0-9_-]{16,}/g, '[dato oculto]')
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[bp]|AKIA|AIza)[A-Za-z0-9_-]{10,}/g, '[dato oculto]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]+)?/g, '[dato oculto]')
+    .replace(/[^\s@<>()]{1,64}@[^\s@<>()]{1,100}\.[A-Za-z]{2,}/g, '[correo]')
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[enlace]')
+    .replace(/\b[A-Za-z0-9-]{2,}\.(?:com|net|org|io|dev|app|do|xyz|info|co|me|ly|gg|ru|cn)(?:\/\S*)?\b/gi, '[enlace]')
+    .replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, (m) => (m.replace(/\D/g, '').length >= 7 && !/^\d{4}-\d{2}-\d{2}$/.test(m.trim()) ? '[teléfono]' : m))
+    // Cadenas largas con letras y números mezclados (tokens, hashes), no rutas ni palabras.
+    .replace(/\b[A-Za-z0-9_-]{32,}={0,2}/g, (m) => (/\d/.test(m) && /[A-Za-z]/.test(m) ? '[dato oculto]' : m));
+}
+
 export function adminKeyFile(stateFile: string): string {
   return join(dirname(stateFile), 'opiniones-admin.sha256');
 }
@@ -123,7 +142,7 @@ export function createFeedback(stateFile: string) {
   const toPublic = (i: FeedbackItem) => ({
     id: i.id,
     kind: i.kind,
-    text: i.publicText || i.text,
+    text: i.publicText || redact(i.text),
     status: i.status,
     response: i.response,
     doneIn: i.doneIn,
@@ -135,6 +154,8 @@ export function createFeedback(stateFile: string) {
     const n = (s: FeedbackStatus) => state.items.filter((i) => i.status === s).length;
     return {
       received: state.items.length,
+      published: state.items.filter(visible).length,
+      hidden: n('oculto'),
       planned: n('planeado'),
       inProgress: n('en-curso'),
       done: n('hecho'),
@@ -156,11 +177,11 @@ export function createFeedback(stateFile: string) {
     if (!path.startsWith('/relay/feedback')) return false;
 
     if (req.method === 'GET' && path === '/relay/feedback') {
-      const order: Record<string, number> = { 'en-curso': 0, planeado: 1, hecho: 2 };
+      const order: Record<string, number> = { 'en-curso': 0, planeado: 1, nuevo: 2, hecho: 3, descartado: 4 };
       const items = state.items
         .filter(visible)
         .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || b.votes - a.votes || b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, 60)
+        .slice(0, 200)
         .map(toPublic);
       ctx.json(res, 200, { stats: stats(), items });
       return true;
@@ -205,8 +226,8 @@ export function createFeedback(stateFile: string) {
         return true;
       }
       if (state.items.length >= MAX_ITEMS) {
-        // Se conservan las públicas; sale la nueva más antigua.
-        const oldest = state.items.findIndex((i) => i.status === 'nuevo' || i.status === 'descartado');
+        // Primero sale lo oculto; si no hay, la recibida más antigua sin votos.
+        const oldest = [state.items.findIndex((i) => i.status === 'oculto'), state.items.findIndex((i) => i.status === 'nuevo' && !i.votes)].find((x) => x >= 0) ?? -1;
         if (oldest >= 0) state.items.splice(oldest, 1);
       }
       const now = new Date().toISOString();
@@ -225,7 +246,7 @@ export function createFeedback(stateFile: string) {
       };
       state.items.push(item);
       save();
-      ctx.json(res, 200, { ok: true, stats: stats() });
+      ctx.json(res, 200, { ok: true, stats: stats(), item: toPublic(item) });
       return true;
     }
 
