@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://guardian.info-mat.com/img/guardian-64.webp" width="96" height="96" alt="Guardian, la mascota de Guardian IDE" />
+<img src="docs/img/guardian.webp" width="96" height="96" alt="Guardian, la mascota de Guardian IDE" />
 
 # Guardian IDE
 
@@ -18,7 +18,7 @@ IDE gratuito que pone reglas, revisión y aprobación humana entre la IA y tu c�
 
 [Descargar](https://guardian.info-mat.com) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Empezar](#empezar) · [Contribuir](#contribuir)
 
-<img src="https://guardian.info-mat.com/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" />
+<img src="docs/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" />
 
 </div>
 
@@ -57,12 +57,12 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 
 <table>
   <tr>
-    <td width="50%"><img src="https://guardian.info-mat.com/img/app-propuestas.webp" alt="Propuestas: nada toca tu código sin tu aprobación" /><br /><sub><b>Propuestas:</b> nada toca tu código sin tu aprobación.</sub></td>
-    <td width="50%"><img src="https://guardian.info-mat.com/img/app-seguridad.webp" alt="Seguridad del desarrollo: controles por proyecto" /><br /><sub><b>Seguridad:</b> controles por proyecto, explicados.</sub></td>
+    <td width="50%"><img src="docs/img/app-propuestas.webp" alt="Propuestas: nada toca tu código sin tu aprobación" /><br /><sub><b>Propuestas:</b> nada toca tu código sin tu aprobación.</sub></td>
+    <td width="50%"><img src="docs/img/app-seguridad.webp" alt="Seguridad del desarrollo: controles por proyecto" /><br /><sub><b>Seguridad:</b> controles por proyecto, explicados.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="https://guardian.info-mat.com/img/app-produccion.webp" alt="Pase a producción con evidencia" /><br /><sub><b>Producción:</b> solo se publica con todo en verde.</sub></td>
-    <td width="50%"><img src="https://guardian.info-mat.com/img/app-rendimiento.webp" alt="Rendimiento medido con benchmarks válidos" /><br /><sub><b>Rendimiento:</b> benchmarks con reglas de validez.</sub></td>
+    <td width="50%"><img src="docs/img/app-produccion.webp" alt="Pase a producción con evidencia" /><br /><sub><b>Producción:</b> solo se publica con todo en verde.</sub></td>
+    <td width="50%"><img src="docs/img/app-rendimiento.webp" alt="Rendimiento medido con benchmarks válidos" /><br /><sub><b>Rendimiento:</b> benchmarks con reglas de validez.</sub></td>
   </tr>
 </table>
 
