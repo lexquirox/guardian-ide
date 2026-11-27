@@ -505,14 +505,4 @@ Para funcionalidades grandes abre primero un **issue**. Las reglas completas est
 
 **Vulnerabilidades:** no las publiques en un issue; repórtalas en privado como indica [SECURITY.md](SECURITY.md).
 
-### Gobierno del repositorio
 
-- Nadie sube cambios directo a `main`: la rama está protegida y todo entra por Pull Request revisado por un mantenedor.
-- Cada Fork queda vinculado al repositorio original («forked from lexquirox/guardian-ide»), así que todo derivado es trazable hasta aquí.
-- Solo los instaladores publicados en [guardian.info-mat.com](https://guardian.info-mat.com) son oficiales.
-
-## Pendiente
-
-- Conectar el pipeline de Guardian a la auditoría en Postgres (`PgAuditStore`): hoy la auditoría del pipeline sigue en archivo y la de Postgres está lista y probada.
-- Probar el escritorio y el móvil en tu Mac (aquí solo se compilaron).
-- Primer build y despliegue real de las imágenes Docker (aquí no hay Docker daemon).
