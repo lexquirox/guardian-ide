@@ -9,6 +9,10 @@
  * - Antes de mostrarla se ocultan correos, teléfonos, enlaces y cadenas con forma de clave.
  *   El administrador puede además reescribir el texto público.
  * - El correo de contacto (opcional) nunca se publica.
+ * - Si hay token de GitHub (`guardar-token-github`), cada opinión se crea también como issue en
+ *   el repositorio público, con el texto ya ocultado y sin el correo. El estado se sincroniza:
+ *   hecha → cerrada como completada; descartada u oculta → cerrada como no planeada; tu
+ *   respuesta se publica como comentario.
  * - Administración con una clave: solo se guarda su hash sha256 en el servidor
  *   (`guardian-relay.mjs crear-clave-opiniones` la genera y la muestra una sola vez).
  */
@@ -40,6 +44,13 @@ export interface FeedbackItem {
   platform?: string;
   votes: number;
   voters: string[];
+  /** Issue en GitHub (si está configurado). */
+  issueNumber?: number;
+  issueUrl?: string;
+  /** Último estado sincronizado con GitHub («open», «closed:completed», «closed:not_planned»). */
+  issueState?: string;
+  /** Última respuesta publicada como comentario en el issue. */
+  issueResponse?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -47,6 +58,15 @@ export interface FeedbackItem {
 interface FeedbackState {
   salt: string;
   items: FeedbackItem[];
+}
+
+export interface FeedbackOptions {
+  /** Repositorio donde se crean los issues (owner/nombre). */
+  githubRepo?: string;
+  /** Para pruebas. */
+  fetchImpl?: typeof fetch;
+  /** Para pruebas: sin sincronización periódica. */
+  githubIntervalMs?: number;
 }
 
 export interface FeedbackContext {
@@ -102,6 +122,23 @@ export function redact(text: string): string {
     .replace(/\b[A-Za-z0-9_-]{32,}={0,2}/g, (m) => (/\d/.test(m) && /[A-Za-z]/.test(m) ? '[dato oculto]' : m));
 }
 
+export function githubTokenFile(stateFile: string): string {
+  return join(dirname(stateFile), 'github-token');
+}
+
+/** Guarda el token de GitHub (fine-grained, solo Issues: lectura y escritura) con permisos 0600. */
+export function saveGithubToken(stateFile: string, token: string): void {
+  const t = token.trim();
+  if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)) throw new Error('Eso no parece un token de GitHub (empieza con github_pat_ o ghp_).');
+  const file = githubTokenFile(stateFile);
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${t}\n`, { mode: 0o600 });
+}
+
+const KIND_LABEL: Record<FeedbackKind, string> = { idea: 'Idea', error: 'Error', comentario: 'Comentario' };
+/** Evita menciones (@usuario) y referencias (#123) involuntarias en Markdown de GitHub. */
+const quiet = (t: string) => t.replace(/@/g, '@\u200b').replace(/#(\d)/g, '#\u200b$1');
+
 export function adminKeyFile(stateFile: string): string {
   return join(dirname(stateFile), 'opiniones-admin.sha256');
 }
@@ -115,7 +152,7 @@ export function createAdminKey(stateFile: string): string {
   return key;
 }
 
-export function createFeedback(stateFile: string) {
+export function createFeedback(stateFile: string, opts: FeedbackOptions = {}) {
   const file = join(dirname(stateFile), 'opiniones.json');
   let state: FeedbackState = { salt: randomBytes(16).toString('hex'), items: [] };
   if (existsSync(file)) {
@@ -147,6 +184,7 @@ export function createFeedback(stateFile: string) {
     response: i.response,
     doneIn: i.doneIn,
     votes: i.votes,
+    issueUrl: i.issueUrl,
     createdAt: i.createdAt,
     updatedAt: i.updatedAt,
   });
@@ -162,6 +200,88 @@ export function createFeedback(stateFile: string) {
       votes: state.items.reduce((t, i) => t + i.votes, 0),
     };
   };
+
+  // ── GitHub: cada opinión como issue ──────────────────────────────────────────
+  const repo = opts.githubRepo ?? 'lexquirox/guardian-ide';
+  const doFetch = opts.fetchImpl ?? fetch;
+  const ghToken = () => {
+    const f = githubTokenFile(stateFile);
+    return existsSync(f) ? readFileSync(f, 'utf8').trim() : '';
+  };
+  async function gh(method: string, path: string, body: unknown): Promise<Record<string, unknown>> {
+    const r = await doFetch(`https://api.github.com/repos/${repo}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${ghToken()}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'guardian-relay',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
+    return (await r.json()) as Record<string, unknown>;
+  }
+  const wanted = (i: FeedbackItem) => (i.status === 'hecho' ? 'closed:completed' : i.status === 'descartado' || i.status === 'oculto' ? 'closed:not_planned' : 'open');
+  const issueTitle = (i: FeedbackItem) => {
+    if (i.status === 'oculto') return '[Oculta] Opinión retirada por spam o abuso';
+    const first = (i.publicText || redact(i.text)).split('\n')[0]!.slice(0, 80);
+    return `[${KIND_LABEL[i.kind]}] ${quiet(first)}`;
+  };
+  const issueBody = (i: FeedbackItem) => {
+    if (i.status === 'oculto') return 'Contenido retirado por spam o abuso.';
+    const text = quiet(i.publicText || redact(i.text)).split('\n').map((l) => `> ${l}`).join('\n');
+    const rows = [['Tipo', KIND_LABEL[i.kind]], ['Versión', i.appVersion || '—'], ['Plataforma', i.platform || '—'], ['Recibida', i.createdAt.slice(0, 10)]];
+    return `${text}\n\n| | |\n|---|---|\n${rows.map(([k, v]) => `| ${k} | ${v} |`).join('\n')}\n\n_Enviada desde la página principal de Guardian IDE (opiniones). Los correos, teléfonos, enlaces y claves se ocultan automáticamente._`;
+  };
+  const needsSync = (i: FeedbackItem) =>
+    (!i.issueNumber && i.status !== 'oculto') || (!!i.issueNumber && (i.issueState !== wanted(i) || (i.response ?? '') !== (i.issueResponse ?? '')));
+
+  let queue: Promise<void> = Promise.resolve();
+  async function syncItem(i: FeedbackItem) {
+    if (!i.issueNumber) {
+      const created = await gh('POST', '/issues', { title: issueTitle(i), body: issueBody(i) });
+      i.issueNumber = Number(created.number);
+      i.issueUrl = String(created.html_url);
+      i.issueState = 'open';
+      save();
+    }
+    if ((i.response ?? '') !== (i.issueResponse ?? '') && i.response) {
+      await gh('POST', `/issues/${i.issueNumber}/comments`, { body: `**Respuesta:** ${quiet(i.response)}${i.doneIn ? `\n\nHecho en la versión ${i.doneIn}.` : ''}` });
+    }
+    i.issueResponse = i.response;
+    const w = wanted(i);
+    if (i.issueState !== w || i.status === 'oculto') {
+      const [state, reason] = w.split(':');
+      await gh('PATCH', `/issues/${i.issueNumber}`, { state, ...(reason ? { state_reason: reason } : {}), ...(i.status === 'oculto' ? { title: issueTitle(i), body: issueBody(i) } : {}) });
+      i.issueState = w;
+    }
+    save();
+  }
+  /** Sincroniza en orden lo pendiente. Si GitHub falla, se reintenta en la próxima vuelta. */
+  function syncGithub(): Promise<void> {
+    if (!ghToken()) return Promise.resolve();
+    // Si ya hay una vuelta en curso, se encadena otra al terminar (puede haber cambios nuevos).
+    const run = async () => {
+      for (const i of state.items.filter(needsSync).slice(0, 20)) {
+        try {
+          await syncItem(i);
+        } catch (e) {
+          console.error(`Opiniones → GitHub: ${(e as Error).message}`);
+          break;
+        }
+      }
+    };
+    queue = queue.then(run, run);
+    return queue;
+  }
+  const every = opts.githubIntervalMs ?? 10 * 60_000;
+  if (every > 0) {
+    setTimeout(() => void syncGithub(), 5_000).unref();
+    setInterval(() => void syncGithub(), every).unref();
+  }
 
   function isAdmin(req: IncomingMessage): boolean {
     const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(String(req.headers.authorization ?? ''));
@@ -246,6 +366,7 @@ export function createFeedback(stateFile: string) {
       };
       state.items.push(item);
       save();
+      void syncGithub();
       ctx.json(res, 200, { ok: true, stats: stats(), item: toPublic(item) });
       return true;
     }
@@ -299,6 +420,7 @@ export function createFeedback(stateFile: string) {
         if (body.doneIn !== undefined) item.doneIn = clean(body.doneIn, 20).replace(/[^0-9a-z.+-]/gi, '') || undefined;
         item.updatedAt = new Date().toISOString();
         save();
+        void syncGithub();
         const { voters: _v, ...rest } = item;
         ctx.json(res, 200, { item: rest, stats: stats() });
         return true;
@@ -318,5 +440,5 @@ export function createFeedback(stateFile: string) {
     return true;
   }
 
-  return { handle, stats };
+  return { handle, stats, syncGithub };
 }

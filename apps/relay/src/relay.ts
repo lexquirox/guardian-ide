@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isRemoteMethod } from '@guardian/contracts';
-import { createFeedback } from './feedback.js';
+import { createFeedback, type FeedbackOptions } from './feedback.js';
 
 export interface RelayOptions {
   /** Archivo JSON con equipos y teléfonos (solo hashes). */
@@ -26,6 +26,8 @@ export interface RelayOptions {
   maxDevices?: number;
   /** Para pruebas: duración de los códigos de vinculación. */
   pairingTtlMs?: number;
+  /** Opiniones: repositorio de GitHub y, para pruebas, fetch. */
+  feedback?: FeedbackOptions;
 }
 
 interface Device {
@@ -98,6 +100,8 @@ class Limiter {
 export interface Relay {
   server: Server;
   close(): Promise<void>;
+  /** Sincroniza ya las opiniones pendientes con GitHub (también corre sola cada 10 minutos). */
+  syncFeedback(): Promise<void>;
 }
 
 export function createRelay(opts: RelayOptions): Relay {
@@ -132,7 +136,7 @@ export function createRelay(opts: RelayOptions): Relay {
   };
 
   // ── Opiniones de la página principal ──
-  const feedback = createFeedback(opts.stateFile);
+  const feedback = createFeedback(opts.stateFile, opts.feedback);
 
   // ── Conexiones vivas ──
   const sockets = new Map<string, WebSocket>(); // deviceId → socket
@@ -428,6 +432,7 @@ export function createRelay(opts: RelayOptions): Relay {
 
   return {
     server,
+    syncFeedback: () => feedback.syncGithub(),
     close: () =>
       new Promise<void>((resolve) => {
         if (saveTimer) {

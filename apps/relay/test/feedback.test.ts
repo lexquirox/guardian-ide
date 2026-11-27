@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { createAdminKey } from '../src/feedback.js';
+import { createAdminKey, saveGithubToken } from '../src/feedback.js';
 import { createRelay, type Relay } from '../src/relay.js';
 
 /** Opiniones de la página principal: envío anónimo, publicación transparente y contador público. */
@@ -85,4 +85,43 @@ test('protecciones: origen, bots, textos cortos, límite por IP y clave de admin
   let last = 200;
   for (let i = 0; i < 6; i++) last = (await post('/relay/feedback', { text: `Opinión número ${i} con texto suficiente` })).status;
   assert.equal(last, 429, 'máximo 5 por hora desde la misma IP');
+});
+
+test('con token, cada opinión se crea como issue en GitHub (sin correo ni datos personales) y su estado se sincroniza', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-gh-'));
+  const sf = join(dir, 'estado.json');
+  const k = createAdminKey(sf);
+  saveGithubToken(sf, 'github_pat_' + 'A'.repeat(30));
+  const calls: { method: string; url: string; body: Record<string, any>; auth: string }[] = [];
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push({ method: String(init.method), url, body, auth: String((init.headers as Record<string, string>).authorization) });
+    const n = 7;
+    return new Response(JSON.stringify({ number: n, html_url: `https://github.com/lexquirox/guardian-ide/issues/${n}` }), { status: 201 });
+  }) as typeof fetch;
+  const r2 = createRelay({ stateFile: sf, publicOrigin: ORIGIN, feedback: { fetchImpl: fakeFetch, githubIntervalMs: 0 } });
+  await new Promise<void>((r) => r2.server.listen(0, '127.0.0.1', () => r()));
+  const b2 = `http://127.0.0.1:${(r2.server.address() as { port: number }).port}`;
+  try {
+    const send = await fetch(`${b2}/relay/feedback`, { method: 'POST', headers: hdr, body: JSON.stringify({ kind: 'error', text: 'Falla al abrir proyectos, escríbeme a luis@correo.com @alguien #12', contact: 'luis@correo.com' }) });
+    assert.equal(send.status, 200);
+    await r2.syncFeedback();
+    const create = calls.find((c) => c.method === 'POST' && c.url.endsWith('/repos/lexquirox/guardian-ide/issues'));
+    assert.ok(create, 'crea el issue');
+    assert.equal(create!.auth, `Bearer github_pat_${'A'.repeat(30)}`);
+    assert.match(create!.body.title, /^\[Error\] /);
+    assert.doesNotMatch(JSON.stringify(create!.body), /luis@correo\.com/, 'ni el texto ni el contacto llevan el correo');
+    assert.doesNotMatch(create!.body.body, /@alguien|#12/, 'sin menciones ni referencias involuntarias');
+    const pub = (await (await fetch(`${b2}/relay/feedback`)).json()) as { items: Record<string, any>[] };
+    assert.equal(pub.items[0]!.issueUrl, 'https://github.com/lexquirox/guardian-ide/issues/7');
+
+    const id = pub.items[0]!.id;
+    const up = await fetch(`${b2}/relay/feedback/admin`, { method: 'POST', headers: { ...hdr, authorization: `Bearer ${k}` }, body: JSON.stringify({ action: 'update', id, status: 'hecho', response: 'Corregido.', doneIn: '0.2.7' }) });
+    assert.equal(up.status, 200);
+    await r2.syncFeedback();
+    assert.ok(calls.some((c) => c.method === 'POST' && c.url.endsWith('/issues/7/comments') && /Corregido\./.test(c.body.body)), 'la respuesta va como comentario');
+    assert.ok(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/issues/7') && c.body.state === 'closed' && c.body.state_reason === 'completed'), 'hecha → cerrada como completada');
+  } finally {
+    await r2.close();
+  }
 });
