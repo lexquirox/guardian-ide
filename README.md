@@ -1,14 +1,74 @@
+<div align="center">
+
+<img src="https://guardian.info-mat.com/img/guardian-64.webp" width="96" height="96" alt="Guardian, la mascota de Guardian IDE" />
+
 # Guardian IDE
 
-IDE personal donde **nada de lo que propone la IA llega al código sin pasar por tus reglas**: seguridad, negocio, diseño, SSL y tu aprobación. Un solo stack en TypeScript para todas las plataformas.
+**La IA propone. Tú decides.**
 
-**Gratis para todos los desarrolladores.** Descárgalo en **[guardian.info-mat.com](https://guardian.info-mat.com)** (macOS, Windows, Linux y Android).
+IDE gratuito que pone reglas, revisión y aprobación humana entre la IA y tu código.
 
-Creado y mantenido por **[Alexander Quiroz](https://alexanderquiroz.com)** · Licencia [PolyForm Shield 1.0.0](LICENSE) · [Cómo contribuir](CONTRIBUTING.md)
+[![Descargar](https://img.shields.io/badge/Descargar-gratis-4F46E5?style=for-the-badge)](https://guardian.info-mat.com)
+[![Licencia](https://img.shields.io/badge/licencia-PolyForm%20Shield-6D28D9?style=for-the-badge)](LICENSE)
+[![Estrellas](https://img.shields.io/github/stars/lexquirox/guardian-ide?style=for-the-badge&color=111827)](https://github.com/lexquirox/guardian-ide/stargazers)
 
-![Guardian IDE: pantalla de inicio](https://guardian.info-mat.com/img/app-inicio.webp)
+[![Verificar](https://github.com/lexquirox/guardian-ide/actions/workflows/ci.yml/badge.svg)](https://github.com/lexquirox/guardian-ide/actions/workflows/ci.yml)
+![Plataformas](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux%20·%20Android-gray)
+![Estado](https://img.shields.io/badge/estado-beta-orange)
+
+[Descargar](https://guardian.info-mat.com) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Empezar](#empezar) · [Contribuir](#contribuir)
+
+<img src="https://guardian.info-mat.com/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" />
+
+</div>
+
+## Por qué existe
+
+Skills, agentes que se validan entre sí, una suscripción a la IA más potente… y aun así siempre aparece un bache antes de entregar. **La IA dice que todo está bien, hasta que otro agente demuestra que no.**
+
+La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectura ni tu negocio, y no aplica tu criterio. Guardian reúne años de desarrollo, incidencias reales y buenas prácticas en un IDE donde **nada de lo que propone la IA llega al código sin pasar por tus reglas y por tu aprobación**.
+
+> Porque no desarrollamos sitios web: desarrollamos negocios.
+
+## Cómo funciona
+
+```text
+ Tú pides una tarea  →  la IA propone cambios  →  Guardian los revisa  →  tú apruebas  →  se aplica y queda auditado
+                                                   (seguridad, reglas,          ↑
+                                                    pruebas, diseño)      o rechazas: nada se toca
+```
+
+1. **Conecta tu IA.** Usa la sesión que ya tienes (Claude Code) o tu proveedor (Anthropic, compatibles con OpenAI). Tus claves viven en el llavero del sistema, nunca en `.env`.
+2. **Trabaja como siempre.** Pide tareas, conversa en el chat o automatiza cadenas de pasos.
+3. **Decide.** Cada cambio llega como **propuesta** con sus archivos, los controles que pasó y los que no. Apruebas, rechazas o pides una corrección.
+
+## Qué revisa Guardian
+
+| | |
+|---|---|
+| 🔒 **Seguridad** | Más de 25 controles en cada propuesta: XSS, CSRF, cookies, validación de entradas, contraseñas, redirecciones, cabeceras HTTP, abuso y DDoS. Incluye el skill open source [security-audit de Cloudflare](https://github.com/cloudflare/security-audit-skill) (MIT). |
+| 🧪 **Pruebas** | Ningún endpoint sin su prueba. Las rutas protegidas se verifican con respuestas 401/403 reales. |
+| 📐 **Tus reglas** | Reglas de negocio, arquitectura y diseño del proyecto, editables desde el IDE y aplicadas a cada cambio. |
+| 🔑 **Secretos** | Keychain, `safeStorage` o referencias `vault://`. Si la IA intenta escribir un secreto en el código, la propuesta se rechaza. |
+| ⚡ **Rendimiento** | Benchmarks que no se dejan engañar: p95, p99, fugas de memoria y regresiones contra tu línea base, con reglas de validez. |
+| 🚀 **Producción** | Pase a producción con evidencia: no se publica hasta que todo está en verde. |
+| 💸 **Costo de IA** | Estrategias de modelo (calidad, equilibrado, ahorro) y presupuestos por tarea y por día. |
+| 📜 **Auditoría** | Cada propuesta, aprobación, rechazo y comando queda registrado. |
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://guardian.info-mat.com/img/app-propuestas.webp" alt="Propuestas: nada toca tu código sin tu aprobación" /><br /><sub><b>Propuestas:</b> nada toca tu código sin tu aprobación.</sub></td>
+    <td width="50%"><img src="https://guardian.info-mat.com/img/app-seguridad.webp" alt="Seguridad del desarrollo: controles por proyecto" /><br /><sub><b>Seguridad:</b> controles por proyecto, explicados.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="https://guardian.info-mat.com/img/app-produccion.webp" alt="Pase a producción con evidencia" /><br /><sub><b>Producción:</b> solo se publica con todo en verde.</sub></td>
+    <td width="50%"><img src="https://guardian.info-mat.com/img/app-rendimiento.webp" alt="Rendimiento medido con benchmarks válidos" /><br /><sub><b>Rendimiento:</b> benchmarks con reglas de validez.</sub></td>
+  </tr>
+</table>
 
 ## Descarga
+
+**Gratis, en [guardian.info-mat.com](https://guardian.info-mat.com).** La app corre completa en tu equipo (base de datos local, controles, auditoría y la IA que configures); tus claves no salen de tu computadora.
 
 | Plataforma | Archivo |
 |---|---|
@@ -17,7 +77,9 @@ Creado y mantenido por **[Alexander Quiroz](https://alexanderquiroz.com)** · Li
 | Linux (x64 y ARM) | `.AppImage` y `.deb` |
 | Android | `.apk` |
 
-Todo en **[guardian.info-mat.com](https://guardian.info-mat.com)**, sin costo. La app de escritorio corre completa en tu equipo (base de datos local, controles, auditoría y la IA que configures); tus claves no salen de tu computadora. Solo descarga Guardian desde ese sitio o compílalo tú desde este repositorio.
+Descarga Guardian solo desde ese sitio o compílalo tú desde este repositorio.
+
+## Stack
 
 | Capa | Tecnología |
 |---|---|
@@ -28,6 +90,12 @@ Todo en **[guardian.info-mat.com](https://guardian.info-mat.com)**, sin costo. L
 | Base de datos | PostgreSQL (servidor) / PGlite (local, en el escritorio) + Drizzle |
 | Motor de control | `@guardian/core` |
 | Producción | Docker + Caddy (TLS) detrás de Cloudflare · PWA también por SFTP/FTPS |
+
+> ⭐ **¿Te sirve?** Dale una estrella al repositorio: ayuda a que más desarrolladores lo encuentren.
+
+---
+
+> 📖 **Documentación completa:** todo lo que hace Guardian, sección por sección.
 
 ## Estructura
 
@@ -505,4 +573,14 @@ Para funcionalidades grandes abre primero un **issue**. Las reglas completas est
 
 **Vulnerabilidades:** no las publiques en un issue; repórtalas en privado como indica [SECURITY.md](SECURITY.md).
 
+### Gobierno del repositorio
 
+- Nadie sube cambios directo a `main`: la rama está protegida y todo entra por Pull Request revisado por un mantenedor.
+- Cada Fork queda vinculado al repositorio original («forked from lexquirox/guardian-ide»), así que todo derivado es trazable hasta aquí.
+- Solo los instaladores publicados en [guardian.info-mat.com](https://guardian.info-mat.com) son oficiales.
+
+## Pendiente
+
+- Conectar el pipeline de Guardian a la auditoría en Postgres (`PgAuditStore`): hoy la auditoría del pipeline sigue en archivo y la de Postgres está lista y probada.
+- Probar el escritorio y el móvil en tu Mac (aquí solo se compilaron).
+- Primer build y despliegue real de las imágenes Docker (aquí no hay Docker daemon).
