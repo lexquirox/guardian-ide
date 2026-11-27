@@ -579,8 +579,11 @@ Para funcionalidades grandes abre primero un **issue**. Las reglas completas est
 - Cada Fork queda vinculado al repositorio original («forked from lexquirox/guardian-ide»), así que todo derivado es trazable hasta aquí.
 - Solo los instaladores publicados en [guardian.info-mat.com](https://guardian.info-mat.com) son oficiales.
 
-## Pendiente
+## Hoja de ruta
 
-- Conectar el pipeline de Guardian a la auditoría en Postgres (`PgAuditStore`): hoy la auditoría del pipeline sigue en archivo y la de Postgres está lista y probada.
-- Probar el escritorio y el móvil en tu Mac (aquí solo se compilaron).
-- Primer build y despliegue real de las imágenes Docker (aquí no hay Docker daemon).
+- Auditoría del pipeline directamente en Postgres (`PgAuditStore` ya está lista y probada).
+- Integración con Claude Code mediante skill y hooks.
+- Extensión para VS Code.
+- Datos de prueba generados desde el esquema de Drizzle para los benchmarks.
+
+¿Quieres ayudar con alguna? Abre un issue con la plantilla «Quiero colaborar».
