@@ -286,6 +286,7 @@ export class App {
   protected readonly groups = (
     [
       { id: 'dia', title: '', hint: '', items: [
+        { route: '/panel', label: 'Panel y despliegue', icon: 'rocket' },
         { route: '/inicio', label: 'Inicio', icon: 'home' },
         { route: '/nueva', label: 'Nueva tarea', icon: 'plus' },
         { route: '/propuestas', label: 'Propuestas', icon: 'inbox' },
@@ -318,7 +319,11 @@ export class App {
       ] },
     ] as { id: string; title: string; hint: string; items: { route: string; label: string; icon: string }[] }[]
   )
-    .map((g) => ({ ...g, items: g.items.filter((t) => !this.client.isRelay || ['/inicio', '/nueva', '/propuestas', '/progreso', '/automatizacion', '/historial', '/consumo', '/ajustes'].includes(t.route)) }))
+    .map((g) => ({
+      ...g,
+      // En el teléfono solo lo que funciona a distancia; «Panel y despliegue» es solo del teléfono.
+      items: g.items.filter((t) => (this.client.isRelay ? ['/panel', '/inicio', '/nueva', '/propuestas', '/progreso', '/automatizacion', '/produccion', '/rendimiento', '/historial', '/consumo', '/ajustes'].includes(t.route) : t.route !== '/panel')),
+    }))
     .filter((g) => g.items.length);
   /** Grupos plegados (se recuerdan en este equipo). */
   protected readonly folded = signal<Set<string>>(readFolded());

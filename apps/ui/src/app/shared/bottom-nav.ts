@@ -12,7 +12,7 @@ const PHONE_NAV = {
     { emphasized: false, id: 'app', label: 'Mi app', icon: 'monitor', route: '/mi-app' },
     { emphasized: true, id: 'new', label: 'Nueva', icon: 'plus', route: '/nueva' },
     { emphasized: false, id: 'proposals', label: 'Propuestas', icon: 'inbox', route: '/propuestas' },
-    { emphasized: false, id: 'progress', label: 'Progreso', icon: 'flag', route: '/progreso' },
+    { emphasized: false, id: 'panel', label: 'Panel', icon: 'rocket', route: '/panel' },
   ],
 };
 

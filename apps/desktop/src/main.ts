@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
@@ -18,7 +19,7 @@ import {
 import { APP_ORIGIN, isAllowedMethod, isExternalEditor, isPlainJson, isSafeRelPath, safePreviewUrl, type ExternalEditor, type HostRequest, type HostResponse } from './ipc-contract.js';
 import { deleteSecret, getSecret, setSecret } from './secret-store.js';
 import { startCrashTrail, trail } from './crash-trail.js';
-import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deployTest, initDeploy } from './deploy.js';
+import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deploySummary, deployTest, initDeploy } from './deploy.js';
 import { closeAllDb, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, initDbAdmin } from './db-admin.js';
 import { RemoteLink, type RemoteSettings } from './remote.js';
 import { audit as runAudit, createRunner, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript, type Runner, type RunState } from './runner.js';
@@ -231,6 +232,8 @@ const remote = new RemoteLink({
   local: (method, args) => {
     trail('telefono', method);
     if (method === 'runState') return Promise.resolve(remoteRun(runSnapshot()));
+    const phone = phoneLocal(method, args);
+    if (phone) return phone;
     if (method === 'runPreview') {
       const [url, path, size] = args as [unknown, unknown, { width?: unknown; height?: unknown } | undefined];
       return capturePreview(allowedPreviewUrl(runSnapshot(), url, path), size ?? {});
@@ -249,6 +252,83 @@ const remote = new RemoteLink({
     for (const w of BrowserWindow.getAllWindows()) w.webContents.send('remote:changed', st);
   },
 });
+// ── Teléfono: cambiar de proyecto y desplegar ───────────────────────────
+// Proyecto: solo entre los recientes que abriste en la computadora (nunca una ruta nueva).
+// Despliegue: solo si lo permitiste en Ajustes; el teléfono pide un resumen con un código
+// de un solo uso (2 min), lo muestra, y al confirmarlo allí se despliega sin el diálogo de
+// la computadora. Todo queda en la auditoría con «desde: telefono».
+const phoneTokens = new Map<string, { id: string; action: 'deploy' | 'rollback'; root: string; exp: number }>();
+const PHONE_TOKEN_MS = 2 * 60_000;
+
+function phoneLocal(method: string, args: unknown[]): Promise<unknown> | undefined {
+  switch (method) {
+    case 'projectRecent': {
+      const cur = (() => {
+        try {
+          return projectRoot();
+        } catch {
+          return undefined;
+        }
+      })();
+      return Promise.resolve(recentProjects().map((r) => ({ ...r, current: r.path === cur })));
+    }
+    case 'projectOpenRecent': {
+      const entry = recentProjects().find((r) => r.path === args[0]);
+      if (!entry) return Promise.reject(new Error('Ese proyecto no está en los recientes de la computadora.'));
+      if (!entry.available) return Promise.reject(new Error('La carpeta ya no existe o no tiene .guardian/.'));
+      if (deployCurrent()) return Promise.reject(new Error('Hay un despliegue en curso: espera a que termine para cambiar de proyecto.'));
+      useProject(entry.path);
+      return projectStatus();
+    }
+    case 'deployList':
+      return Promise.resolve(deployList());
+    case 'deployRuns':
+      return Promise.resolve(deployRuns());
+    case 'deployCurrent':
+      return Promise.resolve(deployCurrent() ?? null);
+    case 'deployCancel':
+      return Promise.resolve(deployCancel() ?? null);
+    case 'deployPrepare': {
+      if (!remote.allowsDeploy()) return Promise.reject(new Error('Desplegar desde el teléfono está desactivado. Actívalo en la computadora: Ajustes → Control desde el teléfono → «Permitir desplegar desde el teléfono».'));
+      const id = String(args[0] ?? '');
+      const action = args[1] === 'rollback' ? 'rollback' : 'deploy';
+      if (deployCurrent()) return Promise.reject(new Error('Ya hay un despliegue en curso.'));
+      try {
+        const t = deployList().find((x) => x.id === id);
+        if (!t) throw new Error('Ese destino ya no existe.');
+        const sum =
+          action === 'deploy'
+            ? deploySummary(id)
+            : { target: t.name, lines: ['Cambia el enlace current a la versión previa y recarga la API.'], production: { ready: true, score: 100, failing: [] }, warnings: [], okLabel: 'Revertir' };
+        for (const [k, v] of phoneTokens) if (v.exp < Date.now()) phoneTokens.delete(k);
+        const token = randomBytes(16).toString('hex');
+        const exp = Date.now() + PHONE_TOKEN_MS;
+        phoneTokens.set(token, { id, action, root: projectRoot(), exp });
+        return Promise.resolve({ token, expiresAt: new Date(exp).toISOString(), action, targetId: id, ...sum });
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }
+    case 'deployConfirm': {
+      const token = String(args[0] ?? '');
+      const p = phoneTokens.get(token);
+      phoneTokens.delete(token);
+      if (!remote.allowsDeploy()) return Promise.reject(new Error('Desplegar desde el teléfono está desactivado en la computadora.'));
+      if (!p || p.exp < Date.now()) return Promise.reject(new Error('La confirmación venció: vuelve a pedir el resumen.'));
+      if (p.root !== projectRoot()) return Promise.reject(new Error('Cambió el proyecto abierto: vuelve a pedir el resumen.'));
+      return p.action === 'deploy' ? deployRun(p.id, { confirmedBy: 'telefono' }) : deployRollback(p.id, { confirmedBy: 'telefono' });
+    }
+    default:
+      return undefined;
+  }
+}
+
+ipcMain.handle('remote:allowDeploy', (e, on: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof on !== 'boolean') throw new Error('Valor inválido.');
+  return remote.setAllowDeploy(on);
+});
+
 ipcMain.handle('remote:status', (e) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   return remote.status();

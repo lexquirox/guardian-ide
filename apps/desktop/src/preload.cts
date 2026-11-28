@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld('guardian', {
   remoteRelay: (url: string) => ipcRenderer.invoke('remote:relay', url),
   remotePair: () => ipcRenderer.invoke('remote:pair'),
   remoteRevoke: (phoneId: string) => ipcRenderer.invoke('remote:revoke', phoneId),
+  remoteAllowDeploy: (on: boolean) => ipcRenderer.invoke('remote:allowDeploy', on),
   onRemoteChanged: (cb: (st: unknown) => void) => {
     const handler = (_e: unknown, st: unknown) => cb(st);
     ipcRenderer.on('remote:changed', handler);

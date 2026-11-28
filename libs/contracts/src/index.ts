@@ -720,6 +720,22 @@ export const REMOTE_METHODS = [
   'chatImage',
   'runState',
   'runPreview',
+  // Estado de la app, pase a producción y rendimiento: solo lectura (y re-escanear sin IA).
+  'readiness',
+  'readinessCheck',
+  'production',
+  'benchmark',
+  // Cambiar de proyecto: solo entre los recientes que abriste en la computadora.
+  'projectRecent',
+  'projectOpenRecent',
+  // Despliegue: ver destinos y ejecuciones; desplegar o revertir con confirmación en el
+  // teléfono (código de un solo uso) y solo si lo permitiste en la computadora.
+  'deployList',
+  'deployRuns',
+  'deployCurrent',
+  'deployPrepare',
+  'deployConfirm',
+  'deployCancel',
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 export function isRemoteMethod(m: unknown): m is RemoteMethod {
@@ -1102,6 +1118,29 @@ export interface RemoteStatusDto {
   error?: string;
   phones: { id: string; label: string; createdAt: string; lastSeen: string }[];
   recent?: { at: string; phone: string; method: string; ok: boolean; error?: string }[];
+  /** Permitir desplegar y revertir desde el teléfono (apagado por defecto). */
+  allowDeploy?: boolean;
+}
+
+/** Teléfono: lo que se va a desplegar, para confirmarlo allí (código de un solo uso, 2 min). */
+export interface PhoneDeployPrepareDto {
+  token: string;
+  expiresAt: string;
+  action: 'deploy' | 'rollback';
+  targetId: string;
+  target: string;
+  lines: string[];
+  production: { ready: boolean; score: number; failing: string[] };
+  warnings: string[];
+  okLabel: string;
+}
+
+/** Teléfono: proyectos recientes de la computadora. */
+export interface PhoneProjectDto {
+  path: string;
+  name: string;
+  available: boolean;
+  current: boolean;
 }
 
 export interface RemotePairingDto {

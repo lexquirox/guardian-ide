@@ -194,6 +194,8 @@ interface Pattern {
 export interface ArchitectureContext {
   /** Versión mayor de @angular/core por ruta de la parte. */
   angular?: Record<string, number>;
+  /** Partes de la arquitectura cuya carpeta no existe (arquitectura desactualizada). */
+  missingParts?: string[];
 }
 
 /** Versión mayor de Angular vigente que Guardian toma como base (angular.dev). */
@@ -221,7 +223,8 @@ export function architectureContext(root: string, cfg: ArchitectureConfig): Arch
     const m = angularMajor(root, p.path);
     if (m !== undefined) angular[p.path] = m;
   }
-  return { angular };
+  const missingParts = cfg.parts.filter((p) => p.path !== '.' && !existsSync(join(root, p.path))).map((p) => p.path);
+  return { angular, missingParts };
 }
 
 function ngApplies(p: Pattern, major: number | undefined): boolean {
@@ -593,7 +596,30 @@ export function checkArchitecture(changes: ArchitectureChange[], cfg: Architectu
   for (const ch of changes) {
     if (ch.action === 'delete') continue;
     const file = normPath(ch.file);
+    // Código nuevo fuera de toda parte: la IA inventó una carpeta (p. ej. src/auth en la raíz
+    // cuando la API vive en module-school-api/). Se rechaza y se dice dónde va.
+    // Solo si la arquitectura está al día (todas sus carpetas existen): si no, la regla bloquearía todo.
+    if (ch.action === 'create' && CODE_FILE.test(file) && !partsFor(file, cfg).length && !OUTSIDE_PARTS_OK.test(file) && cfg.parts.length && ctx.missingParts !== undefined && !ctx.missingParts.length) {
+      out.push({ code: 'arquitectura:fuera-de-partes', message: `${file} no pertenece a ninguna parte del proyecto. ${partsSummary(cfg)} Ponlo dentro de la parte que corresponde.`, file });
+    }
     for (const part of partsFor(file, cfg)) {
+      // Código de servidor en la web (o de la web en la API): no compila y no es su lugar.
+      if (ch.content && /\.(ts|tsx|js|mjs)$/.test(file) && (ch.action === 'create' || part.kind !== 'contracts')) {
+        const wrong = wrongSideImport(part.kind, ch.content);
+        if (wrong) {
+          const api = cfg.parts.find((p) => p.kind === 'nestjs');
+          const web = cfg.parts.find((p) => p.kind === 'angular');
+          out.push({
+            code: `arquitectura:${part.kind}:${part.kind === 'angular' ? 'codigo-de-servidor' : 'codigo-de-web'}`,
+            message:
+              part.kind === 'angular'
+                ? `${file} importa «${wrong.spec}», que es código de servidor: no va en la web.${api ? ` Va en la API (${api.path}/).` : ''}`
+                : `${file} importa «${wrong.spec}», que es código de la web: no va en la API.${web ? ` Va en ${web.path}/.` : ''}`,
+            file,
+            line: wrong.line,
+          });
+        }
+      }
       const rules = RULES[part.kind];
       const rel = part.path === '.' ? file : file.slice(part.path.length + 1);
       const isNew = ch.action === 'create';
@@ -679,7 +705,9 @@ export function architecturePromptBlock(cfg: ArchitectureConfig, ctx: Architectu
     `## Arquitectura del proyecto: ${bp?.title ?? cfg.blueprint} (${cfg.mode === 'nueva' ? 'obligatoria en todo el código' : 'obligatoria en archivos nuevos; el código heredado se mejora al tocarlo'})`,
     `Base de datos: ${cfg.database === 'postgres' ? 'PostgreSQL con Drizzle y migraciones' : 'ninguna'}. Autenticación: ${cfg.auth === 'sesion-cookie' ? 'sesión en cookie httpOnly + SameSite=Lax/Strict + CSRF' : cfg.auth === 'jwt-rotativo' ? 'JWT de vida corta con refresh rotativo en cookie httpOnly' : 'sin autenticación'}.`,
     'Guardian RECHAZA la propuesta si un archivo nuevo queda fuera de esta estructura o usa un patrón prohibido.',
+    `Dónde va cada cosa: ${partsSummary(cfg)} El código de servidor (NestJS, Node, base de datos) va SOLO en la API; la web no importa nada de servidor. No crees carpetas nuevas fuera de estas partes.`,
   ];
+  if (ctx.missingParts?.length) lines.push(`ATENCIÓN: la arquitectura menciona carpetas que no existen (${ctx.missingParts.join(', ')}). Antes de crear código, ubica dónde están de verdad la web y la API y pon cada archivo en su carpeta real; si no estás seguro, pregúntalo en lugar de inventar una carpeta.`);
   for (const p of cfg.parts) {
     const r = RULES[p.kind];
     lines.push(`\n### ${r.label} · ${p.path === '.' ? 'raíz' : p.path}`);
@@ -1329,6 +1357,28 @@ export function hardeningSteps(status: ArchitectureStatus): { title: string; tas
 function normPath(p: string): string {
   const n = posix.normalize(String(p).replace(/\\/g, '/')).replace(/^\.\//, '').replace(/\/+$/, '');
   return n === '' ? '.' : n;
+}
+
+const CODE_FILE = /\.(ts|tsx|js|mjs|cjs)$/;
+/** Lo que sí puede vivir fuera de las partes: docs, scripts, configuración y Guardian. */
+const OUTSIDE_PARTS_OK = /^(\.guardian|docs|scripts|tools|\.github|\.vscode|deploy|infra|e2e)\/|^[^/]+\.(c|m)?(js|ts)$/;
+
+function partsSummary(cfg: ArchitectureConfig): string {
+  return `Partes: ${cfg.parts.map((p) => `${RULES[p.kind].label} en ${p.path === '.' ? 'la raíz' : `${p.path}/`}`).join(', ')}.`;
+}
+
+const SERVER_ONLY = /^(@nestjs\/|typeorm$|@prisma\/client$|prisma$|pg$|express$|fastify$|drizzle-orm\/node-postgres|bcrypt|argon2$|node:|fs$|fs\/promises$|path$|child_process$|crypto$|os$|http$|https$|net$)/;
+const WEB_ONLY = /^(@angular\/(core|common|router|forms|platform-browser))/;
+
+/** Primer import del lado equivocado (servidor en la web o web en la API). */
+function wrongSideImport(kind: PartKind, content: string): { spec: string; line: number } | undefined {
+  const re = kind === 'angular' ? SERVER_ONLY : kind === 'nestjs' ? WEB_ONLY : undefined;
+  if (!re) return undefined;
+  for (const m of content.matchAll(/(?:^|\n)\s*import\s+(?!type\b)[^'"]*?from\s+['"]([^'"]+)['"]|(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)) {
+    const spec = m[1] ?? m[2]!;
+    if (re.test(spec)) return { spec, line: content.slice(0, m.index).split('\n').length + (content[m.index ?? 0] === '\n' ? 1 : 0) };
+  }
+  return undefined;
 }
 
 function partsFor(file: string, cfg: ArchitectureConfig): ArchitecturePart[] {

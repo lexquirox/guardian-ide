@@ -246,7 +246,7 @@ function skip(id: string, detail: string): void {
   }
 }
 
-async function begin(t: Stored, action: DeployActionDto, steps: { id: string; title: string }[], body: () => Promise<{ release?: string; url?: string } | void>): Promise<DeployRunDto> {
+async function begin(t: Stored, action: DeployActionDto, steps: { id: string; title: string }[], body: () => Promise<{ release?: string; url?: string } | void>, origin?: 'telefono'): Promise<DeployRunDto> {
   if (current) throw new Error(`Ya hay una operación en curso en «${current.run.targetName}».`);
   const run: DeployRunDto = {
     id: randomUUID(),
@@ -277,7 +277,7 @@ async function begin(t: Stored, action: DeployActionDto, steps: { id: string; ti
       current?.ssh?.end();
       current = undefined;
       saveRun(run);
-      deps.audit({ action: `despliegue-${action}`, target: t.name, kind: t.kind, status: run.status, release: run.release, error: run.error });
+      deps.audit({ action: `despliegue-${action}`, target: t.name, kind: t.kind, status: run.status, release: run.release, error: run.error, ...(origin ? { desde: origin } : {}) });
       deps.notify(run);
     }
   })();
@@ -310,16 +310,36 @@ export async function deployTest(id: string): Promise<DeployRunDto> {
 
 // ── Desplegar ──────────────────────────────────────────────────────────────
 
-export async function deployRun(id: string): Promise<DeployRunDto> {
+/** Lo que se va a hacer al desplegar (para confirmarlo aquí o desde el teléfono). */
+export function deploySummary(id: string): { target: string; lines: string[]; production: { ready: boolean; score: number; failing: string[] }; warnings: string[]; okLabel: string } {
+  const t = get(id);
+  const dto = toDto(t);
+  const root = deps.projectRoot();
+  const plan = deployPlan(root, dto);
+  if (t.kind === 'cloud' && !t.cloud?.ip) throw new Error('Primero crea el servidor en la nube (o espera a que tenga IP).');
+  if (t.kind === 'agent' && !safeGet(secretName(t.id, 'agent'))) throw new Error('Falta la llave del agente: pégala desde la salida del script de preparación.');
+  const prod = deps.production();
+  const lines = [
+    t.kind === 'static' ? `Hosting ${t.protocol?.toUpperCase()}: ${t.host}${t.remoteDir}` : `Servidor: ${t.host ?? t.agentUrl} → ${t.appDir}`,
+    t.webs.length ? `Webs: ${t.webs.map((w) => w.domain).join(', ')}` : '',
+    t.api && t.kind !== 'static' ? `API: PM2 en el puerto ${t.api.port}${t.api.migrate ? ' (con migraciones)' : ''}` : '',
+  ].filter(Boolean);
+  return { target: t.name, lines, production: prod, warnings: plan.warnings, okLabel: prod.ready ? 'Desplegar' : 'Desplegar de todos modos' };
+}
+
+/**
+ * Despliega. Desde la computadora se confirma con su diálogo; desde el teléfono la
+ * confirmación ya se hizo allí (código de un solo uso) y llega `confirmedBy: 'telefono'`.
+ */
+export async function deployRun(id: string, opts: { confirmedBy?: 'telefono' } = {}): Promise<DeployRunDto> {
   const t = get(id);
   const dto = toDto(t);
   const root = deps.projectRoot();
   const layout = deployLayout(root);
   const plan = deployPlan(root, dto);
-  if (t.kind === 'cloud' && !t.cloud?.ip) throw new Error('Primero crea el servidor en la nube (o espera a que tenga IP).');
-  if (t.kind === 'agent' && !safeGet(secretName(t.id, 'agent'))) throw new Error('Falta la llave del agente: pégala desde la salida del script de preparación.');
-  const prod = deps.production();
-  const ok = await deps.confirm({
+  const summary = deploySummary(id);
+  const prod = summary.production;
+  const ok = opts.confirmedBy ? true : await deps.confirm({
     message: `¿Desplegar en «${t.name}»?`,
     detail: [
       t.kind === 'static' ? `Hosting ${t.protocol?.toUpperCase()}: ${t.host}${t.remoteDir}` : `Servidor: ${t.host ?? t.agentUrl} → ${t.appDir}`,
@@ -342,6 +362,7 @@ export async function deployRun(id: string): Promise<DeployRunDto> {
     const release = newReleaseId();
     log(`Versión ${release}`);
     await step('checks', async () => {
+      if (opts.confirmedBy) log('Confirmado desde el teléfono vinculado.');
       log(prod.ready ? `Pase a producción listo (${prod.score}%).` : `Aviso: pase a producción no listo (${prod.score}%). Continuaste con confirmación.`);
     });
     await step('build', () => build(root, dto, layout));
@@ -391,20 +412,20 @@ export async function deployRun(id: string): Promise<DeployRunDto> {
     await step('verify', () => verifySites(dto));
     await step('cleanup', async () => log('Se conservan las 5 versiones más recientes.'));
     return { release, url: t.webs[0] ? `https://${t.webs[0].domain}/` : undefined };
-  });
+  }, opts.confirmedBy);
 }
 
-export async function deployRollback(id: string): Promise<DeployRunDto> {
+export async function deployRollback(id: string, opts: { confirmedBy?: 'telefono' } = {}): Promise<DeployRunDto> {
   const t = get(id);
   if (t.kind === 'static') throw new Error('En hosting no hay versiones guardadas: vuelve a desplegar la versión anterior.');
-  const ok = await deps.confirm({ message: `¿Volver a la versión anterior en «${t.name}»?`, detail: 'Cambia el enlace current a la versión previa y recarga la API. Queda en la auditoría.', okLabel: 'Revertir' });
+  const ok = opts.confirmedBy ? true : await deps.confirm({ message: `¿Volver a la versión anterior en «${t.name}»?`, detail: 'Cambia el enlace current a la versión previa y recarga la API. Queda en la auditoría.', okLabel: 'Revertir' });
   if (!ok) throw new Error('Cancelado.');
   return begin(t, 'rollback', [{ id: 'rollback', title: 'Volver a la versión anterior' }], async () => {
     const out = await step('rollback', async () => (t.kind === 'agent' ? agentCall(t, 'POST', '/rollback') : exec(await connectSsh(t), `bash ${shq(`${t.appDir}/shared/guardian-activate.sh`)} rollback`, true)));
     const rel = /GUARDIAN_OK (\S+)/.exec(out)?.[1];
     if (!rel) throw new Error('El servidor no confirmó la reversión.');
     return { release: rel };
-  });
+  }, opts.confirmedBy);
 }
 
 // ── Compilar y empaquetar ──────────────────────────────────────────────────

@@ -77,6 +77,8 @@ import type {
   LinkedApiDto,
   ReadinessDto,
   AppUpdateDto,
+  PhoneDeployPrepareDto,
+  PhoneProjectDto,
   OpenApiDto,
   RunPreviewDto,
   UsageRangeDto,
@@ -132,6 +134,7 @@ interface DesktopBridge {
   onTermEvent(cb: (ev: TermEventDto) => void): () => void;
   remoteStatus(): Promise<RemoteStatusDto>;
   remoteEnable(on: boolean): Promise<RemoteStatusDto>;
+  remoteAllowDeploy(on: boolean): Promise<RemoteStatusDto>;
   remoteRelay(url: string): Promise<RemoteStatusDto>;
   remotePair(): Promise<RemotePairingDto>;
   remoteRevoke(phoneId: string): Promise<RemoteStatusDto>;
@@ -648,6 +651,28 @@ export class GuardianClient implements GuardianApi {
       throw new Error(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, ''));
     });
   }
+  /** Teléfono: cambiar de proyecto, ver y lanzar despliegues (con confirmación en el teléfono). */
+  get phone() {
+    const r = <T>(method: string, ...args: unknown[]) => {
+      if (!this.isRelay) return Promise.reject(new Error('Disponible desde el teléfono.'));
+      return this.viaRelay<T>(method, args);
+    };
+    return {
+      projects: () => r<PhoneProjectDto[]>('projectRecent'),
+      openProject: async (path: string) => {
+        await r('projectOpenRecent', path);
+        await this.refreshProject().catch(() => undefined);
+        this.projectVersion.update((v) => v + 1);
+      },
+      deployTargets: () => r<DeployTargetDto[]>('deployList'),
+      deployRuns: () => r<DeployRunDto[]>('deployRuns'),
+      deployCurrent: () => r<DeployRunDto | null>('deployCurrent'),
+      deployPrepare: (id: string, action: 'deploy' | 'rollback') => r<PhoneDeployPrepareDto>('deployPrepare', id, action),
+      deployConfirm: (token: string) => r<DeployRunDto>('deployConfirm', token),
+      deployCancel: () => r<DeployRunDto | null>('deployCancel'),
+    };
+  }
+
   /** Teléfono: la app del proyecto corriendo en la computadora. */
   runState(): Promise<RemoteRunDto> {
     if (!this.isRelay) return Promise.reject(new Error('Disponible desde el teléfono.'));
@@ -805,6 +830,7 @@ export class GuardianClient implements GuardianApi {
       relay: (url: string) => clean(g.remoteRelay(url)),
       pair: () => clean(g.remotePair()),
       revoke: (id: string) => clean(g.remoteRevoke(id)),
+      allowDeploy: (on: boolean) => clean(g.remoteAllowDeploy(on)),
       onChanged: (cb: (st: RemoteStatusDto) => void) => g.onRemoteChanged(cb),
     };
   }

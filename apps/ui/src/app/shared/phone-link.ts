@@ -71,6 +71,11 @@ const METHOD_LABEL: Record<string, string> = {
             </div>
           }
 
+          <label class="switch-row">
+            <input type="checkbox" role="switch" [checked]="!!s.allowDeploy" [disabled]="busy()" (change)="allowDeploy(!s.allowDeploy)" />
+            <span>Permitir desplegar y revertir desde el teléfono <span class="muted small">(cada despliegue se confirma en el teléfono y queda en la auditoría)</span></span>
+          </label>
+
           <h3>Teléfonos vinculados</h3>
           <ul class="list">
             @for (ph of s.phones; track ph.id) {
@@ -211,6 +216,11 @@ export class PhoneLink implements OnInit, OnDestroy {
     const s = await this.run(() => this.client.remote.enable(on));
     if (s) this.st.set(s);
     if (!on) this.pairing.set(undefined);
+  }
+
+  protected async allowDeploy(on: boolean): Promise<void> {
+    const s = await this.run(() => this.client.remote.allowDeploy(on));
+    if (s) this.st.set(s);
   }
 
   protected async pair(): Promise<void> {

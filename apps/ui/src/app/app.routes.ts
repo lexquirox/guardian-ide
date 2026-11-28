@@ -16,6 +16,7 @@ export const routes: Routes = [
     canActivateChild: [requireSetup],
     children: [
       { path: 'chat', title: 'Chat · Guardian', loadComponent: () => import('./pages/telefono').then((m) => m.Telefono) },
+      { path: 'panel', title: 'Panel · Guardian', loadComponent: () => import('./pages/panel-telefono').then((m) => m.PanelTelefono) },
       { path: 'inicio', title: 'Inicio · Guardian', loadComponent: () => import('./pages/inicio').then((m) => m.Inicio) },
       { path: 'propuestas', title: 'Propuestas · Guardian', loadComponent: () => import('./pages/propuestas').then((m) => m.Propuestas) },
       { path: 'propuestas/:id', title: 'Propuesta · Guardian', loadComponent: () => import('./pages/propuesta-detalle').then((m) => m.PropuestaDetalle) },

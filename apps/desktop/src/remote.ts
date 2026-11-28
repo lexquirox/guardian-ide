@@ -14,6 +14,8 @@ export const DEFAULT_RELAY = 'wss://guardian.info-mat.com/relay/desktop';
 
 export interface RemoteSettings {
   enabled?: boolean;
+  /** Permitir desplegar y revertir desde el teléfono (apagado por defecto). */
+  allowDeploy?: boolean;
   relay?: string;
   deviceId?: string;
 }
@@ -78,7 +80,20 @@ export class RemoteLink {
       error: this.error,
       phones: this.phones,
       recent: this.recent,
+      allowDeploy: !!s.allowDeploy,
     };
+  }
+
+  /** ¿Se puede desplegar desde el teléfono? Lo decides en la computadora (Ajustes). */
+  allowsDeploy(): boolean {
+    return !!this.deps.readSettings().allowDeploy;
+  }
+
+  async setAllowDeploy(on: boolean): Promise<RemoteStatusDto> {
+    this.deps.writeSettings({ ...this.deps.readSettings(), allowDeploy: on });
+    const st = this.status();
+    this.deps.notify(st);
+    return st;
   }
 
   /** Arranca si quedó activado en una sesión anterior. */
@@ -240,7 +255,7 @@ export class RemoteLink {
 
   private log(phone: string, method: string, ok: boolean, error?: string): void {
     // Las lecturas frecuentes (estado, listas) no llenan el registro.
-    if (/^(remoteInfo|health|pipelineStatus|listPending|taskJobs|taskJob|chatList|chatGet|chatImage|automationList|automationGet|progress|activity|policy|runState|runPreview|history\w*)$/.test(method) && ok) return;
+    if (/^(remoteInfo|health|pipelineStatus|listPending|taskJobs|taskJob|chatList|chatGet|chatImage|automationList|automationGet|progress|activity|policy|runState|runPreview|history\w*|readiness|production|benchmark|projectRecent|deployList|deployRuns|deployCurrent)$/.test(method) && ok) return;
     this.recent = [{ at: new Date().toISOString(), phone, method, ok, error }, ...(this.recent ?? [])].slice(0, 30);
     this.deps.notify(this.status());
   }

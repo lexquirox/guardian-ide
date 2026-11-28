@@ -14,6 +14,7 @@ import {
   readArchitecture,
   suggestBlueprint,
   writeArchitecture,
+  type ArchitectureConfig,
 } from '../src/core/index.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'guardian-arch-'));
@@ -257,4 +258,24 @@ test('Angular 22: OnPush por defecto, APIs vigentes y proyectos con versiones an
   assert.equal(st.checks.find((c) => c.id === `${name}:zoneless`)?.status, 'pass');
   assert.equal(st.checks.find((c) => c.id === `${name}:angular-vigente`)?.status, 'pass');
   assert.ok(creationPlan(dir, cfg).some((s) => /--test-runner=vitest/.test(s.command ?? '')));
+});
+
+test('código de servidor en la web y archivos fuera de las partes: se rechazan y se dice dónde van', () => {
+  const cfg = { version: 1, blueprint: 'custom', mode: 'existente', database: 'postgres', auth: 'jwt-rotativo', parts: [{ name: 'web', path: 'escuela/app', kind: 'angular' }, { name: 'api', path: 'escuela/api', kind: 'nestjs' }] } as unknown as ArchitectureConfig;
+  const guard = "import { Injectable } from '@nestjs/common';\nimport { Reflector } from '@nestjs/core';\nexport class AuthGuard {}\n";
+  const v = checkArchitecture([{ file: 'escuela/app/src/common/auth.guard.ts', action: 'create', content: guard }], cfg, { missingParts: [] });
+  const server = v.find((x) => x.code === 'arquitectura:angular:codigo-de-servidor');
+  assert.ok(server, 'NestJS en la web se rechaza');
+  assert.match(server!.message, /escuela\/api\//);
+  const web = checkArchitecture([{ file: 'escuela/api/src/x.ts', action: 'create', content: "import { signal } from '@angular/core';\n" }], cfg, { missingParts: [] });
+  assert.ok(web.some((x) => x.code === 'arquitectura:nestjs:codigo-de-web'));
+  // Solo tipos: se permite (import type no llega al bundle).
+  const typeOnly = checkArchitecture([{ file: 'escuela/app/src/app/x.ts', action: 'create', content: "import type { Request } from 'express';\n" }], cfg, { missingParts: [] });
+  assert.ok(!typeOnly.some((x) => x.code.endsWith('codigo-de-servidor')));
+  // Fuera de toda parte (la IA inventó src/ en la raíz).
+  const out = checkArchitecture([{ file: 'src/auth/auth.service.ts', action: 'create', content: 'export class AuthService {}\n' }], cfg, { missingParts: [] });
+  assert.ok(out.some((x) => x.code === 'arquitectura:fuera-de-partes' && /escuela\/api\//.test(x.message)));
+  // Docs y scripts sí pueden ir fuera; y con la arquitectura desactualizada no se bloquea.
+  assert.ok(!checkArchitecture([{ file: 'scripts/seed.ts', action: 'create', content: '' }], cfg, { missingParts: [] }).some((x) => x.code === 'arquitectura:fuera-de-partes'));
+  assert.ok(!checkArchitecture([{ file: 'src/auth/auth.service.ts', action: 'create', content: '' }], cfg, { missingParts: ['escuela/app'] }).some((x) => x.code === 'arquitectura:fuera-de-partes'));
 });

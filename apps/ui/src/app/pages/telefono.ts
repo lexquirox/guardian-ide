@@ -17,16 +17,16 @@ import { Icon } from '../shared/icon';
     <div class="screen">
       <header class="bar">
         <img class="bar__logo" src="icons/icon-192.png" width="32" height="32" alt="" />
-        <span class="bar__who">
+        <a class="bar__who" routerLink="/panel" title="Cambiar de proyecto, ver el estado y desplegar">
           <strong>{{ device() }}</strong>
           <span class="bar__state" [class.is-off]="!online()">
             <span class="dot" aria-hidden="true"></span>{{ online() ? (client.project().name ?? 'Sin proyecto abierto') : 'Computadora sin conexión' }}
           </span>
-        </span>
+        </a>
         <nav class="bar__nav" aria-label="Secciones">
           <a routerLink="/mi-app" aria-label="Mi app: verla y probarla" title="Mi app"><app-icon name="monitor" [size]="20" /></a>
           <a routerLink="/propuestas" aria-label="Propuestas" title="Propuestas"><app-icon name="inbox" [size]="20" /></a>
-          <a routerLink="/progreso" aria-label="Progreso" title="Progreso"><app-icon name="flag" [size]="20" /></a>
+          <a routerLink="/panel" aria-label="Panel: proyecto, estado y despliegue" title="Panel y despliegue"><app-icon name="rocket" [size]="20" /></a>
           <a routerLink="/nueva" aria-label="Nuevo encargo" title="Nuevo encargo"><app-icon name="plus" [size]="20" /></a>
           <a routerLink="/ajustes" aria-label="Ajustes y vinculación" title="Ajustes"><app-icon name="settings" [size]="20" /></a>
         </nav>
@@ -37,7 +37,7 @@ import { Icon } from '../shared/icon';
           <button type="button" class="link" (click)="check()">Reintentar</button>
         </p>
       } @else if (!client.project().ready) {
-        <p class="offline" role="status">En la computadora no hay un proyecto abierto. Ábrelo allí para chatear sobre él.</p>
+        <p class="offline" role="status">En la computadora no hay un proyecto abierto. <a class="link" routerLink="/panel">Elige uno de tus recientes</a> para chatear sobre él.</p>
       }
       <app-chat-bubble [page]="true" />
     </div>
@@ -51,7 +51,7 @@ import { Icon } from '../shared/icon';
       border-bottom: 1px solid var(--color-border); background: var(--color-surface);
     }
     .bar__logo { border-radius: var(--radius-sm); }
-    .bar__who { flex: 1; min-width: 0; display: grid; font-size: var(--font-sm); }
+    .bar__who { flex: 1; min-width: 0; display: grid; font-size: var(--font-sm); color: var(--color-text); text-decoration: none; }
     .bar__who strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .bar__state { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-muted); font-size: var(--font-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-success); }
