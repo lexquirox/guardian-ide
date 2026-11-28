@@ -127,6 +127,11 @@ function run(
       cleanup();
       resolve({ code: code ?? 1, stdout, stderr, timedOut });
     });
+    // Si el CLI termina sin leer la entrada (p. ej. «--version» o un error de sesión), escribir
+    // en su stdin da EPIPE. No es un fallo: el resultado lo decide el código de salida.
+    child.stdin.on('error', (e: NodeJS.ErrnoException) => {
+      if (e.code !== 'EPIPE' && e.code !== 'ERR_STREAM_DESTROYED') stderr += `\n${e.message}`;
+    });
     child.stdin.end(input);
   });
 }
