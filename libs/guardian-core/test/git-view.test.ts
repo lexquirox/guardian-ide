@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitActionCommands, gitDiff, gitLog, gitShow, gitStatus, githubSlug, runGitCommand, safeRepoPath } from '../src/core/index.js';
+import { gitActionCommands, gitDiff, gitLog, gitShow, gitStatus, githubSlug, ignoreGuardianDir, runGitCommand, safeRepoPath } from '../src/core/index.js';
 
 function repo() {
   const root = mkdtempSync(join(tmpdir(), 'git-'));
@@ -80,4 +80,29 @@ test('renombres en el detalle del commit', () => {
   g('commit', '-q', '-m', 'Renombra');
   const d = gitShow(root, gitLog(root)[0]!.hash);
   assert.deepEqual(d.files.map((f) => [f.status, f.from, f.path]), [['R', 'README.md', 'LEEME.md']]);
+});
+
+test('.guardian no aparece entre los cambios ni entra en un commit; se puede sacar de git', () => {
+  const { root, g } = repo();
+  mkdirSync(join(root, '.guardian', 'audit'), { recursive: true });
+  writeFileSync(join(root, '.guardian', 'audit', 'log.jsonl'), '{}\n');
+  g('add', '-A');
+  g('commit', '-q', '-m', 'con .guardian');
+  writeFileSync(join(root, '.guardian', 'audit', 'log.jsonl'), '{}\n{}\n');
+  writeFileSync(join(root, 'src', 'a.ts'), 'cambio\n');
+  const st = gitStatus(root);
+  assert.deepEqual(st.changes.map((c) => c.path), ['src/a.ts']);
+  assert.equal(st.guardian?.hidden, 1);
+  assert.deepEqual(st.guardian?.tracked, ['.guardian']);
+  const cmds = gitActionCommands({ kind: 'commit', message: 'm', files: ['src/a.ts', '.guardian/audit/log.jsonl'] }, st);
+  assert.ok(!cmds.flat().some((a) => a.includes('.guardian')));
+  assert.throws(() => gitActionCommands({ kind: 'commit', message: 'm', files: ['.guardian/x.json'] }, st), /datos de Guardian/);
+  // Sacarla de git: queda en .gitignore y en tu disco.
+  assert.ok(ignoreGuardianDir(root, st.guardian!.tracked));
+  assert.ok(!ignoreGuardianDir(root, st.guardian!.tracked), 'no se repite');
+  for (const c of gitActionCommands({ kind: 'untrack-guardian' }, st)) runGitCommand(root, c);
+  const after = gitStatus(root);
+  assert.deepEqual(after.guardian?.tracked, []);
+  assert.match(g('log', '-1', '--format=%s'), /\.guardian deja de estar en git/);
+  assert.ok(existsSync(join(root, '.guardian', 'audit', 'log.jsonl')), 'los archivos siguen en tu disco');
 });

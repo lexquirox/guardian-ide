@@ -1420,6 +1420,8 @@ export interface GitStatusDto {
   head?: { hash: string; subject: string; date: string };
   /** Carpeta del proyecto dentro del repositorio ('' si es la raíz). */
   prefix: string;
+  /** Datos de Guardian (.guardian): ocultos en los cambios; `tracked` = carpetas que ya están en git. */
+  guardian?: { hidden: number; tracked: string[] };
 }
 export interface GitCommitDto {
   hash: string;
@@ -1457,7 +1459,8 @@ export type GitActionDto =
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
-  | { kind: 'init' };
+  | { kind: 'init' }
+  | { kind: 'untrack-guardian' };
 export interface GitActionResultDto {
   ok: boolean;
   output: string;

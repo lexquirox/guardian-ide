@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 /**
  * Vista de Git del proyecto (como el panel de Git de WebStorm): cambios locales, historial,
@@ -41,6 +42,16 @@ export interface GitStatus {
   remotes: GitRemote[];
   /** Último commit (para el encabezado). */
   head?: { hash: string; subject: string; date: string };
+  /**
+   * La carpeta .guardian (datos de Guardian: auditoría, cadenas, respaldos…) no se muestra
+   * entre los cambios ni entra en los commits. `tracked`: ya estaba en git (se puede sacar).
+   */
+  guardian?: { hidden: number; tracked: string[] };
+}
+
+/** Ruta dentro de una carpeta .guardian (en la raíz o en una subcarpeta del repositorio). */
+export function isGuardianPath(path: string): boolean {
+  return /(^|\/)\.guardian(\/|$)/.test(path);
 }
 
 export interface GitCommit {
@@ -183,6 +194,11 @@ export function gitStatus(root: string): GitStatus {
       st.changes.push({ path: rec.slice(2), status: '?', staged: false });
     }
   }
+  // Los datos de Guardian no son cambios tuyos: se ocultan (y se dice cuántos).
+  const hidden = st.changes.filter((c) => isGuardianPath(c.path));
+  st.changes = st.changes.filter((c) => !isGuardianPath(c.path));
+  const tracked = [...new Set(git(root, ['ls-files', '-z', '--', ':(glob)**/.guardian/**', ':(glob).guardian/**'], { allowFail: true }).split('\0').filter(Boolean).map((f) => f.slice(0, f.indexOf('.guardian') + '.guardian'.length)))];
+  st.guardian = { hidden: hidden.length, tracked };
   // Conteo de líneas (+/−) de lo preparado y de lo no preparado.
   const staged = numstat(git(root, ['diff', '--cached', '--numstat', '-M'], { allowFail: true }));
   const work = numstat(git(root, ['diff', '--numstat', '-M'], { allowFail: true }));
@@ -341,14 +357,24 @@ export type GitAction =
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
-  | { kind: 'init' };
+  | { kind: 'init' }
+  | { kind: 'untrack-guardian' };
 
 /**
  * Comandos exactos de una acción (se muestran en el diálogo de permiso y se ejecutan
  * tal cual, sin shell). Valida mensaje, rutas y URL.
  */
-export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'branch' | 'upstream' | 'remotes'>): string[][] {
+export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'branch' | 'upstream' | 'remotes' | 'guardian'> & { changes?: GitFileChange[] }): string[][] {
   switch (action.kind) {
+    case 'untrack-guardian': {
+      // Deja de seguir .guardian (los archivos se quedan en tu disco) y la añade a .gitignore.
+      const dirs = (status.guardian?.tracked ?? []).map(safeRepoPath);
+      if (!dirs.length) throw new GitViewError('La carpeta .guardian ya no está en git.');
+      // El commit no lleva rutas (con rutas, git volvería a tomar .guardian del disco): por eso
+      // no puede haber otros cambios preparados que se colarían.
+      if (status.changes?.some((c) => c.staged)) throw new GitViewError('Tienes cambios preparados (staged): haz su commit o quítalos antes de sacar .guardian de git.');
+      return [['rm', '-r', '--cached', '-q', '--', ...dirs], ['add', '--', '.gitignore'], ['commit', '-m', 'Guardian: su carpeta .guardian deja de estar en git (queda en .gitignore)']];
+    }
     case 'init':
       return [['init']];
     case 'fetch':
@@ -373,7 +399,9 @@ export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'br
       if (!message) throw new GitViewError('Escribe el mensaje del commit.');
       if (message.length > 5000) throw new GitViewError('El mensaje es demasiado largo.');
       if (!action.files.length) throw new GitViewError('Elige al menos un archivo.');
-      const files = action.files.map(safeRepoPath);
+      // Nunca entra la carpeta de Guardian, solo tus archivos.
+      const files = action.files.map(safeRepoPath).filter((f) => !isGuardianPath(f));
+      if (!files.length) throw new GitViewError('Los archivos elegidos son datos de Guardian (.guardian): no se guardan en git.');
       const cmds = [['add', '-A', '--', ...files], ['commit', '-m', message, '--', ...files]];
       if (action.push) cmds.push(...gitActionCommands({ kind: 'push' }, status));
       return cmds;
@@ -401,4 +429,15 @@ export function runGitCommand(root: string, args: string[]): string {
     }
     throw new GitViewError(text.split('\n').slice(-6).join('\n'));
   }
+}
+
+/** Añade la carpeta .guardian al .gitignore del repositorio (si no está). Devuelve si cambió. */
+export function ignoreGuardianDir(top: string, dirs: string[] = ['.guardian']): boolean {
+  const file = join(resolve(top), '.gitignore');
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const have = new Set(current.split(/\r?\n/).map((l) => l.trim()));
+  const add = [...new Set(dirs.map((d) => `/${safeRepoPath(d).replace(/\/$/, '')}/`))].filter((l) => !have.has(l) && !have.has(l.slice(1)) && !have.has('.guardian/') && !have.has('.guardian'));
+  if (!add.length) return false;
+  writeFileSync(file, `${current}${current && !current.endsWith('\n') ? '\n' : ''}\n# Datos de Guardian (auditoría, cadenas, respaldos): no van en git\n${add.join('\n')}\n`);
+  return true;
 }

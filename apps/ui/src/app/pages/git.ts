@@ -124,6 +124,16 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
               </div>
 
               @if (tab() === 'cambios') {
+                @if (st()?.guardian; as gd) {
+                  @if (gd.tracked.length) {
+                    <div class="gd" role="status">
+                      <span><strong>.guardian está en git.</strong> Son datos de Guardian (auditoría, cadenas, respaldos): no deberían ir en tus commits.</span>
+                      <button type="button" class="gd__btn" [disabled]="busy()" (click)="act({ kind: 'untrack-guardian' })">Sacarla de git</button>
+                    </div>
+                  } @else if (gd.hidden) {
+                    <p class="muted small pad">{{ gd.hidden }} cambio(s) de .guardian ocultos: los datos de Guardian no van en git.</p>
+                  }
+                }
                 @if (!files().length) {
                   <p class="muted pad">No hay cambios: todo está en el último commit.</p>
                 } @else {
@@ -268,6 +278,8 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
     }
   `,
   styles: `
+    .gd { display: grid; gap: var(--space-2); margin: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-warning-soft); font-size: var(--font-xs); }
+    .gd__btn { justify-self: start; min-height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
     :host { display: block; flex: 1; height: 100%; min-height: 0; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .small { font-size: var(--font-xs); }
@@ -626,6 +638,7 @@ export class Git {
         fetch: 'Remoto revisado.',
         remote: 'Repositorio de GitHub conectado.',
         init: 'Repositorio creado.',
+        'untrack-guardian': 'La carpeta .guardian ya no está en git (sigue en tu disco y quedó en .gitignore).',
       };
       this.notice.set(r.ok ? { ok: true, text: [done[action.kind], r.output].filter(Boolean).join('\n').slice(0, 800) } : r.output === 'Permiso denegado.' ? undefined : { ok: false, text: r.output, login });
       if (r.ok && action.kind === 'commit') {

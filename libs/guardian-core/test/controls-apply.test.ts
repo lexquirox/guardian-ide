@@ -277,3 +277,18 @@ test('apply --commit: si el pre-commit bloquea, se deshacen los cambios', async 
   await assert.rejects(() => applyProposal(p, id, { commit: true }), /commit falló/);
   assert.ok(!existsSync(join(p.root, 'src/reports/export.ts')));
 });
+
+test('apply --commit: solo los archivos del cambio; ni .guardian ni tus otros archivos', async () => {
+  const p = freshProject();
+  const g = initGit(p.root);
+  // Un archivo tuyo sin guardar y los datos de .guardian: no deben entrar en el commit de Guardian.
+  writeFileSync(join(p.root, 'NOTAS.md'), 'mis notas\n');
+  const id = await approvedTask(p);
+  decide(p.root, id, 'approved');
+  const r = await applyProposal(p, id, { commit: true });
+  assert.ok(r.commit);
+  const files = g('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean);
+  assert.ok(files.includes('src/reports/export.ts'));
+  assert.ok(!files.some((f) => f.startsWith('.guardian/')), `sin .guardian: ${files.join(', ')}`);
+  assert.ok(!files.includes('NOTAS.md'), 'lo tuyo sigue fuera del commit');
+});

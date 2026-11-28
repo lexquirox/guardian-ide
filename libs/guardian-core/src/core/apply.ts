@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { AuditLog, sha256Of } from './audit.js';
 import { auditFile } from './config.js';
 import { normalizePath } from './paths.js';
@@ -84,6 +84,30 @@ function writeAtomic(target: string, content: string): void {
 
 function git(root: string, args: string[], input?: string): string {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+}
+
+/**
+ * Archivos del cambio agrupados por el repositorio git al que pertenecen (rutas relativas a
+ * cada repositorio), sin la carpeta .guardian.
+ */
+function commitGroups(root: string, files: string[]): { top: string; paths: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const f of files) {
+    if (/(^|\/)\.guardian(\/|$)/.test(f)) continue;
+    const abs = join(root, f);
+    let dir = dirname(abs);
+    while (!existsSync(dir) && dir !== dirname(dir)) dir = dirname(dir);
+    let top: string;
+    try {
+      top = git(dir, ['rev-parse', '--show-toplevel']);
+    } catch {
+      continue; // fuera de un repositorio: no se versiona
+    }
+    // git da la ruta real (en macOS /private/var…): se compara con la ruta real de la carpeta.
+    const rel = relative(top, join(realpathSync(dir), relative(dir, abs))).split(sep).join('/');
+    groups.set(top, [...(groups.get(top) ?? []), rel]);
+  }
+  return [...groups].map(([top, paths]) => ({ top, paths }));
 }
 
 function isGitRepo(root: string): boolean {
@@ -324,15 +348,27 @@ async function applyNow(project: GuardianProject, taskId: string, opts: { commit
       `Guardian-Version: ${(audit.findLast(taskId, 'proposal.pending')?.data as { guardianVersion?: string } | undefined)?.guardianVersion ?? 'n/a'}`,
       `Guardian-Audit-Head: ${auditHead}`,
     ].join('\n');
+    // Solo los archivos del cambio: nunca la carpeta .guardian (datos de Guardian) ni lo que
+    // tuvieras preparado aparte. Si el proyecto tiene repositorios anidados (app y API con su
+    // propio .git), cada archivo va al commit de SU repositorio.
+    const groups = commitGroups(root, files);
     try {
-      git(root, ['add', '-A', '--', ...files]);
-      git(root, ['commit', '-F', '-'], message);
-      commit = git(root, ['rev-parse', 'HEAD']);
+      const done: string[] = [];
+      for (const g of groups) {
+        git(g.top, ['add', '-A', '--', ...g.paths]);
+        // Si un archivo quedó igual que en el último commit, no hay nada que guardar en ese repo.
+        if (!git(g.top, ['diff', '--cached', '--name-only', '--', ...g.paths])) continue;
+        git(g.top, ['commit', '-F', '-', '--', ...g.paths], message);
+        done.push(git(g.top, ['rev-parse', 'HEAD']));
+      }
+      commit = done[0];
     } catch (e) {
-      try {
-        git(root, ['reset', '-q', '--', ...files]);
-      } catch {
-        /* sin commits previos: no hay nada que resetear */
+      for (const g of groups) {
+        try {
+          git(g.top, ['reset', '-q', '--', ...g.paths]);
+        } catch {
+          /* sin commits previos: no hay nada que resetear */
+        }
       }
       const kept = restoreUntouched(root, manifest);
       const detail = (e as { stderr?: string }).stderr?.toString().trim() || (e as Error).message;

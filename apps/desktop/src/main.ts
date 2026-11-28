@@ -28,7 +28,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, gitDiff, gitFileAt, gitLog, gitShow, gitStatus, gitTop, runGitCommand, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, gitDiff, gitFileAt, gitLog, gitShow, gitStatus, gitTop, ignoreGuardianDir, runGitCommand, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -686,7 +686,7 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   let act: GitAction;
   if (kind === 'commit') act = { kind, message: String(a['message'] ?? ''), files: Array.isArray(a['files']) ? (a['files'] as unknown[]).map(String) : [], push: a['push'] === true };
   else if (kind === 'remote') act = { kind, url: String(a['url'] ?? '') };
-  else if (kind === 'push' || kind === 'pull' || kind === 'fetch' || kind === 'init') act = { kind };
+  else if (kind === 'push' || kind === 'pull' || kind === 'fetch' || kind === 'init' || kind === 'untrack-guardian') act = { kind };
   else throw new Error('Acción de git no permitida.');
   const { top, root } = gitRoot();
   const st = gitStatus(top);
@@ -698,18 +698,24 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
     throw new Error((err as Error).message);
   }
   const shown = cmds.map((c) => `git ${c.map((x) => (/[\s"']/.test(x) ? JSON.stringify(x) : x)).join(' ')}`);
-  const labels = { commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir a GitHub', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio' } as const;
+  const labels = { commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir a GitHub', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git' } as const;
   const granted = await askPermission(e, {
     message: `¿${labels[act.kind]}?`,
     command: shown.join('\n'),
     cwd: top,
-    warnings: act.kind === 'push' || (act.kind === 'commit' && act.push) ? ['Sube tus commits al repositorio remoto: quedarán visibles para quien tenga acceso a él.'] : [],
+    warnings:
+      act.kind === 'push' || (act.kind === 'commit' && act.push)
+        ? ['Sube tus commits al repositorio remoto: quedarán visibles para quien tenga acceso a él.']
+        : act.kind === 'untrack-guardian'
+          ? ['Añade .guardian a .gitignore. Los archivos se quedan en tu disco; solo dejan de estar en git (en el historial anterior siguen).']
+          : [],
     okLabel: labels[act.kind],
   });
   new AuditLog(auditFile(root)).append('git.action', 'git', { action: act.kind, commands: shown, granted });
   if (!granted) return { ok: false, output: 'Permiso denegado.', status: { ...st, prefix: gitRoot().prefix } };
   const output: string[] = [];
   try {
+    if (act.kind === 'untrack-guardian' && ignoreGuardianDir(top, st.guardian?.tracked)) output.push('.gitignore: añadida la carpeta .guardian');
     for (const c of cmds) output.push(runGitCommand(top, c));
   } catch (err) {
     return { ok: false, output: [...output, (err as Error).message].filter(Boolean).join('\n'), status: { ...gitStatus(top), prefix: gitRoot().prefix } };
