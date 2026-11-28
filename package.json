@@ -1,7 +1,7 @@
 {
   "name": "guardian-ide",
   "private": true,
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "IDE personal con control total de la IA: Angular + Electron + Capacitor + NestJS + PostgreSQL/PGlite, con Guardian como motor de verificación.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -18,7 +18,7 @@
     "build:libs": "npm run build -w @guardian/contracts -w @guardian/core -w @guardian/db",
     "build": "node scripts/build.mjs",
     "test": "npm run build:libs && npm test -w @guardian/core -w @guardian/db -w @guardian/server -w @guardian/relay",
-    "typecheck": "npm run build:libs && npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run build:libs && npm run build -w @guardian/server && npm run typecheck --workspaces --if-present",
     "deploy": "node scripts/deploy.mjs",
     "perf:api": "node scripts/stress.mjs --local",
     "perf:stress": "node scripts/stress.mjs --local --stress",

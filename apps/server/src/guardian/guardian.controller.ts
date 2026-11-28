@@ -27,6 +27,8 @@ const TaskBody = z
 const NoteBody = z.object({ note: z.string().max(2000).optional() }).strict();
 const ApplyBody = z.object({ commit: z.boolean().default(false), force: z.boolean().default(false) }).strict();
 const Id = z.string().uuid();
+const ApiLinkBody = z.object({ kind: z.enum(['folder', 'url']), path: z.string().max(1024).optional(), url: z.string().max(2048).optional(), name: z.string().max(80).optional() });
+const ApiLinkId = z.string().regex(/^[a-z0-9-]{1,48}$/);
 const ChatApplyBody = z.object({ chatId: z.string().uuid(), at: z.string().min(10).max(40), block: z.number().int().min(0).max(200) }).strict();
 const ChatBody = z
   .object({
@@ -272,6 +274,41 @@ export class GuardianController {
   @Get('backend')
   backendOverview() {
     return this.guardian.backendOverview();
+  }
+
+  @Get('readiness')
+  readiness() {
+    return this.guardian.readiness();
+  }
+
+  @Post('readiness/check')
+  readinessCheck() {
+    return this.guardian.readinessCheck();
+  }
+
+  @Get('api-links')
+  apiLinks() {
+    return this.guardian.apiLinks();
+  }
+
+  @Post('api-links')
+  async apiLinkAdd(@Body() body: unknown) {
+    try {
+      return await this.guardian.apiLinkAdd(parse(ApiLinkBody, body));
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      throw new BadRequestException((e as Error).message);
+    }
+  }
+
+  @Delete('api-links/:id')
+  async apiLinkRemove(@Param('id') id: string) {
+    try {
+      return await this.guardian.apiLinkRemove(parse(ApiLinkId, id));
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      throw new BadRequestException((e as Error).message);
+    }
   }
 
   @Get('openapi')
@@ -546,6 +583,7 @@ export class GuardianController {
     try {
       return await this.guardian.automationCreate(input);
     } catch (e) {
+      if (e instanceof BadRequestException) throw e;
       throw new BadRequestException((e as Error).message);
     }
   }
@@ -557,6 +595,7 @@ export class GuardianController {
     try {
       return await this.guardian.automationUpdate({ id, ...input });
     } catch (e) {
+      if (e instanceof BadRequestException) throw e;
       throw new BadRequestException((e as Error).message);
     }
   }

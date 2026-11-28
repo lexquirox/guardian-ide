@@ -47,11 +47,52 @@ const MODE_LABEL = { siempre: 'Siempre', ruta: 'Por carpeta', detectado: 'Al det
             <h2><app-icon name="shield" [size]="20" /> Controles de seguridad</h2>
             <p class="muted">{{ enabledCount() }} de {{ d.controls.length }} activos. Los marcados con candado no se pueden apagar.</p>
           </div>
+          @if (client.isDesktop) {
+            <button type="button" class="btn" (click)="creating.set(!creating())" [attr.aria-expanded]="creating()"><app-icon name="plus" [size]="16" /> Nuevo control</button>
+          }
           <label class="find">
             <app-icon name="search" [size]="16" />
             <input type="search" placeholder="Buscar control…" aria-label="Buscar control" [ngModel]="filter()" (ngModelChange)="filter.set($event)" />
           </label>
         </header>
+
+        @if (creating()) {
+          <form class="new" (submit)="$event.preventDefault(); createControl()">
+            <p class="muted small">Se crea con el mismo formato que los del catálogo (como SEC-XSS): Guardian inyecta los requisitos en cada tarea que aplique y bloquea las propuestas con código prohibido. Se guarda al final de la política y puedes editarlo después.</p>
+            <div class="grid2">
+              <label class="field"><span class="field__label">Título</span><input name="ctitle" [ngModel]="nc.title()" (ngModelChange)="nc.title.set($event)" maxlength="120" placeholder="Ej.: Montos de pago calculados en el servidor" required /></label>
+              <label class="field"><span class="field__label">Id (opcional)</span><input name="cid" [ngModel]="nc.id()" (ngModelChange)="nc.id.set($event)" maxlength="34" placeholder="SEC-PAGOS" /></label>
+            </div>
+            <fieldset class="field">
+              <legend class="field__label">Cuándo aplica</legend>
+              <label class="row"><input type="checkbox" [checked]="nc.always()" (change)="nc.always.set($any($event.target).checked)" /> <span><strong>A todo el código</strong><span class="muted">Como SEC-INPUT: en cada archivo de código.</span></span></label>
+              <div class="grid2">
+                <label class="field"><span class="field__label">En estas rutas (una por línea)</span><textarea name="cpaths" rows="2" [ngModel]="nc.paths()" (ngModelChange)="nc.paths.set($event)" placeholder="src/payments/**"></textarea></label>
+                <label class="field"><span class="field__label">Cuando aparezca (regex, una por línea)</span><textarea name="ctrig" rows="2" class="mono" [ngModel]="nc.triggers()" (ngModelChange)="nc.triggers.set($event)" placeholder="amount|monto|price"></textarea></label>
+              </div>
+            </fieldset>
+            <label class="field"><span class="field__label">Qué debe cumplir el código (un requisito por línea)</span><textarea name="creq" rows="3" [ngModel]="nc.requirements()" (ngModelChange)="nc.requirements.set($event)" placeholder="El monto se calcula en el servidor; nunca se acepta del cliente." required></textarea></label>
+            <fieldset class="field">
+              <legend class="field__label">Código prohibido (bloquea la propuesta)</legend>
+              @for (f of nc.forbid(); track $index) {
+                <div class="pat">
+                  <input class="mono" [name]="'fp' + $index" [ngModel]="f.pattern" (ngModelChange)="setForbid($index, 'pattern', $event)" placeholder="regex, p. ej. body\.amount" aria-label="Patrón prohibido" />
+                  <input [name]="'fm' + $index" [ngModel]="f.message" (ngModelChange)="setForbid($index, 'message', $event)" placeholder="Mensaje: el monto no puede venir del body" aria-label="Mensaje" />
+                  <button type="button" class="btn" (click)="removeForbid($index)" aria-label="Quitar patrón">✕</button>
+                </div>
+              }
+              <button type="button" class="btn btn-ghost" (click)="addForbid()"><app-icon name="plus" [size]="14" /> Agregar patrón prohibido</button>
+            </fieldset>
+            @if (ncError()) { <p class="badge badge-danger" role="alert">{{ ncError() }}</p> }
+            <div class="actions">
+              <button type="button" class="btn" (click)="creating.set(false)">Cancelar</button>
+              <button type="submit" class="btn btn-primary" [disabled]="busy() || nc.title().trim().length < 3 || !nc.requirements().trim()">Crear control</button>
+            </div>
+          </form>
+        }
+        @if (created(); as c) {
+          <p class="badge badge-success" role="status">Control {{ c.id }} creado en <app-config-link [path]="c.path" [key]="c.id" />. Ya se aplica a las propuestas.</p>
+        }
 
         <ul class="controls" role="list">
           @for (c of visible(); track c.id) {
@@ -116,10 +157,32 @@ const MODE_LABEL = { siempre: 'Siempre', ruta: 'Por carpeta', detectado: 'Al det
     .field__label { font-size: var(--font-sm); color: var(--color-text-muted); }
     .field input { min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font-size: var(--font-base); }
     .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+    .new { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px dashed var(--color-primary); border-radius: var(--radius-md); background: var(--color-primary-soft); }
+    .new fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+    .new textarea { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: vertical; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+    .pat { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: var(--space-2); }
+    .pat input { min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font-size: var(--font-sm); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .small { font-size: var(--font-xs); margin: 0; }
+    @media (max-width: 600px) { .pat { grid-template-columns: 1fr; } }
   `,
 })
 export class Seguridad {
-  private readonly client = inject(GuardianClient);
+  protected readonly client = inject(GuardianClient);
+  /** Formulario de control propio. */
+  protected readonly creating = signal(false);
+  protected readonly nc = {
+    title: signal(''),
+    id: signal(''),
+    always: signal(false),
+    paths: signal(''),
+    triggers: signal(''),
+    requirements: signal(''),
+    forbid: signal<{ pattern: string; message: string }[]>([{ pattern: '', message: '' }]),
+  };
+  protected readonly ncError = signal('');
+  protected readonly created = signal<{ id: string; path: string } | undefined>(undefined);
   protected readonly mode = MODE_LABEL;
   private readonly original = signal<SecurityOptionsDto | undefined>(undefined);
   protected readonly draft = signal<SecurityOptionsDto | undefined>(undefined);
@@ -148,6 +211,47 @@ export class Seguridad {
       this.draft.set(structuredClone(o));
     } catch (e) {
       this.error.set((e as Error).message);
+    }
+  }
+
+  private lines(v: string): string[] {
+    return v.split('\n').map((x) => x.trim()).filter(Boolean);
+  }
+  protected setForbid(i: number, key: 'pattern' | 'message', value: string): void {
+    this.nc.forbid.update((xs) => xs.map((x, j) => (j === i ? { ...x, [key]: value } : x)));
+  }
+  protected addForbid(): void {
+    this.nc.forbid.update((xs) => [...xs, { pattern: '', message: '' }]);
+  }
+  protected removeForbid(i: number): void {
+    this.nc.forbid.update((xs) => xs.filter((_, j) => j !== i));
+  }
+
+  /** Crea el control en la política (mismo formato que el catálogo) y recarga la lista. */
+  protected async createControl(): Promise<void> {
+    this.busy.set(true);
+    this.ncError.set('');
+    this.created.set(undefined);
+    try {
+      const r = await this.client.workspace.createControl({
+        title: this.nc.title().trim(),
+        id: this.nc.id().trim() || undefined,
+        always: this.nc.always(),
+        appliesToPaths: this.lines(this.nc.paths()),
+        triggers: this.lines(this.nc.triggers()),
+        requirements: this.lines(this.nc.requirements()),
+        forbid: this.nc.forbid().filter((f) => f.pattern.trim()),
+      });
+      this.created.set({ id: r.id, path: r.path });
+      this.creating.set(false);
+      for (const k of ['title', 'id', 'paths', 'triggers', 'requirements'] as const) this.nc[k].set('');
+      this.nc.always.set(false);
+      this.nc.forbid.set([{ pattern: '', message: '' }]);
+      await this.load();
+    } catch (e) {
+      this.ncError.set((e as Error).message.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, ''));
+    } finally {
+      this.busy.set(false);
     }
   }
 

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parse } from 'yaml';
+import { parse, parseDocument, YAMLSeq } from 'yaml';
+import { loadProject } from './config.js';
 import { AuditLog } from './audit.js';
 import { auditFile } from './config.js';
 import { matchesAny } from './paths.js';
@@ -154,8 +155,121 @@ export function createRule(project: GuardianProject, input: { title: string; id?
   return { path: rel, id };
 }
 
+export interface NewSecurityControl {
+  title: string;
+  /** SEC-ALGO; si falta, se genera desde el título. */
+  id?: string;
+  /** Aplica a todo archivo de código. */
+  always?: boolean;
+  /** Globs de archivos a los que aplica. */
+  appliesToPaths?: string[];
+  /** Regex: si el contenido coincide, el control aplica a ese archivo. */
+  triggers?: string[];
+  /** Lo que el código debe cumplir (se inyecta en cada tarea). Al menos uno. */
+  requirements: string[];
+  /** Patrones prohibidos: bloquean la propuesta con su mensaje. */
+  forbid?: { pattern: string; message: string }[];
+  /** Patrones obligatorios cuando el control aplica. */
+  requireWhenTriggered?: { pattern: string; message: string }[];
+}
+
+const POLICY_FILE = '.guardian/policies/security.yaml';
+
+/**
+ * Agrega un control de seguridad propio a la política, con el MISMO formato que los del
+ * catálogo (SEC-XSS, SEC-INPUT…): id, título, cuándo aplica, requisitos y patrones. Se
+ * escribe al final de «securityControls» conservando los comentarios del archivo, se
+ * valida cargando el proyecto (si quedara inválido, no se guarda) y queda en la auditoría.
+ */
+export function createSecurityControl(project: GuardianProject, input: NewSecurityControl): { path: string; id: string; line?: number } {
+  const title = input.title?.trim();
+  if (!title || title.length < 3 || title.length > 120) throw new GuardianFileError('Escribe un título de 3 a 120 caracteres.');
+  const clean = (xs: string[] | undefined, max = 20) => (xs ?? []).map((x) => x.trim()).filter(Boolean).slice(0, max);
+  const requirements = clean(input.requirements);
+  if (!requirements.length) throw new GuardianFileError('Escribe al menos un requisito: qué debe cumplir el código.');
+  if (requirements.some((r) => r.length > 400)) throw new GuardianFileError('Cada requisito debe tener 400 caracteres o menos.');
+  const slug = (input.id?.trim() || title)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/^SEC-?/, '')
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 30)
+    .replace(/-$/, '');
+  if (!slug) throw new GuardianFileError('El id debe tener letras o números (p. ej. SEC-PAGOS).');
+  const id = `SEC-${slug}`;
+  const existing = new Set((project.policy.catalog ?? project.policy.securityControls).map((c) => c.id));
+  if (existing.has(id)) throw new GuardianFileError(`Ya existe el control ${id}.`);
+  const regexOk = (pattern: string, what: string) => {
+    if (pattern.length > 500) throw new GuardianFileError(`${what}: el patrón es demasiado largo.`);
+    try {
+      new RegExp(pattern);
+    } catch (e) {
+      throw new GuardianFileError(`${what}: la expresión «${pattern}» no es válida (${(e as Error).message}).`);
+    }
+  };
+  const triggers = clean(input.triggers, 10);
+  triggers.forEach((t) => regexOk(t, 'Cuándo aplica'));
+  const rules = (xs: { pattern: string; message: string }[] | undefined, what: string) =>
+    (xs ?? [])
+      .map((r) => ({ pattern: r.pattern?.trim() ?? '', message: r.message?.trim() ?? '' }))
+      .filter((r) => r.pattern)
+      .slice(0, 20)
+      .map((r) => {
+        regexOk(r.pattern, what);
+        if (!r.message) throw new GuardianFileError(`${what}: cada patrón necesita un mensaje que explique el problema.`);
+        return r;
+      });
+  const forbid = rules(input.forbid, 'Prohibido');
+  const requireWhenTriggered = rules(input.requireWhenTriggered, 'Obligatorio');
+  const paths = clean(input.appliesToPaths, 20);
+  if (!input.always && !paths.length && !triggers.length) {
+    throw new GuardianFileError('Indica cuándo aplica: a todo el código, a ciertas rutas o cuando aparezca un patrón.');
+  }
+  if (requireWhenTriggered.length && !triggers.length && !paths.length && !input.always) {
+    throw new GuardianFileError('Los patrones obligatorios necesitan saber cuándo aplica el control.');
+  }
+
+  const abs = join(project.root, POLICY_FILE);
+  if (!existsSync(abs)) throw new GuardianFileError(`Falta ${POLICY_FILE}.`);
+  const before = readFileSync(abs, 'utf8');
+  const doc = parseDocument(before);
+  const control: Record<string, unknown> = { id, title };
+  if (input.always) control['always'] = true;
+  if (paths.length) control['appliesToPaths'] = paths;
+  if (triggers.length) control['triggers'] = triggers;
+  control['requirements'] = requirements;
+  if (forbid.length) control['forbid'] = forbid;
+  if (requireWhenTriggered.length) control['requireWhenTriggered'] = requireWhenTriggered;
+  let seq = doc.get('securityControls');
+  if (!(seq instanceof YAMLSeq)) {
+    doc.set('securityControls', doc.createNode([]));
+    seq = doc.get('securityControls');
+  }
+  const node = doc.createNode(control);
+  node.commentBefore = ` Control propio (creado desde Guardian el ${new Date().toISOString().slice(0, 10)}).`;
+  (seq as YAMLSeq).add(node);
+  const after = doc.toString({ lineWidth: 0 });
+  writeFileSync(abs, after);
+  try {
+    loadProject(project.root);
+  } catch (e) {
+    writeFileSync(abs, before);
+    throw new GuardianFileError(`El control no se guardó porque la política quedaría inválida: ${(e as Error).message}`);
+  }
+  new AuditLog(auditFile(project.root)).append('policy.updated', POLICY_FILE, { source: 'editor', control: id, created: true });
+  const line = after.split('\n').findIndex((l) => l.includes(`id: ${id}`));
+  return { path: POLICY_FILE, id, line: line >= 0 ? line + 1 : undefined };
+}
+
 /** Línea (1-based) de una clave YAML con puntos, p. ej. «resources.pid» o «usage.dailyBudgetUsd». Busca también en comentarios. */
 export function yamlKeyLine(content: string, key: string): number | undefined {
+  // Un control o una regla por su id (SEC-XSS, BR-001…): la línea «id: SEC-XSS».
+  if (/^(SEC|BR)-[A-Z0-9-]+$/.test(key)) {
+    const i = content.split('\n').findIndex((l) => new RegExp(`^\\s*-?\\s*id:\\s*['"]?${key}['"]?\\s*$`).test(l));
+    if (i >= 0) return i + 1;
+  }
   const parts = key.split('.').filter(Boolean);
   if (!parts.length) return undefined;
   const lines = content.split('\n');

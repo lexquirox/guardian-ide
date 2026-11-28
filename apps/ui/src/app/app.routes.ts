@@ -32,6 +32,8 @@ export const routes: Routes = [
       { path: 'adecuacion', title: 'Adecuación · Guardian', loadComponent: () => import('./pages/adecuacion').then((m) => m.Adecuacion) },
       { path: 'archivos', title: 'Archivos · Guardian', loadComponent: () => import('./pages/archivos').then((m) => m.Archivos) },
       { path: 'ejecutar', title: 'Ejecutar · Guardian', loadComponent: () => import('./pages/ejecutar').then((m) => m.Ejecutar) },
+      { path: 'conversacion', title: 'Chat · Guardian', loadComponent: () => import('./pages/conversacion').then((m) => m.Conversacion) },
+      { path: 'git', title: 'Git · Guardian', loadComponent: () => import('./pages/git').then((m) => m.Git) },
       { path: 'estudio', title: 'Estudio · Guardian', loadComponent: () => import('./pages/estudio').then((m) => m.Estudio) },
       { path: 'seguridad', title: 'Seguridad · Guardian', loadComponent: () => import('./pages/seguridad').then((m) => m.Seguridad) },
       { path: 'skills', title: 'Skills · Guardian', loadComponent: () => import('./pages/skills').then((m) => m.Skills) },

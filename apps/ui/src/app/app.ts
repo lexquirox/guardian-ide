@@ -14,6 +14,7 @@ import { ProjectMenu } from './shared/project-menu';
 import { ChatBubble } from './shared/chat-bubble';
 import { WriteAccessBanner } from './shared/write-access-banner';
 import { LangSwitch } from './shared/lang-switch';
+import { UpdateNotice } from './shared/update-notice';
 import { I18n } from './core/i18n';
 
 /**
@@ -31,7 +32,7 @@ function readFolded(): Set<string> {
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, BottomNav, Icon, ProjectMenu, ChatBubble, WriteAccessBanner, LangSwitch],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, BottomNav, Icon, ProjectMenu, ChatBubble, WriteAccessBanner, LangSwitch, UpdateNotice],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (bare()) {
@@ -81,6 +82,7 @@ function readFolded(): Set<string> {
             <span class="rail__label rail__job-text"><strong>{{ runner.running().length ? 'La IA trabaja' : 'En cola' }}{{ runner.queued().length ? ' · ' + runner.queued().length + ' en cola' : '' }}</strong><span>{{ runner.active()[0]!.title }}</span></span>
           </a>
         }
+        <app-update-notice class="rail__update" [compact]="prefs.railCollapsed()" />
         <app-project-menu class="rail__project-menu" [compact]="prefs.railCollapsed()" />
       </aside>
 
@@ -243,6 +245,9 @@ function readFolded(): Set<string> {
       .is-collapsed .rail__group .rail__fold { display: none; }
       .rail__theme { margin-top: var(--space-2); }
       .rail__lang { display: flex; justify-content: center; margin-top: var(--space-2); }
+      .rail__lang app-lang-switch { width: 100%; }
+      .rail__update { margin-top: var(--space-2); }
+      .is-collapsed .rail__lang app-lang-switch { width: auto; }
 
       /* Contraído: solo iconos, centrados; el nombre queda en title y aria-label. */
       .is-collapsed .rail { padding-inline: var(--space-3); }
@@ -296,6 +301,7 @@ export class App {
       { id: 'probar', title: 'Probar', hint: 'Ver y tocar el código y la app en marcha', items: [
         { route: '/ejecutar', label: 'Ejecutar', icon: 'play' },
         { route: '/archivos', label: 'Archivos', icon: 'files' },
+        { route: '/git', label: 'Git', icon: 'git' },
       ] },
       { id: 'calidad', title: 'Calidad y publicación', hint: 'Seguridad, cumplimiento, pase a producción, rendimiento, historial y consumo de IA', items: [
         { route: '/seguridad', label: 'Seguridad', icon: 'lock' },
@@ -376,9 +382,9 @@ export class App {
   /** Pantallas a pantalla completa (sin menú): bienvenida y ventanas de vista previa. */
   protected readonly bare = computed(() => {
     const u = this.url();
-    return u.startsWith('/bienvenida') || u.startsWith('/nueva-app') || u.startsWith('/chat') || u.startsWith('/vincular') || u.startsWith('/estudio') || u.includes('ventana=1');
+    return u.startsWith('/bienvenida') || u.startsWith('/nueva-app') || u.startsWith('/chat') || u.startsWith('/vincular') || u.startsWith('/estudio') || u.startsWith('/conversacion') || u.includes('ventana=1');
   });
   protected readonly studio = computed(() => this.url().startsWith('/estudio'));
   /** El editor de archivos ocupa todo el espacio, sin márgenes alrededor. */
-  protected readonly flush = computed(() => this.url().startsWith('/archivos'));
+  protected readonly flush = computed(() => this.url().startsWith('/archivos') || this.url().startsWith('/git'));
 }

@@ -151,14 +151,16 @@ const MAX_FILE_BYTES = 400_000;
     }
   `,
   styles: `
-    :host { position: relative; isolation: isolate; display: grid; gap: var(--space-6); max-width: 760px; margin: 0 auto; padding-top: var(--space-6); }
+    :host { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); max-width: 760px; margin: 0 auto; padding-top: var(--space-6); }
+    /* Ningún hijo puede ensanchar la página (textos largos en tareas recientes o en el encargo). */
+    :host > * { min-width: 0; }
     .hero { display: grid; justify-items: center; gap: var(--space-4); text-align: center; }
     .mascot-btn { display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-full); background: transparent; cursor: pointer; }
     .mascot-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 4px; }
     .others { margin: 0; text-align: center; }
     .link { padding: 0 var(--space-1); border: 0; background: none; color: var(--color-primary); font: inherit; cursor: pointer; }
     .recent { display: grid; gap: var(--space-2); }
-    .recent__item { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
+    .recent__item { display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
     .recent__item span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .recent__item:hover { border-color: var(--color-primary); }
     .greet { font-size: var(--font-xl); font-weight: 500; line-height: 1.25; margin: 0; }

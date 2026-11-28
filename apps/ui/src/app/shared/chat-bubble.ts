@@ -89,6 +89,9 @@ const ROUTE_LABEL: Record<string, string> = {
           <button type="button" class="icon-btn" (click)="showHistory.set(!showHistory())" [class.is-on]="showHistory()" title="Conversaciones" aria-label="Conversaciones"><app-icon name="history" [size]="16" /></button>
           <button type="button" class="icon-btn" (click)="newChat()" title="Nueva conversación" aria-label="Nueva conversación"><app-icon name="plus" [size]="16" /></button>
           @if (!page()) {
+            @if (client.isDesktop) {
+              <button type="button" class="icon-btn" (click)="detach()" title="Abrir el chat en su propia ventana" aria-label="Abrir el chat en su propia ventana"><app-icon name="detach" [size]="16" /></button>
+            }
             <button type="button" class="icon-btn" (click)="wide.set(!wide())" [title]="wide() ? 'Reducir' : 'Ampliar'" [attr.aria-label]="wide() ? 'Reducir' : 'Ampliar'"><app-icon name="expand" [size]="16" /></button>
             <button type="button" class="icon-btn" (click)="toggle()" title="Cerrar" aria-label="Cerrar chat"><app-icon name="x" [size]="16" /></button>
           }
@@ -496,6 +499,12 @@ export class ChatBubble implements OnDestroy {
     document.removeEventListener('keydown', this.keyHandler);
     this.recognizer?.stop();
     for (const p of this.pending()) URL.revokeObjectURL(p.url);
+  }
+
+  /** El chat en su propia ventana (escritorio); el panel flotante se cierra aquí. */
+  protected detach(): void {
+    void this.client.detachWindow('conversacion');
+    this.open.set(false);
   }
 
   /** Deja ver el ladrido de la mascota antes de abrir el panel. */

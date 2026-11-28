@@ -12,7 +12,15 @@ import type {
   ChatMessageDto,
   ChatSendDto,
   ChatSessionDto,
+  RunAppDto,
   RunScriptDto,
+  GitActionDto,
+  GitActionResultDto,
+  GitCommitDetailDto,
+  GitCommitDto,
+  GitDiffDto,
+  GitStatusDto,
+  NewSecurityControlDto,
   RunStatusDto,
   GuardianApi,
   GuardianVersionsDto,
@@ -63,6 +71,12 @@ import type {
   DbRowsDto,
   DbTableInfoDto,
   BackendOverviewDto,
+  ApiLinkDto,
+  ApiLinksOverviewDto,
+  NewApiLinkDto,
+  LinkedApiDto,
+  ReadinessDto,
+  AppUpdateDto,
   OpenApiDto,
   RunPreviewDto,
   UsageRangeDto,
@@ -79,7 +93,7 @@ interface DesktopBridge {
   call(method: keyof GuardianApi | keyof WorkspaceApi, ...args: unknown[]): Promise<unknown>;
   openInEditor(editor: ExternalEditor, path?: string, line?: number): Promise<{ ok: boolean }>;
   openPreview(url: string, mode: 'web' | 'mobile' | 'both'): Promise<void>;
-  detachEditor(): Promise<void>;
+  detachWindow(page: 'archivos' | 'ejecutar' | 'git' | 'conversacion'): Promise<void>;
   projectStatus(): Promise<ProjectStatusDto>;
   projectWriteAccess(): Promise<WriteAccessDto>;
   openProject(): Promise<ProjectStatusDto>;
@@ -87,13 +101,31 @@ interface DesktopBridge {
   recentProjects(): Promise<RecentProjectDto[]>;
   openRecentProject(path: string): Promise<ProjectStatusDto>;
   onProjectChanged(cb: () => void): () => void;
-  runScripts(): Promise<RunScriptDto[]>;
-  runStart(name: string, port?: number): Promise<RunStatusDto>;
+  runApps(): Promise<{ apps: RunAppDto[]; default?: string }>;
+  gitStatus(): Promise<GitStatusDto>;
+  gitLog(opts?: { limit?: number; skip?: number; path?: string; search?: string }): Promise<GitCommitDto[]>;
+  gitShow(hash: string): Promise<GitCommitDetailDto>;
+  gitDiff(opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }): Promise<GitDiffDto>;
+  gitFileAt(hash: string, path: string): Promise<string>;
+  gitAction(action: GitActionDto): Promise<GitActionResultDto>;
+  runScripts(app?: string): Promise<RunScriptDto[]>;
+  runStart(name: string, port?: number, app?: string): Promise<RunStatusDto>;
   runFix(issueId: string, index: number): Promise<RunStatusDto>;
   runStop(): Promise<RunStatusDto>;
   runSetup(): Promise<{ added: string[]; files: string[]; script?: string }>;
   runStatus(): Promise<RunStatusDto>;
   onRunUpdate(cb: (s: RunStatusDto) => void): () => void;
+  apiPickFolder(): Promise<{ canceled: boolean; link?: ApiLinkDto }>;
+  apiLinks(): Promise<LinkedApiDto[]>;
+  appUpdate(): Promise<AppUpdateDto>;
+  appCheckUpdate(): Promise<AppUpdateDto>;
+  onAppUpdate(cb: (info: AppUpdateDto) => void): () => void;
+  apiStatus(): Promise<Record<string, RunStatusDto>>;
+  apiScripts(id: string): Promise<RunScriptDto[]>;
+  apiStart(id: string, script?: string): Promise<RunStatusDto>;
+  apiStop(id: string): Promise<RunStatusDto>;
+  apiFix(id: string, issueId: string, index: number): Promise<RunStatusDto>;
+  onApiUpdate(cb: (ev: { id: string; state: RunStatusDto }) => void): () => void;
   termRun(command: string, cwd: string, admin: boolean): Promise<TermResultDto>;
   termInput(id: string, text: string): Promise<boolean>;
   termKill(id: string): Promise<boolean>;
@@ -454,6 +486,56 @@ export class GuardianClient implements GuardianApi {
   backendOverview(): Promise<BackendOverviewDto> {
     return this.ipc ? this.desktop('backendOverview') : this.http('GET', '/guardian/backend');
   }
+
+  /** En qué va la app y qué le falta. */
+  readiness(): Promise<ReadinessDto> {
+    return this.ipc ? this.desktop('readiness') : this.http('GET', '/guardian/readiness');
+  }
+
+  /** Re-escanea el código (sin IA) y devuelve el estado. */
+  readinessCheck(): Promise<ReadinessDto> {
+    return this.ipc ? this.desktop('readinessCheck') : this.http('POST', '/guardian/readiness/check');
+  }
+
+  /** A dónde llama el app y la API conectada (carpeta local o URL). */
+  apiLinks(): Promise<ApiLinksOverviewDto> {
+    return this.ipc ? this.desktop('apiLinks') : this.http('GET', '/guardian/api-links');
+  }
+
+  apiLinkAdd(input: NewApiLinkDto): Promise<ApiLinkDto> {
+    return this.ipc ? this.desktop('apiLinkAdd', input) : this.http('POST', '/guardian/api-links', input);
+  }
+
+  apiLinkRemove(id: string): Promise<{ ok: true }> {
+    return this.ipc ? this.desktop('apiLinkRemove', id) : this.http('DELETE', `/guardian/api-links/${encodeURIComponent(id)}`);
+  }
+
+  /** Versión nueva de Guardian (solo escritorio; la web se actualiza sola con el servidor). */
+  readonly appUpdate = signal<AppUpdateDto | undefined>(undefined);
+  async checkAppUpdate(): Promise<AppUpdateDto | undefined> {
+    if (!this.isDesktop) return undefined;
+    const info = await window.guardian!.appCheckUpdate();
+    this.appUpdate.set(info);
+    return info;
+  }
+
+  /** Procesos de las APIs vinculadas (id → estado), solo escritorio. */
+  readonly apiRuns = signal<Record<string, RunStatusDto>>({});
+  get apiRunner() {
+    if (!this.isDesktop) throw new Error('Ejecutar la API vinculada está disponible en la app de escritorio.');
+    const g = window.guardian!;
+    const put = (id: string, st: RunStatusDto) => this.apiRuns.update((m) => ({ ...m, [id]: st }));
+    return {
+      /** Elegir la carpeta con el diálogo del sistema (así das permiso a esa carpeta). */
+      pickFolder: () => g.apiPickFolder(),
+      /** APIs de carpeta conectadas (rápido: sin analizar código). */
+      links: () => g.apiLinks(),
+      scripts: (id: string) => g.apiScripts(id),
+      start: async (id: string, script?: string) => put(id, await g.apiStart(id, script)),
+      stop: async (id: string) => put(id, await g.apiStop(id)),
+      fix: async (id: string, issueId: string, index: number) => put(id, await g.apiFix(id, issueId, index)),
+    };
+  }
   openApi(): Promise<OpenApiDto> {
     return this.ipc ? this.desktop('openApi') : this.http('GET', '/guardian/openapi');
   }
@@ -587,12 +669,28 @@ export class GuardianClient implements GuardianApi {
     if (!this.isDesktop) throw new Error('Ejecutar el proyecto está disponible en la app de escritorio.');
     const g = window.guardian!;
     return {
-      scripts: () => g.runScripts(),
-      start: async (name: string, port?: number) => this.run.set(await g.runStart(name, port)),
+      /** Apps del proyecto (raíz y subcarpetas con package.json) y la recomendada. */
+      apps: () => g.runApps(),
+      scripts: (app?: string) => g.runScripts(app),
+      start: async (name: string, app?: string, port?: number) => this.run.set(await g.runStart(name, port, app)),
       fix: async (issueId: string, index: number) => this.run.set(await g.runFix(issueId, index)),
       stop: async () => this.run.set(await g.runStop()),
       /** Agrega los scripts para ejecutar la app (dev, build) si faltan. */
       setup: (): Promise<{ added: string[]; files: string[]; script?: string }> => g.runSetup(),
+    };
+  }
+
+  /** Git del proyecto (solo escritorio): leer no cambia nada; las acciones piden permiso. */
+  get git() {
+    if (!this.isDesktop) throw new Error('Git está disponible en la app de escritorio.');
+    const g = window.guardian!;
+    return {
+      status: () => g.gitStatus(),
+      log: (opts?: { limit?: number; skip?: number; path?: string; search?: string }) => g.gitLog(opts),
+      show: (hash: string) => g.gitShow(hash),
+      diff: (opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }) => g.gitDiff(opts),
+      fileAt: (hash: string, path: string) => g.gitFileAt(hash, path),
+      action: (action: GitActionDto) => g.gitAction(action),
     };
   }
 
@@ -633,6 +731,7 @@ export class GuardianClient implements GuardianApi {
       guardianFiles: () => d<GuardianFileGroupDto[]>('workspaceGuardianFiles'),
       createRule: (input: { title: string; id?: string; criticality?: 'low' | 'medium' | 'high' | 'critical'; paths?: string[] }) => d<{ path: string; id: string }>('workspaceCreateRule', input),
       keyLine: (path: string, key: string) => d<number | null>('workspaceKeyLine', path, key),
+      createControl: (input: NewSecurityControlDto) => d<{ path: string; id: string; line?: number }>('workspaceCreateControl', input),
       inspect: (path: string, content: string) => d<FileInspectionDto>('workspaceInspect', path, content),
       endpoints: () => d<EndpointIndexDto[]>('workspaceEndpoints'),
       openExternal: (editor: ExternalEditor, path?: string, line?: number) => window.guardian!.openInEditor(editor, path, line),
@@ -659,6 +758,10 @@ export class GuardianClient implements GuardianApi {
   constructor() {
     if (this.isDesktop) {
       window.guardian!.onRunUpdate((st) => this.run.set(st));
+      window.guardian!.onAppUpdate((info) => this.appUpdate.set(info));
+      void window.guardian!.appUpdate().then((info) => this.appUpdate.set(info)).catch(() => undefined);
+      window.guardian!.onApiUpdate(({ id, state }) => this.apiRuns.update((m) => ({ ...m, [id]: state })));
+      void window.guardian!.apiStatus().then((m) => this.apiRuns.set(m)).catch(() => undefined);
       void window.guardian!.runStatus().then((st) => this.run.set(st)).catch(() => undefined);
       window.guardian!.onProjectChanged(() => {
         void this.refreshProject().then(() => this.projectVersion.update((v) => v + 1));
@@ -713,10 +816,10 @@ export class GuardianClient implements GuardianApi {
     return { status: () => g.llmStatus(), save: (d: LlmSaveDto) => g.llmSave(d), test: () => g.llmTest(), openLogin: () => g.llmOpenLogin() };
   }
 
-  /** Abre el editor en su propia ventana (escritorio) o en otra pestaña del navegador. */
-  async detachEditor(): Promise<void> {
-    if (this.isDesktop) return window.guardian!.detachEditor();
-    window.open('/archivos?ventana=1', 'guardian-editor');
+  /** Abre una pantalla (editor, ejecución, git) en su propia ventana; en el navegador, en otra pestaña. */
+  async detachWindow(page: 'archivos' | 'ejecutar' | 'git' | 'conversacion'): Promise<void> {
+    if (this.isDesktop) return window.guardian!.detachWindow(page);
+    window.open(`/${page}?ventana=1`, `guardian-${page}`);
   }
 
   async openPreview(url: string, mode: 'web' | 'mobile' | 'both'): Promise<void> {

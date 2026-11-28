@@ -47,7 +47,10 @@ export type AuditEventType =
   | 'deploy.run'
   | 'security.audit'
   | 'project.skill-installed'
-  | 'project.skill-removed';
+  | 'project.skill-removed'
+  | 'git.action'
+  | 'api.linked'
+  | 'api.unlinked';
 
 export interface AuditEntry {
   id: string;

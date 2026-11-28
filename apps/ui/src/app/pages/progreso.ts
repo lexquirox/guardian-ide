@@ -4,6 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import type { ProgressItemDto, ProgressReportDto, ProgressStatusDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
+import { ReadinessCard } from '../shared/readiness-card';
 import { BuildProgress } from '../shared/build-progress';
 
 type Filter = 'open' | 'done' | 'all';
@@ -28,7 +29,7 @@ const OPEN: ProgressStatusDto[] = ['pending', 'in-progress', 'blocked'];
  */
 @Component({
   selector: 'app-progreso',
-  imports: [BuildProgress, DatePipe, Icon, NgTemplateOutlet, RouterLink],
+  imports: [BuildProgress, DatePipe, Icon, NgTemplateOutlet, ReadinessCard, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="head">
@@ -46,6 +47,9 @@ const OPEN: ProgressStatusDto[] = ['pending', 'in-progress', 'blocked'];
 
     <!-- Cuánto de la app está construido (verificado en el código): va primero. -->
     <app-build-progress />
+
+    <!-- ¿Está lista? Lo mismo que dice Automatización: hecho, en proceso, te espera, falta. -->
+    <app-readiness-card />
 
     @if (data(); as d) {
       <section class="summary">

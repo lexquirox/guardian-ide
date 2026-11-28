@@ -58,3 +58,29 @@ test('clave YAML con puntos (también comentada)', () => {
   assert.equal(yamlKeyLine(y, 'nada.aqui'), undefined);
   writeFileSync('/dev/null', '');
 });
+
+test('crea un control de seguridad propio con el formato del catálogo y lo aplica en los escaneos', async () => {
+  const { createSecurityControl } = await import('../src/core/index.js');
+  const { loadProject: load, scanFile: scan } = await import('../src/core/index.js');
+  const dir = project().root;
+  const before = readFileSync(join(dir, '.guardian/policies/security.yaml'), 'utf8');
+  const r = createSecurityControl(load(dir), {
+    title: 'Pagos sin montos del cliente',
+    appliesToPaths: ['src/payments/**'],
+    triggers: ['amount|monto'],
+    requirements: ['El monto se calcula en el servidor; nunca se acepta del cliente.'],
+    forbid: [{ pattern: 'body\\.amount', message: 'El monto no puede venir del body.' }],
+  });
+  assert.equal(r.id, 'SEC-PAGOS-SIN-MONTOS-DEL-CLIENTE');
+  const after = readFileSync(join(dir, '.guardian/policies/security.yaml'), 'utf8');
+  assert.ok(after.startsWith(before.split('\n')[0]!), 'conserva el encabezado y los comentarios');
+  assert.ok(r.line && after.split('\n')[r.line - 1]!.includes(r.id));
+  const p = load(dir);
+  assert.ok(p.policy.securityControls.some((c) => c.id === r.id));
+  const v = scan('src/payments/pay.ts', 'const m = req.body.amount;', p.policy, p.design);
+  assert.ok(v.some((x) => /monto no puede venir del body/.test(x.message)));
+  assert.throws(() => createSecurityControl(p, { title: 'Pagos sin montos del cliente', always: true, requirements: ['x'] }), /Ya existe/);
+  assert.throws(() => createSecurityControl(p, { title: 'Regex mala', always: true, requirements: ['x'], forbid: [{ pattern: '(', message: 'm' }] }), /no es válida/);
+  assert.throws(() => createSecurityControl(p, { title: 'Sin cuándo', requirements: ['x'] }), /cuándo aplica/);
+  assert.throws(() => createSecurityControl(p, { title: 'Sin requisitos', always: true, requirements: [] }), /al menos un requisito/);
+});

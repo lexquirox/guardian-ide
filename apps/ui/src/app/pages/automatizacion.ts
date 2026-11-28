@@ -5,13 +5,14 @@ import type { AutomationListDto, ChainActionDto, ChainDto, ChainStepStatusDto, F
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 import { ConfigLink } from '../shared/config-link';
+import { ReadinessCard } from '../shared/readiness-card';
 
 const STEP: Record<ChainStepStatusDto, { label: string; icon: string }> = {
   waiting: { label: 'En espera', icon: 'clock' },
   running: { label: 'La IA lo prepara', icon: 'spark' },
   proposed: { label: 'Esperando tu aprobación', icon: 'inbox' },
   approved: { label: 'Aprobado: falta aplicar', icon: 'check' },
-  applied: { label: 'Aplicado: comprobando', icon: 'refresh' },
+  applied: { label: 'Aplicado · Guardian comprueba el resultado', icon: 'refresh' },
   done: { label: 'Completado', icon: 'check' },
   blocked: { label: 'Rechazado por Guardian', icon: 'alert' },
   rejected: { label: 'Rechazado o deshecho', icon: 'x' },
@@ -27,7 +28,7 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
  */
 @Component({
   selector: 'app-automatizacion',
-  imports: [DatePipe, Icon, NgTemplateOutlet, RouterLink, ConfigLink],
+  imports: [DatePipe, Icon, NgTemplateOutlet, RouterLink, ConfigLink, ReadinessCard],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="head">
@@ -44,6 +45,9 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
         </button>
       </div>
     </header>
+
+    <!-- En qué va la app: lo que las cadenas trabajan, lo que te espera y lo que falta. -->
+    <app-readiness-card class="readiness" />
 
     @if (data()?.ai; as ai) {
       <section class="quota" [class.is-full]="ai.used >= ai.limit" aria-live="polite">
@@ -424,7 +428,7 @@ export class Automatizacion {
     return STEP[s].icon;
   }
   protected checkLabel(c: FollowUpCheckDto): string {
-    return c.kind === 'file-exists' ? `existe ${c.path}` : c.kind === 'endpoint-tested' ? `${c.endpoint} con prueba` : c.kind === 'skill-step' ? `paso «${c.step}» verificado en el código` : 'pendiente cerrado';
+    return c.kind === 'file-exists' ? `existe ${c.path}` : c.kind === 'endpoint-tested' ? `${c.endpoint} con prueba` : c.kind === 'skill-step' ? `paso «${c.step}» verificado en el código` : 'se cierra cuando el re-escaneo ya no lo encuentra';
   }
 
   protected async act(c: ChainDto, action: ChainActionDto): Promise<void> {

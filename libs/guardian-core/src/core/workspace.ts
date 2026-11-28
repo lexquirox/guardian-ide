@@ -488,13 +488,96 @@ const REF_RE = /(?:^|[\s(`'"\-])((?:[\w@.-]+\/)*[\w@.-]+\.(?:[cm]?[jt]sx?|html?|
  * adecuación). Se adjuntan solos como contexto para que la IA no trabaje a ciegas.
  * Respeta rutas prohibidas, symlinks y límites de tamaño.
  */
+/**
+ * Ruta real de un archivo del proyecto a partir de una ruta completa, parcial o solo el
+ * nombre (`student-exams.ts`, `src/app/x.ts` dentro de `apps/web/`). Si hay varias
+ * coincidencias, la más corta; undefined si no existe o está protegido.
+ */
+export function resolveProjectPath(project: GuardianProject, path: string): string | undefined {
+  const want = normalizePath(path).replace(/^\.\//, '').replace(/^\/+/, '');
+  if (!want || want.includes('..')) return undefined;
+  try {
+    const { abs, rel } = resolveInside(project.root, want);
+    if (existsSync(abs) && statSync(abs).isFile() && !isLocked(rel, project)) return rel;
+  } catch {
+    /* fuera del proyecto */
+  }
+  const base = want.split('/').pop()!;
+  const hits = findFiles(project, base, 400).filter((f) => f === want || f.endsWith(`/${want}`));
+  if (!hits.length) return undefined;
+  return hits.sort((a, b) => a.length - b.length)[0];
+}
+
+export interface ProjectSearchHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+const SEARCH_EXT = /\.(?:[cm]?[jt]sx?|html?|s?css|json|ya?ml|sql|py|php|md|prisma|graphql|vue|svelte)$/i;
+
+/**
+ * Busca un texto en los archivos de código del proyecto (como «Buscar en el proyecto» del
+ * IDE). Respeta las rutas protegidas; no entra en node_modules, dist ni .git.
+ */
+export function searchProject(project: GuardianProject, query: string, max = 40): ProjectSearchHit[] {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const needle = q.toLowerCase();
+  const out: ProjectSearchHit[] = [];
+  let scanned = 0;
+  const walk = (dir: string, rel: string): void => {
+    if (out.length >= max || scanned > 6000) return;
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (out.length >= max) return;
+      if (HIDDEN_DIRS.has(name) || name === '.guardian') continue;
+      const path = rel ? `${rel}/${name}` : name;
+      let st;
+      try {
+        st = lstatSync(join(dir, name));
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) {
+        walk(join(dir, name), path);
+        continue;
+      }
+      if (!st.isFile() || st.size > 400_000 || !SEARCH_EXT.test(name) || isLocked(path, project)) continue;
+      scanned++;
+      let content: string;
+      try {
+        content = readFileSync(join(dir, name), 'utf8');
+      } catch {
+        continue;
+      }
+      if (!content.toLowerCase().includes(needle)) continue;
+      const lines = content.split('\n');
+      for (let i = 0; i < lines.length && out.length < max; i++) {
+        if (lines[i]!.toLowerCase().includes(needle)) out.push({ path, line: i + 1, text: lines[i]!.trim().slice(0, 220) });
+      }
+    }
+  };
+  walk(project.root, '');
+  return out;
+}
+
 export function referencedFiles(project: GuardianProject, text: string, already: string[] = [], max = 20): { path: string; content: string }[] {
   const have = new Set(already.map((p) => normalizePath(p)));
   const out: { path: string; content: string }[] = [];
   for (const m of text.matchAll(REF_RE)) {
     if (out.length >= max) break;
-    const candidate = normalizePath(m[1]!).replace(/^\.\//, '');
-    if (have.has(candidate)) continue;
+    const raw = normalizePath(m[1]!).replace(/^\.\//, '');
+    if (have.has(raw)) continue;
+    have.add(raw);
+    // Ruta parcial («src/app/x.ts» dentro de un monorepo) o solo el nombre: se busca en el proyecto.
+    const candidate = resolveProjectPath(project, raw) ?? raw;
+    if (candidate !== raw && have.has(candidate)) continue;
     have.add(candidate);
     try {
       const { abs, rel } = resolveInside(project.root, candidate);

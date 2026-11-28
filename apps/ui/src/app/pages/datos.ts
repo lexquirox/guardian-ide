@@ -3,6 +3,7 @@ import { safeResource } from '../core/safe-resource';
 import { Router, RouterLink } from '@angular/router';
 import { GuardianClient } from '../core/guardian-client';
 import { ApiDocs } from '../shared/api-docs';
+import { ApiLinkPanel } from '../shared/api-link-panel';
 import { DbAdminView } from '../shared/db-admin-view';
 import { DbModelView } from '../shared/db-model-view';
 import { Icon } from '../shared/icon';
@@ -22,7 +23,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
  */
 @Component({
   selector: 'app-datos',
-  imports: [ApiDocs, DbAdminView, DbModelView, Icon, RouterLink],
+  imports: [ApiDocs, ApiLinkPanel, DbAdminView, DbModelView, Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page">
@@ -62,7 +63,10 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
           } @else if (model.error()) { <p class="note">{{ err(model.error()) }}</p> } @else { <p class="muted">Leyendo el esquema…</p> }
         }
         @case ('backend') {
+          <app-api-link-panel (openFile)="openSource($event)" />
           @if (backend.value(); as b) {
+            @if (b.modules.length) {
+            <h2>Endpoints de la API del proyecto</h2>
             <div class="stats">
               <span><strong>{{ b.totals.modules }}</strong> módulos</span>
               <span><strong>{{ b.totals.endpoints }}</strong> endpoints</span>
@@ -85,10 +89,9 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
                     }
                   </ul>
                 </section>
-              } @empty {
-                <p class="muted">La API todavía no tiene endpoints.</p>
               }
             </div>
+            }
           } @else if (backend.error()) { <p class="note">{{ err(backend.error()) }}</p> } @else { <p class="muted">Leyendo la API…</p> }
         }
         @case ('api') {
@@ -119,7 +122,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
     .empty { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-8); text-align: center; border-radius: var(--radius-lg); background: var(--color-surface-alt); }
     .empty p { margin: 0; max-width: 520px; }
     .note { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-warning-soft); font-size: var(--font-sm); }
-    .mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: var(--space-3); }
+    .mods { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: var(--space-3); }
     .mod { padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-surface-alt); display: grid; gap: var(--space-2); align-content: start; }
     .mod header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
     .mod header .mono { width: 100%; }

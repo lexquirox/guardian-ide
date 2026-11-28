@@ -18,6 +18,13 @@ import {
   projectDataModel,
   databaseHealth,
   backendOverview,
+  apiLinksOverview,
+  projectReadiness,
+  recheckReadiness,
+  addApiLink,
+  removeApiLink,
+  ApiLinkError,
+  type NewApiLink,
   buildOpenApi,
   designSetupFrom,
   applyDesignSetup,
@@ -43,6 +50,8 @@ import {
   type TaskResult,
   checkProduction,
   createRule,
+  createSecurityControl,
+  type NewSecurityControl,
   guardianConfigFiles,
   yamlKeyLine,
   benchmarkOverview,
@@ -208,6 +217,41 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
 
   async backendOverview() {
     return backendOverview(this.project.root, readArchitecture(this.project.root));
+  }
+
+  /** En qué va la app y qué le falta (lo mismo que dicen Progreso y Automatización). */
+  async readiness() {
+    return projectReadiness(this.project);
+  }
+
+  /** Re-escanea el código sin IA y responde el estado actualizado. */
+  async readinessCheck() {
+    return recheckReadiness(this.project);
+  }
+
+  /** A dónde llama el app, la API conectada (carpeta o URL) y qué llamadas tienen endpoint. */
+  async apiLinks() {
+    return apiLinksOverview(this.project.root, readArchitecture(this.project.root));
+  }
+
+  async apiLinkAdd(input: NewApiLink) {
+    if (!input || (input.kind !== 'folder' && input.kind !== 'url')) throw new Error('Indica una carpeta o una URL.');
+    try {
+      return addApiLink(this.project.root, { kind: input.kind, path: typeof input.path === 'string' ? input.path : undefined, url: typeof input.url === 'string' ? input.url : undefined, name: typeof input.name === 'string' ? input.name.slice(0, 80) : undefined });
+    } catch (e) {
+      if (e instanceof ApiLinkError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  async apiLinkRemove(id: string) {
+    try {
+      removeApiLink(this.project.root, String(id));
+      return { ok: true as const };
+    } catch (e) {
+      if (e instanceof ApiLinkError) throw new Error(e.message);
+      throw e;
+    }
   }
 
   async openApi() {
@@ -706,6 +750,13 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
   /** Nueva regla de negocio desde plantilla; devuelve la ruta para abrirla en el editor. */
   async workspaceCreateRule(input: { title: string; id?: string; criticality?: 'low' | 'medium' | 'high' | 'critical'; paths?: string[] }) {
     const r = createRule(this.project, input);
+    this.deps.project = loadProject(this.project.root);
+    return r;
+  }
+
+  /** Nuevo control de seguridad propio (mismo formato que los del catálogo) en la política. */
+  async workspaceCreateControl(input: NewSecurityControl) {
+    const r = createSecurityControl(this.project, input);
     this.deps.project = loadProject(this.project.root);
     return r;
   }

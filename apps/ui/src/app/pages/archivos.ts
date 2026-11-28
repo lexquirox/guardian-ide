@@ -92,7 +92,7 @@ function readExplorerLayout(): ExplorerLayout {
         <h1>El editor está en otra ventana</h1>
         <p class="muted">Lo desacoplaste para trabajar más cómodo. Tus pestañas te esperan allí; al cerrarla, vuelven aquí.</p>
         <div class="empty__cta">
-          <button type="button" class="btn-save" (click)="client.detachEditor()"><app-icon name="external" [size]="14" /> Ir a la ventana</button>
+          <button type="button" class="btn-save" (click)="client.detachWindow('archivos')"><app-icon name="external" [size]="14" /> Ir a la ventana</button>
           <button type="button" class="tool" (click)="dock()">Traer de vuelta</button>
         </div>
       </section>
@@ -289,7 +289,7 @@ function readExplorerLayout(): ExplorerLayout {
               </button>
             } @else {
               <button type="button" class="icon-btn" (click)="detach()" [disabled]="hasUnsaved()" [title]="hasUnsaved() ? 'Guarda los cambios antes de desacoplar el editor' : 'Desacoplar: abrir el editor en su propia ventana'" aria-label="Desacoplar el editor en otra ventana">
-                <app-icon name="external" [size]="16" />
+                <app-icon name="detach" [size]="16" />
               </button>
             }
             <button type="button" class="icon-btn" [class.is-on]="term.open()" (click)="term.toggle()" title="Terminal (Ctrl+\`)" aria-label="Mostrar u ocultar la terminal">
@@ -769,7 +769,7 @@ export class Archivos implements OnDestroy {
   protected detach(): void {
     if (this.hasUnsaved()) return;
     this.elsewhere.set(true);
-    void this.client.detachEditor();
+    void this.client.detachWindow('archivos');
   }
 
   /** Vuelve el editor a la ventana principal (cierra la desacoplada). */

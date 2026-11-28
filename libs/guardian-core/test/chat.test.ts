@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -113,17 +113,49 @@ test('el chat recibe la radiografía real del proyecto y los archivos que se men
   assert.ok(!stored.includes('<archivo ruta='), 'el contenido adjunto no se guarda en el historial');
 });
 
-test('chat: Guardian exige una respuesta estructurada y la corrige una vez', async () => {
+test('chat: un muro de texto se devuelve a la IA una vez; una respuesta natural pasa', async () => {
   const p = project();
   const wall = 'Esto es un muro de texto '.repeat(60);
-  const good = ['## Resumen', 'Hay que proteger el login.', '', '## Recomendación', '**Añade Turnstile al login.**', '- Frena bots', '', '## Controles y reglas', '- SEC-INPUT: DTO con whitelist', '', '## Pasos', '1. Widget', '2. Verificación en el servidor', '', 'Controles: SEC-INPUT'].join('\n');
+  const good = ['Lo más efectivo es poner **Turnstile en el login** y verificarlo en el servidor.', '', '1. Agrega el widget en el formulario.', '2. Verifica el token en el endpoint antes de validar la contraseña.', '', 'Así frenas bots sin molestar a las personas.'].join('\n');
   const calls: LlmRequest[] = [];
   const provider: LlmProvider = { complete: async (req) => (calls.push(req), calls.length === 1 ? wall : good) };
   const r = await sendChat(p, provider, { text: '¿Cómo protejo el login?' });
   assert.equal(calls.length, 2, 'la respuesta sin estructura se devuelve a la IA');
-  assert.match(calls[1]!.messages.at(-1)!.content, /Forma: Respuesta larga sin secciones/);
+  assert.match(calls[1]!.messages.at(-1)!.content, /Forma: 1 párrafo\(s\) demasiado largo/);
   assert.equal(r.reply.content, good);
   assert.equal(r.reply.review?.ok, true);
   assert.ok(r.reply.review?.checks?.some((c) => c.id === 'estructura' && c.ok));
-  assert.match(calls[0]!.system, /FORMATO DE RESPUESTA/);
+  assert.match(calls[0]!.system, /CÓMO RESPONDES/);
+  assert.match(calls[0]!.system, /NUNCA le pidas a la persona que te pase/);
+});
+
+test('chat: la IA lee y busca en el proyecto sola (@leer, @buscar) y nunca muestra esas líneas', async () => {
+  const p = project();
+  mkdirSync(join(p.root, 'apps', 'web', 'src', 'app', 'student'), { recursive: true });
+  writeFileSync(join(p.root, 'apps', 'web', 'src', 'app', 'student', 'student-exams.ts'), 'export interface Exam { result?: number }\nexport const x: Exam = { result: 1 };\n');
+  const calls: LlmRequest[] = [];
+  const answers = [
+    '@leer src/app/student/student-exams.ts\n@buscar interface Exam',
+    'El campo `result` es opcional en `Exam`, así que puede faltar: usa `x.result ?? 0`.',
+  ];
+  const provider: LlmProvider = { complete: async (req) => (calls.push(req), answers[calls.length - 1] ?? 'ok') };
+  const r = await sendChat(p, provider, { text: '¿Puede faltar result en el examen?' });
+  assert.equal(calls.length, 2);
+  const tool = calls[1]!.messages.at(-1)!.content;
+  assert.match(tool, /<archivo ruta="apps\/web\/src\/app\/student\/student-exams.ts">/, 'ruta parcial resuelta dentro del monorepo');
+  assert.match(tool, /apps\/web\/src\/app\/student\/student-exams.ts:1: export interface Exam/);
+  assert.doesNotMatch(r.reply.content, /@leer|@buscar/);
+  assert.match(r.reply.content, /result \?\? 0/);
+});
+
+test('chat: si la IA le pide a la persona un archivo que existe, Guardian lo lee por ella', async () => {
+  const p = project();
+  writeFileSync(join(p.root, 'src', 'orders.service.ts'), 'export class OrdersService {}\n');
+  const calls: LlmRequest[] = [];
+  const answers = ['Pásame src/orders.service.ts y te preparo el cambio.', 'Listo: la clase está vacía; agrega el método `list()`.'];
+  const provider: LlmProvider = { complete: async (req) => (calls.push(req), answers[calls.length - 1] ?? 'ok') };
+  const r = await sendChat(p, provider, { text: 'Agrega un listado de órdenes' });
+  assert.equal(calls.length, 2);
+  assert.match(calls[1]!.messages.at(-1)!.content, /<archivo ruta="src\/orders.service.ts">/);
+  assert.match(r.reply.content, /agrega el método/);
 });

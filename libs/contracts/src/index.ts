@@ -905,6 +905,118 @@ export interface BackendOverviewDto {
   modules: { faccion?: string; name: string; path: string; endpoints: { method: string; path: string; protected: boolean; tested: boolean; authTested: boolean; file: string; line: number }[] }[];
   totals: { modules: number; endpoints: number; tested: number; protected: number };
 }
+/** Versión nueva de Guardian (página oficial o GitHub). */
+export interface AppUpdateDto {
+  current: string;
+  latest?: string;
+  available: boolean;
+  checkedAt?: string;
+  source?: 'pagina' | 'github';
+  download?: { url: string; name: string; bytes?: number; sha256?: string; label: string };
+  page: string;
+  github: string;
+  publishedAt?: string;
+  error?: string;
+}
+/** ¿En qué va la app y cuándo está lista? (une Progreso, Automatización, Propuestas y Producción). */
+export interface ReadinessItemDto {
+  id: string;
+  title: string;
+  detail?: string;
+  where: string;
+  whereLabel: string;
+  stage?: 'correcciones' | 'pruebas' | 'produccion';
+  chain?: { id: string; title: string; step: string; position: string };
+}
+export interface ReadinessDto {
+  state: 'lista' | 'en-curso' | 'esperando-ti' | 'falta';
+  headline: string;
+  detail: string;
+  percent: number;
+  stages: { id: 'correcciones' | 'pruebas' | 'produccion'; label: string; status: 'hecho' | 'en-curso' | 'esperando' | 'pendiente'; done: number; total: number; detail: string }[];
+  waitingYou: ReadinessItemDto[];
+  inProgress: ReadinessItemDto[];
+  missing: ReadinessItemDto[];
+  recentDone: { title: string; at: string; how?: string }[];
+  checkedAt?: string;
+  stale: boolean;
+}
+/** API que usa el app cuando no la trae consigo: una carpeta local u otra URL (.guardian/api.yaml). */
+export interface ApiLinkDto {
+  id: string;
+  kind: 'folder' | 'url';
+  name: string;
+  path?: string;
+  url?: string;
+  script?: string;
+  addedAt: string;
+}
+/** API de carpeta conectada, lista para ejecutarse junto al app. */
+export interface LinkedApiDto {
+  id: string;
+  name: string;
+  path?: string;
+  script?: string;
+  scripts: string[];
+  available: boolean;
+}
+export interface NewApiLinkDto {
+  kind: 'folder' | 'url';
+  path?: string;
+  url?: string;
+  name?: string;
+}
+export interface ApiBaseDto {
+  key: string;
+  value: string;
+  kind: 'environment' | 'env' | 'proxy' | 'config';
+  file: string;
+  line: number;
+  port?: number;
+}
+export interface ApiSourceEndpointDto {
+  method: string;
+  path: string;
+  protected: boolean;
+  file?: string;
+  line?: number;
+}
+export interface ApiSourceDto {
+  id: string;
+  kind: 'propia' | 'folder' | 'url';
+  name: string;
+  location: string;
+  dir?: string;
+  globalPrefix?: string;
+  port?: number;
+  scripts?: string[];
+  script?: string;
+  hasNodeModules?: boolean;
+  docsUrl?: string;
+  endpoints: ApiSourceEndpointDto[];
+  error?: string;
+}
+export interface ApiCallDto {
+  method: string;
+  path: string;
+  base?: string;
+  file: string;
+  line: number;
+  status: 'ok' | 'falta' | 'sin-api';
+  source?: string;
+  endpoint?: ApiSourceEndpointDto;
+}
+export interface ApiLinksOverviewDto {
+  app: string;
+  ownApi: boolean;
+  bases: ApiBaseDto[];
+  links: ApiLinkDto[];
+  sources: ApiSourceDto[];
+  calls: ApiCallDto[];
+  unused: (ApiSourceEndpointDto & { source: string })[];
+  suggestions: { path: string; name: string; reason: string; port?: number; inside: boolean }[];
+  totals: { calls: number; ok: number; missing: number; unused: number };
+}
 /** Documento OpenAPI 3.1 (se muestra tipo Swagger y se exporta como openapi.json). */
 export type OpenApiDto = Record<string, unknown> & { openapi: string; info: { title: string; version: string; description?: string }; paths: Record<string, Record<string, unknown>> };
 
@@ -1058,6 +1170,11 @@ export interface GuardianApi {
   skillsOverview(): Promise<SkillsOverviewDto>;
   dataModel(): Promise<DataModelDto>;
   backendOverview(): Promise<BackendOverviewDto>;
+  apiLinks(): Promise<ApiLinksOverviewDto>;
+  readiness(): Promise<ReadinessDto>;
+  readinessCheck(): Promise<ReadinessDto>;
+  apiLinkAdd(input: NewApiLinkDto): Promise<ApiLinkDto>;
+  apiLinkRemove(id: string): Promise<{ ok: true }>;
   openApi(): Promise<OpenApiDto>;
   skillInstall(id: string): Promise<SkillsOverviewDto>;
   skillRemove(id: string): Promise<SkillsOverviewDto>;
@@ -1143,6 +1260,7 @@ export interface WorkspaceApi {
   /** Configuración de Guardian que puedes editar: reglas, políticas, configuración, skills. */
   workspaceGuardianFiles(): Promise<GuardianFileGroupDto[]>;
   workspaceCreateRule(input: { title: string; id?: string; criticality?: 'low' | 'medium' | 'high' | 'critical'; paths?: string[] }): Promise<{ path: string; id: string }>;
+  workspaceCreateControl(input: NewSecurityControlDto): Promise<{ path: string; id: string; line?: number }>;
   /** Línea (1-based) de una clave con puntos (resources.pid) en un YAML; null si no está. */
   workspaceKeyLine(path: string, key: string): Promise<number | null>;
 }
@@ -1225,6 +1343,98 @@ export interface ActivityDto {
 }
 
 /** Ejecutar el proyecto (escritorio). */
+// ── Git ───────────────────────────────────────────────────────────────────
+/** Control de seguridad propio, con el formato de los del catálogo. */
+export interface NewSecurityControlDto {
+  title: string;
+  id?: string;
+  always?: boolean;
+  appliesToPaths?: string[];
+  triggers?: string[];
+  requirements: string[];
+  forbid?: { pattern: string; message: string }[];
+  requireWhenTriggered?: { pattern: string; message: string }[];
+}
+
+export interface GitFileChangeDto {
+  path: string;
+  from?: string;
+  status: 'A' | 'M' | 'D' | 'R' | 'U' | '?';
+  staged: boolean;
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+}
+export interface GitRemoteDto {
+  name: string;
+  url: string;
+  github?: string;
+}
+export interface GitStatusDto {
+  repo: boolean;
+  branch?: string;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  changes: GitFileChangeDto[];
+  remotes: GitRemoteDto[];
+  head?: { hash: string; subject: string; date: string };
+  /** Carpeta del proyecto dentro del repositorio ('' si es la raíz). */
+  prefix: string;
+}
+export interface GitCommitDto {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  refs: string[];
+  guardian: boolean;
+}
+export interface GitCommitDetailDto extends GitCommitDto {
+  body: string;
+  files: GitFileChangeDto[];
+}
+export interface GitDiffLineDto {
+  kind: 'ctx' | 'add' | 'del';
+  text: string;
+  oldNo?: number;
+  newNo?: number;
+}
+export interface GitDiffDto {
+  path: string;
+  from?: string;
+  binary: boolean;
+  truncated: boolean;
+  added: number;
+  removed: number;
+  hunks: { header: string; lines: GitDiffLineDto[] }[];
+}
+export type GitActionDto =
+  | { kind: 'commit'; message: string; files: string[]; push?: boolean }
+  | { kind: 'push' }
+  | { kind: 'pull' }
+  | { kind: 'fetch' }
+  | { kind: 'remote'; url: string }
+  | { kind: 'init' };
+export interface GitActionResultDto {
+  ok: boolean;
+  output: string;
+  status: GitStatusDto;
+}
+
+/** Una app del proyecto: cada carpeta con package.json (la raíz o una subcarpeta). */
+export interface RunAppDto {
+  path: string;
+  name: string;
+  scripts: string[];
+  stack: string[];
+  hasNodeModules: boolean;
+  canServe: boolean;
+}
+
 export interface RunScriptDto {
   name: string;
   command: string;
@@ -1265,6 +1475,7 @@ export interface WriteAccessDto {
 export interface RunStatusDto {
   running: boolean;
   task?: 'script' | 'fix';
+  app?: string;
   script?: string;
   url?: string;
   ready?: boolean;

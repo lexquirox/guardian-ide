@@ -4,8 +4,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 contextBridge.exposeInMainWorld('guardian', {
   call: (method: string, ...args: unknown[]) => ipcRenderer.invoke('guardian:call', method, args),
   openPreview: (url: string, mode: 'web' | 'mobile' | 'both') => ipcRenderer.invoke('preview:open', url, mode),
-  /** Abre el editor en su propia ventana (o la trae al frente si ya está abierta). */
-  detachEditor: () => ipcRenderer.invoke('editor:detach'),
+  /** Abre una pantalla en su propia ventana (o la trae al frente si ya está abierta). */
+  detachWindow: (page: string) => ipcRenderer.invoke('window:detach', page),
   setSecret: (name: string, value: string) => ipcRenderer.invoke('secrets:set', name, value),
   projectStatus: () => ipcRenderer.invoke('project:status'),
   projectWriteAccess: () => ipcRenderer.invoke('project:writeAccess'),
@@ -23,12 +23,40 @@ contextBridge.exposeInMainWorld('guardian', {
   llmSave: (dto: unknown) => ipcRenderer.invoke('llm:save', dto),
   llmTest: () => ipcRenderer.invoke('llm:test'),
   llmOpenLogin: () => ipcRenderer.invoke('llm:login'),
-  runScripts: () => ipcRenderer.invoke('run:scripts'),
-  runStart: (name: string, port?: number) => ipcRenderer.invoke('run:start', name, port),
+  runApps: () => ipcRenderer.invoke('run:apps'),
+  gitStatus: () => ipcRenderer.invoke('git:status'),
+  gitLog: (opts?: unknown) => ipcRenderer.invoke('git:log', opts),
+  gitShow: (hash: string) => ipcRenderer.invoke('git:show', hash),
+  gitDiff: (opts: unknown) => ipcRenderer.invoke('git:diff', opts),
+  gitFileAt: (hash: string, path: string) => ipcRenderer.invoke('git:fileAt', hash, path),
+  gitAction: (action: unknown) => ipcRenderer.invoke('git:action', action),
+  runScripts: (app?: string) => ipcRenderer.invoke('run:scripts', app),
+  runStart: (name: string, port?: number, app?: string) => ipcRenderer.invoke('run:start', name, port, app),
   runFix: (issueId: string, index: number) => ipcRenderer.invoke('run:fix', issueId, index),
   runStop: () => ipcRenderer.invoke('run:stop'),
   runSetup: () => ipcRenderer.invoke('run:setup'),
   runStatus: () => ipcRenderer.invoke('run:status'),
+  /** API vinculada (otra carpeta): un proceso propio junto al app. */
+  apiPickFolder: () => ipcRenderer.invoke('api:pickFolder'),
+  apiLinks: () => ipcRenderer.invoke('api:links'),
+  /** ¿Hay una versión nueva de Guardian? (página oficial o GitHub) */
+  appUpdate: () => ipcRenderer.invoke('app:update'),
+  appCheckUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  onAppUpdate: (cb: (info: unknown) => void) => {
+    const handler = (_e: unknown, info: unknown) => cb(info);
+    ipcRenderer.on('app:update', handler);
+    return () => ipcRenderer.removeListener('app:update', handler);
+  },
+  apiStatus: () => ipcRenderer.invoke('api:status'),
+  apiScripts: (id: string) => ipcRenderer.invoke('api:scripts', id),
+  apiStart: (id: string, script?: string) => ipcRenderer.invoke('api:start', id, script),
+  apiStop: (id: string) => ipcRenderer.invoke('api:stop', id),
+  apiFix: (id: string, issueId: string, index: number) => ipcRenderer.invoke('api:fix', id, issueId, index),
+  onApiUpdate: (cb: (ev: unknown) => void) => {
+    const handler = (_e: unknown, ev: unknown) => cb(ev);
+    ipcRenderer.on('api:update', handler);
+    return () => ipcRenderer.removeListener('api:update', handler);
+  },
   onRunUpdate: (cb: (state: unknown) => void) => {
     const handler = (_e: unknown, state: unknown) => cb(state);
     ipcRenderer.on('run:update', handler);

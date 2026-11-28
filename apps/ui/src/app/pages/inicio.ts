@@ -21,9 +21,10 @@ interface Bar {
  * Referencias: .guardian/design/dashboard/dashboard-tarjetas.jpg y dashboard.md
  */
 import { PhoneCard } from '../shared/phone-card';
+import { ReadinessCard } from '../shared/readiness-card';
 @Component({
   selector: 'app-inicio',
-  imports: [FormsModule, RouterLink, Icon, ActivityFeed, BuildProgress, RecentProjects, PhoneCard],
+  imports: [FormsModule, RouterLink, Icon, ActivityFeed, BuildProgress, RecentProjects, PhoneCard, ReadinessCard],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (loadErrors(); as errs) {
@@ -42,6 +43,9 @@ import { PhoneCard } from '../shared/phone-card';
 
         <!-- App nueva en construcción: fase actual y siguiente paso (oculta cuando la base está lista) -->
         <app-build-progress />
+
+        <!-- ¿Está lista la app? (resumen; el detalle está en Progreso) -->
+        @if (client.project().ready) { <app-readiness-card [compact]="true" /> }
 
         <!-- Control desde el teléfono: estado y vínculo con QR -->
         @defer (on idle) { <app-phone-card /> }

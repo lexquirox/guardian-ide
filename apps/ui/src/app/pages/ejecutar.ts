@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild, viewChildren } from '@angular/core';
-import { Router } from '@angular/router';
-import type { RunFixDto, RunIssueDto, RunScriptDto } from '@guardian/contracts';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, untracked, viewChild, viewChildren } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import type { LinkedApiDto, RunAppDto, RunFixDto, RunIssueDto, RunScriptDto } from '@guardian/contracts';
 import { WorkContext } from '../core/work-context';
 import { PREVIEWS } from '../core/design.generated';
 import { GuardianClient } from '../core/guardian-client';
@@ -30,7 +30,7 @@ function message(e: unknown): string {
 
 @Component({
   selector: 'app-ejecutar',
-  imports: [Icon],
+  imports: [Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (!client.isDesktop) {
@@ -39,9 +39,19 @@ function message(e: unknown): string {
         <h1>Ejecutar el proyecto</h1>
         <p class="muted">Ejecutar scripts del proyecto está disponible en la app de escritorio.</p>
       </section>
+    } @else if (elsewhere() && !detached()) {
+      <section class="card empty">
+        <app-icon name="play" [size]="28" />
+        <h1>La ejecución está en otra ventana</h1>
+        <p class="muted">La desacoplaste para verla aparte. Sigue ejecutándose; al cerrar esa ventana, vuelve aquí.</p>
+        <div class="empty__cta">
+          <button type="button" class="btn-run" (click)="client.detachWindow('ejecutar')"><app-icon name="external" [size]="14" /> Ir a la ventana</button>
+          <button type="button" class="icon-btn icon-btn--text" (click)="dock()">Traer de vuelta</button>
+        </div>
+      </section>
     } @else {
-      <section class="run">
-        @if (scriptsLoaded() && !canServe()) {
+      <section class="run" [class.run--window]="detached()">
+        @if (scriptsLoaded() && !canServe() && appPath() === '.' && !otherServeApps().length) {
           <div class="setup" role="status">
             <app-icon name="alert" [size]="18" />
             <div class="setup__text">
@@ -65,10 +75,20 @@ function message(e: unknown): string {
             <span class="led" aria-hidden="true"></span>{{ run().running ? 'Ejecutando' : 'Detenido' }}
             @if (run().script) { · <span class="mono">npm run {{ run().script }}</span> }
           </span>
+          @if (apps().length > 1) {
+            <label class="select select--app" title="App del proyecto que se ejecuta (cada carpeta con package.json)">
+              <span class="sr-only">App</span>
+              <select [value]="appPath()" (change)="chooseApp($any($event.target).value)" [disabled]="run().running">
+                @for (a of apps(); track a.path) {
+                  <option [value]="a.path" [selected]="a.path === appPath()">{{ a.path === '.' ? 'Raíz del proyecto' : a.path }}{{ a.hasNodeModules ? '' : ' · sin dependencias' }}</option>
+                }
+              </select>
+            </label>
+          }
           <label class="select">
             <span class="sr-only">Script</span>
             <select [value]="script()" (change)="script.set($any($event.target).value)" [disabled]="!scripts().length">
-              @for (s of scripts(); track s.name) { <option [value]="s.name">{{ s.name }}</option> } @empty { <option value="">Sin scripts en package.json</option> }
+              @for (s of scripts(); track s.name) { <option [value]="s.name" [selected]="s.name === script()">{{ s.name }}</option> } @empty { <option value="">Sin scripts en package.json</option> }
             </select>
           </label>
           @if (run().running) {
@@ -77,6 +97,11 @@ function message(e: unknown): string {
             <button type="button" class="btn-run" [disabled]="!script()" (click)="start()"><app-icon name="play" [size]="14" /> Ejecutar</button>
           }
           <span class="spacer"></span>
+          @if (detached()) {
+            <button type="button" class="icon-btn" (click)="dock()" title="Acoplar: volver a la ventana principal" aria-label="Acoplar a la ventana principal"><app-icon name="collapse" [size]="16" /></button>
+          } @else {
+            <button type="button" class="icon-btn" (click)="detach()" title="Desacoplar: ver la ejecución en su propia ventana" aria-label="Desacoplar la ejecución en otra ventana"><app-icon name="detach" [size]="16" /></button>
+          }
           <label class="url">
             <app-icon name="globe" [size]="14" />
             <input [value]="url()" (change)="setUrl($any($event.target).value)" placeholder="http://localhost:4200" aria-label="URL de la vista previa" />
@@ -89,6 +114,26 @@ function message(e: unknown): string {
             <button type="button" [class.is-on]="view() === 'web'" (click)="view.set('web')"><app-icon name="monitor" [size]="14" /></button>
           </div>
         </header>
+
+        @if (linkedApis().length) {
+          <section class="apis" aria-label="API vinculada">
+            @for (a of linkedApis(); track a.id) {
+              @let st = client.apiRuns()[a.id];
+              <div class="api">
+                <span class="led" [class.led--on]="st?.running" [class.led--ready]="st?.ready" aria-hidden="true"></span>
+                <span><strong>API</strong> {{ a.name }}</span>
+                <span class="muted">{{ !a.available ? 'carpeta no encontrada' : st?.running ? (st?.ready ? 'en ejecución' : 'arrancando…') : 'detenida' }}@if (st?.script) { · <span class="mono">npm run {{ st!.script }}</span> }@if (st?.url) { · <span class="mono">{{ st!.url }}</span> }</span>
+                <span class="spacer"></span>
+                @if (st?.issues?.length) { <a class="api__warn" routerLink="/datos" [queryParams]="{ seccion: 'backend' }"><app-icon name="alert" [size]="12" /> {{ st!.issues![0]!.title }}</a> }
+                @if (st?.running) {
+                  <button type="button" class="btn-run btn-run--stop btn-run--sm" (click)="stopApi(a.id)"><app-icon name="stop" [size]="12" /> Detener API</button>
+                } @else {
+                  <button type="button" class="btn-run btn-run--sm" [disabled]="!a.available || !(a.script || a.scripts[0])" (click)="startApi(a)"><app-icon name="play" [size]="12" /> Ejecutar API</button>
+                }
+              </div>
+            }
+          </section>
+        }
 
         @if (issues().length) {
           <section class="issues" aria-label="Diagnóstico de ejecución">
@@ -163,6 +208,9 @@ function message(e: unknown): string {
   `,
   styles: `
     :host { display: block; height: 100%; }
+    .run--window { height: 100dvh; }
+    .empty__cta { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+    .icon-btn--text { width: auto; padding: 0 var(--space-3); }
     .empty { display: grid; justify-items: center; gap: var(--space-3); max-width: 520px; margin: var(--space-8) auto; text-align: center; }
     .run { display: grid; grid-template-rows: auto auto 1fr auto; height: calc(100dvh - 2 * var(--space-8)); min-height: 560px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); overflow: hidden; }
     .setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--color-warning-soft); font-size: var(--font-sm); }
@@ -170,6 +218,13 @@ function message(e: unknown): string {
     .setup code { font-size: var(--font-xs); }
     .howto { margin: 0; padding: var(--space-2) var(--space-4); background: var(--color-info-soft); font-size: var(--font-sm); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
     .howto code { font-size: var(--font-xs); }
+    .apis { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); }
+    .api { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--font-sm); }
+    .api .led { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-border); }
+    .api .led--on { background: var(--color-warning); }
+    .api .led--ready { background: var(--color-success); }
+    .api__warn { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-warning); font-size: var(--font-xs); text-decoration: none; }
+    .btn-run--sm { min-height: 28px; font-size: var(--font-xs); }
     .bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border); }
     .status { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--font-sm); }
     .led { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-text-muted); }
@@ -229,6 +284,16 @@ function message(e: unknown): string {
 })
 export class Ejecutar {
   protected readonly client = inject(GuardianClient);
+  /** /ejecutar?ventana=1: la ejecución en su propia ventana. */
+  readonly ventana = input<string>('');
+  protected readonly detached = computed(() => this.ventana() === '1');
+  protected readonly elsewhere = signal(false);
+  private readonly channel = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('guardian.ejecutar');
+  /** Apps del proyecto (raíz y subcarpetas con package.json) y la elegida. */
+  protected readonly apps = signal<RunAppDto[]>([]);
+  protected readonly appPath = signal('.');
+  /** Otras apps (no la raíz) que sí pueden levantarse: no tiene sentido «preparar» la raíz. */
+  protected readonly otherServeApps = computed(() => this.apps().filter((a) => a.path !== '.' && a.canServe));
   protected readonly previews = PREVIEWS;
   protected readonly scripts = signal<RunScriptDto[]>([]);
   protected readonly script = signal('');
@@ -244,6 +309,33 @@ export class Ejecutar {
   private observer?: ResizeObserver;
 
   protected readonly run = computed(() => this.client.run());
+  /** APIs de otra carpeta conectadas en Datos y API → Backend: corren como un proceso propio. */
+  protected readonly linkedApis = signal<LinkedApiDto[]>([]);
+
+  protected async loadLinkedApis(): Promise<void> {
+    if (!this.client.isDesktop) return;
+    try {
+      this.linkedApis.set(await this.client.apiRunner.links());
+    } catch {
+      this.linkedApis.set([]);
+    }
+  }
+
+  protected async startApi(a: LinkedApiDto): Promise<void> {
+    try {
+      await this.client.apiRunner.start(a.id, a.script ?? a.scripts[0]);
+    } catch (e) {
+      this.runError.set(message(e));
+    }
+  }
+
+  protected async stopApi(id: string): Promise<void> {
+    try {
+      await this.client.apiRunner.stop(id);
+    } catch (e) {
+      this.runError.set(message(e));
+    }
+  }
   protected readonly issues = computed(() => this.run().issues ?? []);
   private readonly router = inject(Router);
   private readonly work = inject(WorkContext);
@@ -272,11 +364,20 @@ export class Ejecutar {
   });
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.observer?.disconnect());
+    inject(DestroyRef).onDestroy(() => {
+      this.observer?.disconnect();
+      if (this.detached()) this.channel?.postMessage('cerrado');
+      window.removeEventListener('pagehide', this.onPageHide);
+      this.channel?.close();
+    });
+    if (this.client.isDesktop) queueMicrotask(() => this.listenWindows());
     // Al abrir otro proyecto, sus scripts (no los del anterior).
     effect(() => {
       this.client.projectVersion();
-      if (this.client.isDesktop) untracked(() => void this.loadScripts());
+      if (this.client.isDesktop) untracked(() => {
+        void this.loadScripts();
+        void this.loadLinkedApis();
+      });
     });
     effect(() => {
       const el = this.stage()?.nativeElement;
@@ -331,15 +432,44 @@ export class Ejecutar {
   /** App nueva creada con Guardian: cómo se ejecuta (script y URLs). */
   protected readonly appRun = signal<{ script: string; web?: string; api?: string } | undefined>(undefined);
 
-  protected async loadScripts(): Promise<void> {
+  private appKey(): string {
+    return `guardian.run.app:${this.client.project().path ?? ''}`;
+  }
+
+  /** Cambia la app que se ejecuta (se recuerda por proyecto). */
+  protected chooseApp(path: string): void {
+    this.appPath.set(path);
     try {
-      const [list, st] = await Promise.all([this.client.runner.scripts(), this.client.pipelineStatus().catch(() => undefined)]);
+      localStorage.setItem(this.appKey(), path);
+    } catch {
+      /* almacenamiento no disponible */
+    }
+    void this.loadScripts(false);
+  }
+
+  protected async loadScripts(withApps = true): Promise<void> {
+    try {
+      if (withApps) {
+        const { apps, default: def } = await this.client.runner.apps();
+        this.apps.set(apps);
+        let saved: string | null = null;
+        try {
+          saved = localStorage.getItem(this.appKey());
+        } catch {
+          /* sin almacenamiento */
+        }
+        const running = this.run().app;
+        const pick = [running, saved, def, '.'].find((p) => p && apps.some((a) => a.path === p));
+        this.appPath.set(pick ?? apps[0]?.path ?? '.');
+      }
+      const [list, st] = await Promise.all([this.client.runner.scripts(this.appPath()), this.client.pipelineStatus().catch(() => undefined)]);
       this.scripts.set(list);
       this.scriptsLoaded.set(true);
       const run = st?.build?.run;
       this.appRun.set(run);
-      const preferred = run && list.some((x) => x.name === run.script) ? run.script : list.find((x) => /^(dev|start|serve)$/.test(x.name))?.name;
-      this.script.set(this.run().script ?? preferred ?? list[0]?.name ?? '');
+      const preferred = run && this.appPath() === '.' && list.some((x) => x.name === run.script) ? run.script : list.find((x) => /^(dev|start|serve)$/.test(x.name))?.name;
+      const current = this.run().app === this.appPath() ? this.run().script : undefined;
+      this.script.set((current && list.some((x) => x.name === current) ? current : undefined) ?? preferred ?? list[0]?.name ?? '');
       if (run?.web && !this.run().running) this.manualUrl.set('');
       this.runError.set('');
     } catch (e) {
@@ -352,7 +482,7 @@ export class Ejecutar {
     this.manualUrl.set('');
     this.runError.set('');
     try {
-      await this.client.runner.start(this.script());
+      await this.client.runner.start(this.script(), this.appPath());
     } catch (e) {
       this.runError.set(`No se pudo ejecutar «npm run ${this.script()}»: ${message(e)}`);
     }
@@ -365,6 +495,37 @@ export class Ejecutar {
     } catch (e) {
       this.runError.set(`No se pudo detener: ${message(e)}`);
     }
+  }
+
+  private readonly onPageHide = () => {
+    if (this.detached()) this.channel?.postMessage('cerrado');
+  };
+
+  /** Ventana principal ↔ desacoplada. El proceso sigue en el escritorio: solo cambia dónde se ve. */
+  private listenWindows(): void {
+    const ch = this.channel;
+    if (!ch) return;
+    window.addEventListener('pagehide', this.onPageHide);
+    ch.onmessage = (ev: MessageEvent) => {
+      if (this.detached()) {
+        if (ev.data === 'quien') ch.postMessage('abierto');
+        if (ev.data === 'acoplar') window.close();
+        return;
+      }
+      if (ev.data === 'abierto') this.elsewhere.set(true);
+      if (ev.data === 'cerrado') this.elsewhere.set(false);
+    };
+    ch.postMessage(this.detached() ? 'abierto' : 'quien');
+  }
+
+  protected detach(): void {
+    this.elsewhere.set(true);
+    void this.client.detachWindow('ejecutar');
+  }
+
+  protected dock(): void {
+    if (this.detached()) window.close();
+    else this.channel?.postMessage('acoplar');
   }
 
   protected setUrl(raw: string): void {

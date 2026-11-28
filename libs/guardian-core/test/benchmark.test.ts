@@ -64,8 +64,12 @@ const cfg = (over: Partial<BenchmarkConfig> = {}): BenchmarkConfig => ({
   runs: 3,
   // El contenedor de pruebas puede estar ocupado: no se evalúa aquí la carga de la máquina.
   maxIdleLoad: 100,
-  maxVariancePct: 100,
-  thresholds: { p95Ms: 500, p99Ms: 1000, maxErrorRate: 0.01, minRps: 1 },
+  // Con todos los archivos de prueba corriendo a la vez (macOS), el p95 de 0,6 s varía mucho
+  // entre corridas: aquí no se juzga el ruido (eso lo prueba «juicio: ruido…» con su propio límite).
+  maxVariancePct: 10_000,
+  // Umbrales holgados: estas pruebas validan el motor, no la velocidad de la máquina (en macOS
+  // «npm test» corre todos los archivos de prueba a la vez y los tiempos se disparan).
+  thresholds: { p95Ms: 10_000, p99Ms: 20_000, maxErrorRate: 0.01, minRps: 1 },
   dataset: { records: 50_000, minRecords: 10_000 },
   scenarios: [
     { name: 'lectura', weight: 70, method: 'GET', path: '/a' },
@@ -136,7 +140,7 @@ const raw = (p95s: number[], extra: Partial<BenchmarkResult> = {}) => {
     ...extra,
   };
 };
-const judgeCfg = { ...cfg(), maxVariancePct: 10, maxIdleLoad: 0.75 };
+const judgeCfg = { ...cfg(), thresholds: { p95Ms: 500, p99Ms: 1000, maxErrorRate: 0.01, minRps: 1 }, maxVariancePct: 10, maxIdleLoad: 0.75 };
 
 test('juicio: ruido entre corridas o máquina ocupada invalidan la medición', () => {
   assert.equal(judgeBenchmark(raw([100, 101, 99]), judgeCfg).valid, true);

@@ -7,7 +7,8 @@ import { matchesAny, normalizePath } from './paths.js';
 import { runInLane } from './ai-lane.js';
 import { applyProposal } from './apply.js';
 import { cancelProposal, decide, isCancellable, pendingPath, runTask, type LlmProvider, type PendingRecord } from './pipeline.js';
-import { readProgress } from './progress.js';
+import { assessProject } from './assess.js';
+import { readProgress, syncProgress } from './progress.js';
 import type { FollowUp, FollowUpCheck } from './proposal.js';
 import { worthRedispatch } from './cost-strategy.js';
 import { spentSince } from './usage.js';
@@ -281,6 +282,23 @@ export function stepKey(title: string): string {
     .trim();
 }
 
+const FILLER = new Set(['corregir', 'arreglar', 'resolver', 'solucionar', 'fix', 'agregar', 'anadir', 'crear', 'implementar', 'aplicar', 'proteccion', 'contra', 'en', 'de', 'del', 'la', 'el', 'los', 'las', 'para', 'con', 'y', 'a', 'un', 'una', 'al', 'ts', 'js']);
+
+/** Palabras que distinguen un paso (sin verbos de relleno). «Corregir XSS en video-embed.ts» = «XSS en video-embed.ts». */
+function stepWords(title: string): Set<string> {
+  return new Set(stepKey(title).split(' ').filter((w) => w && !FILLER.has(w)));
+}
+
+/** Mismo título o la misma tarea con otras palabras de relleno (todas las palabras clave de uno están en el otro). */
+export function sameStep(a: string, b: string): boolean {
+  if (stepKey(a) === stepKey(b)) return true;
+  const wa = stepWords(a);
+  const wb = stepWords(b);
+  if (wa.size < 2 || wb.size < 2) return false;
+  const [small, big] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
+  return [...small].every((w) => big.has(w));
+}
+
 const DUP_STATES: StepStatus[] = ['running', 'proposed', 'approved', 'applied', 'done'];
 const DUP_WINDOW_MS = 7 * 86_400_000;
 
@@ -289,10 +307,16 @@ export function duplicateOf(chains: Chain[], chain: Chain, step: ChainStep): { c
   const key = stepKey(step.title);
   if (!key) return undefined;
   const since = Date.now() - DUP_WINDOW_MS;
+  // En la misma cadena: un paso anterior que ya hizo lo mismo (p. ej. «Corregir XSS en x.ts» y «XSS en x.ts»).
+  for (const x of chain.steps) {
+    if (x.id === step.id) break;
+    if ((x.status === 'done' || x.status === 'applied') && sameStep(x.title, step.title)) return { chain, step: x };
+  }
   for (const c of chains) {
     if (c.id === chain.id || c.status === 'cancelled') continue;
     for (const x of c.steps) {
-      if (!DUP_STATES.includes(x.status) || stepKey(x.title) !== key) continue;
+      if (!DUP_STATES.includes(x.status) || !sameStep(x.title, step.title)) continue;
+      if (step.progressId && x.progressId && step.progressId !== x.progressId) continue;
       const at = Date.parse(x.doneAt ?? x.startedAt ?? c.updatedAt);
       if (x.status === 'done' && at < since) continue;
       return { chain: c, step: x };
@@ -334,15 +358,23 @@ export function createChain(project: GuardianProject, input: { title: string; st
   const title = String(input.title ?? '').trim().slice(0, 140);
   if (title.length < 3) throw new AutomationError('La cadena necesita un título.');
   if (!input.steps?.length) throw new AutomationError('La cadena necesita al menos un paso.');
-  const steps: ChainStep[] = input.steps.slice(0, c.maxSteps).map((s, i) => ({
-    id: `s${i}`,
-    title: String(s.title).slice(0, 140),
-    task: String(s.task).slice(0, 4000),
-    checks: s.checks ?? (s.progressId ? [{ kind: 'progress-done', id: s.progressId }] : []),
-    progressId: s.progressId,
-    status: 'waiting',
-    attempts: 0,
-  }));
+  // Un pendiente que otra cadena abierta ya trabaja no se duplica: queda saltado con el motivo.
+  const open = listChains(project.root).filter((x) => x.status === 'active' || x.status === 'paused');
+  const owner = (progressId?: string) => (progressId ? open.find((x) => x.steps.some((st) => st.progressId === progressId && st.status !== 'done' && st.status !== 'skipped')) : undefined);
+  const steps: ChainStep[] = input.steps.slice(0, c.maxSteps).map((s, i) => {
+    const other = owner(s.progressId);
+    return {
+      id: `s${i}`,
+      title: String(s.title).slice(0, 140),
+      task: String(s.task).slice(0, 4000),
+      checks: s.checks ?? (s.progressId ? [{ kind: 'progress-done', id: s.progressId }] : []),
+      progressId: s.progressId,
+      status: other ? 'skipped' : 'waiting',
+      note: other ? `Ya lo trabaja la cadena «${other.title}»: Guardian no lo repite.` : undefined,
+      attempts: 0,
+    };
+  });
+  if (steps.every((s) => s.status === 'skipped')) throw new AutomationError(`Esos pasos ya están en la cadena «${owner(steps[0]!.progressId)?.title ?? 'abierta'}». Revísala en Automatización.`);
   const chain = newChain(project.root, title, input.steps.some((s) => s.progressId) ? { kind: 'progress' } : { kind: 'manual' }, steps, clampMinutes(input.everyMinutes ?? c.everyMinutes));
   save(project.root, chain);
   audit(project.root, 'automation.created', chain, { steps: steps.map((s) => s.title) });
@@ -380,10 +412,43 @@ export function evaluateChecks(project: GuardianProject, checks: FollowUpCheck[]
     } else if (c.kind === 'progress-done') {
       progress ??= readProgress(project.root);
       const item = progress.items.find((i) => i.id === c.id);
-      if (!item || (item.status !== 'done' && item.status !== 'accepted-risk')) failing.push(`Pendiente sin cerrar: ${item?.title ?? c.id}`);
+      if (!item) failing.push(`El pendiente ${c.id} ya no existe en el Progreso`);
+      else if (item.status !== 'done' && item.status !== 'accepted-risk' && item.status !== 'discarded') {
+        const where = item.files?.length ? ` en ${item.files.slice(0, 3).join(', ')}${item.files.length > 3 ? ` y ${item.files.length - 3} más` : ''}` : '';
+        failing.push(item.source === 'control' || item.source === 'production' || item.source === 'endpoint' ? `«${item.title}» sigue apareciendo al revisar el código${where}` : `«${item.title}» sigue abierto en el Progreso`);
+      }
     }
   }
   return { ok: failing.length === 0, failing };
+}
+
+const lastReverify = new Map<string, number>();
+const REVERIFY_MS = 60_000;
+
+/**
+ * Vuelve a comprobar SIN IA los pendientes de los que dependen las comprobaciones: el
+ * diagnóstico (controles como «Protección contra XSS») solo se recalculaba al pulsar
+ * «Diagnosticar», así que un paso ya aplicado se quedaba «comprobando» para siempre.
+ * Ahora se re-escanea el código (máximo una vez por minuto) y se actualiza el Progreso.
+ */
+export function reverifyChecks(project: GuardianProject, checks: FollowUpCheck[], force = false): void {
+  const ids = checks.filter((c): c is Extract<FollowUpCheck, { kind: 'progress-done' }> => c.kind === 'progress-done').map((c) => c.id);
+  if (!ids.length) return;
+  const items = readProgress(project.root).items.filter((i) => ids.includes(i.id) && ['pending', 'in-progress', 'blocked'].includes(i.status));
+  if (!items.length) return;
+  const last = lastReverify.get(project.root) ?? 0;
+  if (!force && Date.now() - last < REVERIFY_MS) return;
+  lastReverify.set(project.root, Date.now());
+  try {
+    syncProgress(project, items.some((i) => i.source === 'control') ? { assessment: assessProject(project) } : {});
+  } catch {
+    /* la comprobación no debe frenar la cadena */
+  }
+}
+
+/** ¿Las comprobaciones dicen algo del resultado? (que exista un archivo no prueba que se corrigió). */
+function meaningfulChecks(checks: FollowUpCheck[]): boolean {
+  return checks.some((c) => c.kind !== 'file-exists');
 }
 
 /** Estado real del paso, leído del disco (sin IA). */
@@ -395,9 +460,13 @@ function refreshStep(project: GuardianProject, step: ChainStep): void {
     step.status = 'rejected';
     step.note = 'Se deshizo la propuesta de este paso.';
   } else if (rec.applied) {
-    const r = evaluateChecks(project, step.checks);
+    let r = evaluateChecks(project, step.checks);
+    if (!r.ok) {
+      reverifyChecks(project, step.checks);
+      r = evaluateChecks(project, step.checks);
+    }
     step.status = r.ok ? 'done' : 'applied';
-    step.note = r.ok ? 'Aplicado y comprobado.' : `Aplicado; falta: ${r.failing.join(' · ')}`;
+    step.note = r.ok ? 'Aplicado y comprobado.' : `Aplicado, pero Guardian lo volvió a revisar y falta: ${r.failing.join(' · ')}`;
     if (r.ok) step.doneAt = new Date().toISOString();
   } else if (rec.status === 'rejected') {
     step.status = 'rejected';
@@ -488,6 +557,8 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
   const root = project.root;
   if (running.has(id)) return { chain: getChain(root, id), aiCalled: false };
   running.add(id);
+  // «Comprobar ahora»: se re-escanea el código aunque se haya hecho hace menos de un minuto.
+  if (opts.force) lastReverify.delete(root);
   try {
     const chain = getChain(root, id);
     // Copia de cómo estaba en disco: si la cambias mientras la revisión espera, se respeta.
@@ -497,7 +568,7 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
     const log = (text: string) => chain.log.push({ at: new Date().toISOString(), text });
     chain.lastCheckAt = now.toISOString();
     chain.nextCheckAt = new Date(now.getTime() + chain.everyMinutes * 60_000).toISOString();
-    if (chain.status !== 'active' && !opts.force) {
+    if (chain.status !== 'active' && !opts.force && !(chain.status === 'paused' && resumeIfResolved(project, chain, log))) {
       saveTick(root, chain, base);
       return { chain, aiCalled: false };
     }
@@ -552,7 +623,20 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
     // Aplicado pero incompleto: tras una revisión de margen, la IA prepara solo lo que falta.
     if (step.status === 'applied') {
       step.incompleteTicks = (step.incompleteTicks ?? 0) + 1;
+      // Antes de gastar una corrección: re-escanear (puede que ya esté bien y solo faltara comprobarlo).
+      if (step.incompleteTicks >= 2) reverifyChecks(project, step.checks, true);
       const failing = evaluateChecks(project, step.checks).failing;
+      if (!failing.length) {
+        step.status = 'done';
+        step.note = 'Aplicado y comprobado.';
+        step.doneAt = now.toISOString();
+        step.incompleteTicks = 0;
+        chain.nextCheckAt = now.toISOString();
+        log(`✓ Completado: ${step.title}`);
+        audit(root, 'automation.step', chain, { step: step.id, status: 'done' });
+        saveTick(root, chain, base);
+        return { chain, aiCalled: false };
+      }
       if (step.incompleteTicks >= 2 && (step.fixes ?? 0) < MAX_FIXES && failing.length) {
         step.fix = failing;
         step.fixKind = 'incompleto';
@@ -612,6 +696,23 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
       if (usage.freeAt && Date.parse(usage.freeAt) < Date.parse(chain.nextCheckAt)) chain.nextCheckAt = new Date(Date.parse(usage.freeAt) + 5_000).toISOString();
       saveTick(root, chain, base);
       return { chain, aiCalled: false };
+    }
+
+    // Ya resuelto en otra parte (otra ventana, el chat, otra cadena, a mano): se comprueba sin IA.
+    if (step.progressId || meaningfulChecks(step.checks)) {
+      const checks = step.progressId && !step.checks.some((c) => c.kind === 'progress-done' && c.id === step!.progressId) ? [...step.checks, { kind: 'progress-done' as const, id: step.progressId }] : step.checks;
+      reverifyChecks(project, checks);
+      if (evaluateChecks(project, checks).ok) {
+        step.status = 'done';
+        step.note = 'Ya estaba resuelto (en otra ventana, otra cadena o a mano): Guardian lo comprobó sin gastar IA.';
+        step.doneAt = now.toISOString();
+        step.fix = undefined;
+        chain.nextCheckAt = now.toISOString();
+        log(`✓ ${step.title}: ${step.note}`);
+        audit(root, 'automation.step', chain, { step: step.id, status: 'done', verified: 'sin-ia' });
+        saveTick(root, chain, base);
+        return { chain, aiCalled: false };
+      }
     }
 
     // Paso repetido: otra cadena ya hace (o hizo) lo mismo. No se paga dos veces.
@@ -735,13 +836,50 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
   }
 }
 
+/**
+ * Una cadena que Guardian pausó porque un paso quedaba incompleto se reanuda SOLA cuando ese
+ * paso ya está hecho y comprobado (lo corregiste en otra ventana, en el chat o a mano).
+ * Si la pausaste tú, no se toca. No llama a la IA.
+ */
+function resumeIfResolved(project: GuardianProject, chain: Chain, log: (text: string) => void): boolean {
+  if (!chain.reason || chain.reason === 'Pausada por ti.') return false;
+  const s = chain.steps.find((x) => x.status !== 'done' && x.status !== 'skipped');
+  if (!s) {
+    chain.status = 'active';
+    chain.reason = undefined;
+    return true;
+  }
+  let ok = false;
+  if (s.status === 'applied' || s.status === 'proposed' || s.status === 'approved') {
+    reverifyChecks(project, s.checks);
+    refreshStep(project, s);
+    ok = (s.status as StepStatus) === 'done';
+  } else if ((s.status === 'waiting' || s.status === 'blocked' || s.status === 'rejected') && (s.progressId || meaningfulChecks(s.checks))) {
+    const checks = s.progressId ? [...s.checks, { kind: 'progress-done' as const, id: s.progressId }] : s.checks;
+    reverifyChecks(project, checks);
+    ok = evaluateChecks(project, checks).ok;
+    if (ok) {
+      s.status = 'done';
+      s.note = 'Ya estaba resuelto: Guardian lo comprobó sin gastar IA.';
+      s.doneAt = new Date().toISOString();
+    }
+  }
+  if (!ok) return false;
+  chain.status = 'active';
+  chain.reason = undefined;
+  log(`Reanudada sola: «${s.title}» ya está hecho y comprobado.`);
+  audit(project.root, 'automation.updated', chain, { status: 'active', resumed: 'resuelto' });
+  return true;
+}
+
 /** Revisa las cadenas activas a las que les toca (o todas con `all`). */
 export async function tickDueChains(project: GuardianProject, provider: LlmProvider, opts: { all?: boolean } = {}): Promise<TickResult[]> {
   if (!cfg(project).enabled) return [];
   const now = Date.now();
   const out: TickResult[] = [];
   for (const c of listChains(project.root)) {
-    if (c.status !== 'active') continue;
+    // Las pausadas por Guardian también se revisan (sin IA) por si el paso ya se resolvió.
+    if (c.status !== 'active' && !(c.status === 'paused' && c.reason && c.reason !== 'Pausada por ti.')) continue;
     if (!opts.all && Date.parse(c.nextCheckAt) > now) continue;
     try {
       out.push(await tickChain(project, provider, c.id));

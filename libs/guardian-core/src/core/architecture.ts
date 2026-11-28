@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { detectStack, initProject } from './init.js';
+import { findRunApps } from './run-apps.js';
 import { applyDesignSetup, designApplyTask } from './design-setup.js';
 import { loadDesign } from './design.js';
 import type { DesignSetupDto } from '@guardian/contracts';
@@ -423,7 +424,10 @@ export function writeArchitecture(root: string, input: { blueprint: string; mode
 /** Arquitectura sugerida para un proyecto existente según lo que tiene. */
 export function suggestBlueprint(root: string): { blueprint: string; parts: ArchitecturePart[] } {
   const parts: ArchitecturePart[] = [];
-  const candidates = ['.', 'apps/web', 'apps/frontend', 'apps/client', 'frontend', 'web', 'client', 'apps/api', 'apps/backend', 'apps/server', 'backend', 'api', 'server', 'libs/contracts', 'packages/contracts', 'apps/desktop', 'desktop'];
+  const known = ['.', 'apps/web', 'apps/frontend', 'apps/client', 'frontend', 'web', 'client', 'apps/api', 'apps/backend', 'apps/server', 'backend', 'api', 'server', 'libs/contracts', 'packages/contracts', 'apps/desktop', 'desktop'];
+  // Además de las rutas típicas, cada package.json real del proyecto (p. ej. «producto/producto-app»):
+  // así la arquitectura apunta a las carpetas que existen, no a apps/web por defecto.
+  const candidates = [...new Set([...known, ...findRunApps(root).map((a) => a.path)])];
   for (const c of candidates) {
     const dir = join(root, c);
     if (!existsSync(join(dir, 'package.json'))) continue;
@@ -1023,32 +1027,43 @@ export function webPorts(parts: ArchitecturePart[]): { part: ArchitecturePart; p
   return webs.map((part, i) => ({ part, port: 4200 + i, tag: webs.length > 1 ? part.name : 'web' }));
 }
 
-export function runScripts(parts: ArchitecturePart[]): Record<string, string> {
+/** Cómo apuntar npm a una parte: con workspaces, `-w ruta`; sin ellos, `--prefix ruta`. */
+function npmAt(path: string, workspaces: boolean): string {
+  return workspaces ? `-w ${path}` : `--prefix ${path}`;
+}
+
+/** Ruta del proxy de /api vista desde la carpeta de una parte (apps/web → ../../scripts/…). */
+function proxyFrom(path: string): string {
+  return `${'../'.repeat(path.split('/').filter(Boolean).length)}scripts/proxy.conf.json`;
+}
+
+export function runScripts(parts: ArchitecturePart[], workspaces = true): Record<string, string> {
+  const at = (p: string) => npmAt(p, workspaces);
   const webs = webPorts(parts);
   const web = webs[0]?.part;
   const api = parts.find((p) => p.kind === 'nestjs');
   const mobile = parts.find((p) => p.kind === 'capacitor');
   const desktop = parts.find((p) => p.kind === 'electron');
   const scripts: Record<string, string> = {};
-  const proxy = api ? ' --proxy-config ../../scripts/proxy.conf.json' : '';
+  const proxy = (path: string) => (api ? ` --proxy-config ${proxyFrom(path)}` : '');
   if (web && (api || webs.length > 1)) scripts['dev'] = 'node scripts/dev.mjs';
-  else if (web) scripts['dev'] = `npm run start -w ${web.path} -- --port 4200`;
-  else if (api) scripts['dev'] = `npm run start:dev -w ${api.path}`;
-  if (webs.length > 1) for (const w of webs) scripts[`dev:${w.tag}`] = `npm run start -w ${w.part.path} -- --port ${w.port}${proxy}`;
-  else if (web) scripts['dev:web'] = `npm run start -w ${web.path} -- --port 4200${proxy}`;
-  if (api) scripts['dev:api'] = `npm run start:dev -w ${api.path}`;
+  else if (web) scripts['dev'] = `npm run start ${at(web.path)} -- --port 4200`;
+  else if (api) scripts['dev'] = `npm run start:dev ${at(api.path)}`;
+  if (webs.length > 1) for (const w of webs) scripts[`dev:${w.tag}`] = `npm run start ${at(w.part.path)} -- --port ${w.port}${proxy(w.part.path)}`;
+  else if (web) scripts['dev:web'] = `npm run start ${at(web.path)} -- --port 4200${proxy(web.path)}`;
+  if (api) scripts['dev:api'] = `npm run start:dev ${at(api.path)}`;
   if (webs.length > 1) {
-    for (const w of webs) scripts[`build:${w.tag}`] = `npm run build -w ${w.part.path}`;
-    scripts['build:web'] = webs.map((w) => `npm run build -w ${w.part.path}`).join(' && ');
-  } else if (web) scripts['build:web'] = `npm run build -w ${web.path}`;
-  if (api) scripts['build:api'] = `npm run build -w ${api.path}`;
+    for (const w of webs) scripts[`build:${w.tag}`] = `npm run build ${at(w.part.path)}`;
+    scripts['build:web'] = webs.map((w) => `npm run build ${at(w.part.path)}`).join(' && ');
+  } else if (web) scripts['build:web'] = `npm run build ${at(web.path)}`;
+  if (api) scripts['build:api'] = `npm run build ${at(api.path)}`;
   if (mobile) {
-    scripts['build:android'] = `npm run build:web && npm exec -w ${mobile.path} -- cap sync android && npm exec -w ${mobile.path} -- cap build android`;
-    scripts['build:ios'] = `npm run build:web && npm exec -w ${mobile.path} -- cap sync ios && npm exec -w ${mobile.path} -- cap open ios`;
+    scripts['build:android'] = `npm run build:web && npm exec ${at(mobile.path)} -- cap sync android && npm exec ${at(mobile.path)} -- cap build android`;
+    scripts['build:ios'] = `npm run build:web && npm exec ${at(mobile.path)} -- cap sync ios && npm exec ${at(mobile.path)} -- cap open ios`;
   }
   if (desktop) {
-    scripts['dev:desktop'] = `npm run build:web && npm run start -w ${desktop.path}`;
-    scripts['build:desktop'] = `npm run build:web && npm run dist -w ${desktop.path}`;
+    scripts['dev:desktop'] = `npm run build:web && npm run start ${at(desktop.path)}`;
+    scripts['build:desktop'] = `npm run build:web && npm run dist ${at(desktop.path)}`;
   }
   return scripts;
 }
@@ -1057,7 +1072,8 @@ export function runScripts(parts: ArchitecturePart[]): Record<string, string> {
  * Archivos para ejecutar web + API juntas: scripts/dev.mjs y el proxy de /api.
  * stripApi: la API no usa el prefijo /api (Nest por defecto), así que el proxy lo quita.
  */
-export function runFiles(webPath: string | { path: string; port: number; tag: string }[], apiPath: string, stripApi: boolean): Record<string, string> {
+export function runFiles(webPath: string | { path: string; port: number; tag: string }[], apiPath: string, stripApi: boolean, workspaces = true): Record<string, string> {
+  const flag = workspaces ? '-w' : '--prefix';
   const proxy = { '/api': { target: 'http://localhost:3000', changeOrigin: false, ...(stripApi ? { pathRewrite: { '^/api': '' } } : {}) } };
   const webs = typeof webPath === 'string' ? [{ path: webPath, port: 4200, tag: 'web' }] : webPath;
   const banner = [...webs.map((w) => `${webs.length > 1 ? w.tag : 'App'}: http://localhost:${w.port}/`), 'API: http://localhost:3000/'].join('  ·  ');
@@ -1070,8 +1086,8 @@ export function runFiles(webPath: string | { path: string; port: number; tag: st
     "const npm = win ? 'npm.cmd' : 'npm';",
     `console.log('${banner}');`,
     'const procs = [',
-    ...webs.map((w) => `  ['${w.tag}', ['run', 'start', '-w', '${w.path}', '--', '--port', '${w.port}', '--proxy-config', '../../scripts/proxy.conf.json'], '${w.port}'],`),
-    `  ['api', ['run', 'start:dev', '-w', '${apiPath}'], '3000'],`,
+    ...webs.map((w) => `  ['${w.tag}', ['run', 'start', '${flag}', '${w.path}', '--', '--port', '${w.port}', '--proxy-config', '${proxyFrom(w.path)}'], '${w.port}'],`),
+    `  ['api', ['run', 'start:dev', '${flag}', '${apiPath}'], '3000'],`,
     ']',
     '  // Una parte que aún no se creó (p. ej. la web de una facción nueva) se omite con aviso.',
     "  .filter(([tag, args]) => existsSync(`${args[3]}/package.json`) || (console.log(`[${tag}] ${args[3]} aún no existe: se omite (créala desde el plan de Guardian).`), false))",
@@ -1124,24 +1140,35 @@ export function ensureRunSetup(root: string): RunSetupResult {
   if (!cfg) throw new ArchitectureError('Este proyecto no tiene arquitectura: defínela en «Arquitectura» para que Guardian sepa cómo ejecutarlo.');
   const pkgFile = join(root, 'package.json');
   if (!existsSync(pkgFile)) throw new ArchitectureError('Falta package.json en la raíz del proyecto.');
-  const pkg = JSON.parse(readFileSync(pkgFile, 'utf8')) as { scripts?: Record<string, string> };
-  const want = runScripts(cfg.parts);
+  const pkg = JSON.parse(readFileSync(pkgFile, 'utf8')) as { scripts?: Record<string, string>; workspaces?: unknown };
+  const workspaces = !!pkg.workspaces;
+  // Solo partes que existen: una ruta que no existe (p. ej. apps/web en un proyecto adoptado
+  // con otra estructura) generaría scripts que fallan al ejecutar.
+  const real = cfg.parts.filter((p) => existsSync(join(root, p.path, 'package.json')));
+  if (!real.length) {
+    const paths = [...new Set(cfg.parts.map((p) => p.path))].join(', ');
+    throw new ArchitectureError(`La arquitectura apunta a carpetas que no existen en este proyecto (${paths}). Revísala en «Arquitectura» o elige la app a ejecutar en «Ejecutar».`);
+  }
+  const want = runScripts(real, workspaces);
   const added: string[] = [];
   pkg.scripts ??= {};
+  // Un script que apunta a una carpeta que no existe (lo generó una arquitectura anterior
+  // equivocada, p. ej. «npm run start -w apps/web») se renueva; los demás no se tocan.
+  const stale = (cmd: string) => [...cmd.matchAll(/(?:-w|--prefix)\s+([\w./@-]+)/g)].some((m) => !existsSync(join(root, m[1]!, 'package.json')));
   for (const [k, v] of Object.entries(want)) {
-    if (pkg.scripts[k]) continue;
+    if (pkg.scripts[k] && !stale(pkg.scripts[k]!)) continue;
     pkg.scripts[k] = v;
     added.push(k);
   }
   if (added.length) writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
   const files: string[] = [];
-  const web = cfg.parts.find((p) => p.kind === 'angular');
-  const api = cfg.parts.find((p) => p.kind === 'nestjs');
+  const web = real.find((p) => p.kind === 'angular');
+  const api = real.find((p) => p.kind === 'nestjs');
   if (web && api) {
     const main = read(root, `${api.path}/src/main.ts`);
     const hasPrefix = /setGlobalPrefix\(\s*['"`]\/?api['"`]/.test(main);
-    const webs = webPorts(cfg.parts).map((w) => ({ path: w.part.path, port: w.port, tag: w.tag }));
-    for (const [rel, content] of Object.entries(runFiles(webs, api.path, !hasPrefix))) {
+    const webs = webPorts(real).map((w) => ({ path: w.part.path, port: w.port, tag: w.tag }));
+    for (const [rel, content] of Object.entries(runFiles(webs, api.path, !hasPrefix, workspaces))) {
       const f = join(root, rel);
       // El lanzador lo genera Guardian: si es suyo y quedó desactualizado, se renueva.
       const ours = rel === 'scripts/dev.mjs' && existsSync(f) && /Guardian lo usa en «Ejecutar»/.test(read(root, rel));
@@ -1172,7 +1199,8 @@ export function refreshRunLauncher(root: string): boolean {
   const hasPrefix = /setGlobalPrefix\(\s*['"`]\/?api['"`]/.test(read(root, `${api.path}/src/main.ts`));
   const webs = webPorts(cfg.parts).map((w) => ({ path: w.part.path, port: w.port, tag: w.tag }));
   if (!webs.length) return false;
-  const want = runFiles(webs, api.path, !hasPrefix)[rel]!;
+  const ws = !!(JSON.parse(read(root, 'package.json') || '{}') as { workspaces?: unknown }).workspaces;
+  const want = runFiles(webs, api.path, !hasPrefix, ws)[rel]!;
   if (want === current) return false;
   writeFileSync(f, want);
   new AuditLog(auditFile(root)).append('project.run-setup', 'run-setup', { reason: 'Lanzador de Guardian actualizado (puertos fijos por parte)', scripts: [], files: [rel] });

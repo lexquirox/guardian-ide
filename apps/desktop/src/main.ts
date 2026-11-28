@@ -21,12 +21,13 @@ import { startCrashTrail, trail } from './crash-trail.js';
 import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deployTest, initDeploy } from './deploy.js';
 import { closeAllDb, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, initDbAdmin } from './db-admin.js';
 import { RemoteLink, type RemoteSettings } from './remote.js';
-import { audit as runAudit, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript } from './runner.js';
+import { audit as runAudit, createRunner, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript, type Runner, type RunState } from './runner.js';
+import { checkForUpdate, type UpdateInfo } from './updates.js';
 import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from './preview-shot.js';
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, ensureRunSetup, refreshRunLauncher, initProject, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, gitDiff, gitFileAt, gitLog, gitShow, gitStatus, gitTop, runGitCommand, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -203,6 +204,7 @@ async function chooseProject(win?: BrowserWindow): Promise<void> {
 
 function useProject(dir: string): void {
   stopScript();
+  stopApiRunners();
   killTerminals();
   const recent = [dir, ...(readSettings().recent ?? []).filter((p) => p !== dir)].slice(0, 8);
   writeSettings({ projectDir: dir, recent });
@@ -342,19 +344,38 @@ function projectRoot(): string {
   return root;
 }
 
-ipcMain.handle('run:scripts', async (e) => {
+/** Carpeta de la app elegida: solo una de las detectadas en el proyecto (nunca una ruta arbitraria). */
+function runAppDir(app: unknown): { dir: string; path: string; root: string } {
+  const root = projectRoot();
+  const r = resolveRunApp(root, typeof app === 'string' && app ? app : undefined);
+  if (!r) throw new Error(typeof app === 'string' && app ? `La app «${app}» ya no está en el proyecto.` : 'Este proyecto no tiene package.json.');
+  return { dir: r.dir, path: r.app.path, root };
+}
+
+/** Apps del proyecto (cada carpeta con package.json) y la que conviene ejecutar por defecto. */
+ipcMain.handle('run:apps', async (e) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  return listScripts(projectRoot());
+  const root = projectRoot();
+  const apps = findRunApps(root);
+  return { apps, default: defaultRunApp(apps, root)?.path };
 });
 
-ipcMain.handle('run:start', async (e, name: unknown, port: unknown) => {
+ipcMain.handle('run:scripts', async (e, app: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return listScripts(runAppDir(app).dir);
+});
+
+ipcMain.handle('run:start', async (e, name: unknown, port: unknown, app: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   if (typeof name !== 'string') throw new Error('Script inválido.');
-  const root = projectRoot();
-  try {
-    refreshRunLauncher(root);
-  } catch {
-    /* sin arquitectura o sin permisos: se ejecuta tal cual */
+  const { dir, path, root: top } = runAppDir(app);
+  const root = dir;
+  if (path === '.') {
+    try {
+      refreshRunLauncher(top);
+    } catch {
+      /* sin arquitectura o sin permisos: se ejecuta tal cual */
+    }
   }
   const cmd = listScripts(root).find((x) => x.name === name)?.command;
   // Ejecutar la aplicación SIEMPRE pide permiso, cada vez.
@@ -365,9 +386,9 @@ ipcMain.handle('run:start', async (e, name: unknown, port: unknown) => {
     warnings: ['Arranca un proceso en tu equipo que puede leer y escribir archivos del proyecto y abrir un puerto local.'],
     okLabel: 'Ejecutar la aplicación',
   });
-  runAudit(root, 'run.permission', { command: `npm run ${name}`, issue: 'start', granted });
+  runAudit(top, 'run.permission', { command: `npm run ${name}`, app: path, issue: 'start', granted });
   if (!granted) return { ...runSnapshot(), log: [...runSnapshot().log, `Permiso denegado: npm run ${name}`] };
-  return startScript(root, name, { port: typeof port === 'number' ? port : undefined });
+  return startScript(root, name, { port: typeof port === 'number' ? port : undefined, top, app: path });
 });
 
 /**
@@ -377,17 +398,17 @@ ipcMain.handle('run:start', async (e, name: unknown, port: unknown) => {
  */
 ipcMain.handle('run:fix', async (e, issueId: unknown, index: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  const root = projectRoot();
   const st = runSnapshot();
+  const { dir: root, path: appPath, root: top } = runAppDir(st.app);
   const issue = st.issues.find((i) => i.id === issueId);
   const fix = issue?.fixes[typeof index === 'number' ? index : -1];
   if (!issue || !fix) throw new Error('Esa solución ya no aplica.');
   if (fix.kind === 'port') {
     if (!st.script || !fix.port) throw new Error('Falta el script.');
     const ok = await askPermission(e, { message: `¿Ejecutar la aplicación en el puerto ${fix.port}?`, command: `npm run ${st.script} (puerto ${fix.port})`, cwd: root, warnings: [], okLabel: 'Ejecutar la aplicación' });
-    runAudit(root, 'run.permission', { command: `npm run ${st.script}`, issue: issue.id, port: fix.port, granted: ok });
+    runAudit(top, 'run.permission', { command: `npm run ${st.script}`, app: appPath, issue: issue.id, port: fix.port, granted: ok });
     if (!ok) return st;
-    return startScript(root, st.script, { port: fix.port });
+    return startScript(root, st.script, { port: fix.port, top, app: appPath });
   }
   if (fix.kind !== 'install' && fix.kind !== 'install-package') throw new Error('Esta solución se aplica desde la interfaz.');
   const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
@@ -400,10 +421,220 @@ ipcMain.handle('run:fix', async (e, issueId: unknown, index: unknown) => {
     detail: `Comando: ${fix.command}\nCarpeta: ${root}\n\nMotivo: ${issue.title}.\nDescarga paquetes de npm y modifica node_modules y package-lock.json. Queda registrado en la auditoría.${st.script ? `\n\nAl terminar se volverá a ejecutar "npm run ${st.script}".` : ''}`,
   });
   const granted = answer.response === 0;
-  runAudit(root, 'run.permission', { command: fix.command, issue: issue.id, granted });
+  runAudit(top, 'run.permission', { command: fix.command, app: appPath, issue: issue.id, granted });
   if (!granted) return { ...st, log: [...st.log, `Permiso denegado: ${fix.command}`] };
   const script = st.script;
-  return runFix(root, fix, script ? () => startScript(root, script) : undefined);
+  return runFix(root, fix, script ? () => startScript(root, script, { top, app: appPath }) : undefined, { top, app: appPath });
+});
+
+// ── API vinculada: la API del app vive en otra carpeta y corre como un proceso propio ──
+// El app y su API son dos procesos independientes (cada uno se inicia, detiene y
+// diagnostica por separado) que forman un mismo producto. La carpeta la eliges tú con el
+// diálogo del sistema; solo se ejecutan scripts de su package.json y siempre con permiso.
+const apiRunners = new Map<string, Runner>();
+
+function apiRunner(id: string): Runner {
+  let r = apiRunners.get(id);
+  if (!r) {
+    r = createRunner();
+    r.onUpdate((state) => {
+      for (const w of BrowserWindow.getAllWindows()) w.webContents.send('api:update', { id, state });
+    });
+    apiRunners.set(id, r);
+  }
+  return r;
+}
+
+function stopApiRunners(): void {
+  for (const r of apiRunners.values()) r.stopScript();
+  apiRunners.clear();
+}
+
+/** Vínculo de carpeta guardado en .guardian/api.yaml (nunca una ruta que mande la UI). */
+function linkedApi(id: unknown): { id: string; name: string; dir: string; root: string; script?: string } {
+  const root = projectRoot();
+  const link = readApiLinks(root).find((l) => l.id === id);
+  if (!link || link.kind !== 'folder') throw new Error('Esa API no es una carpeta conectada.');
+  const dir = apiLinkDir(root, link);
+  if (!existsSync(join(dir, 'package.json'))) throw new Error(`La carpeta de «${link.name}» ya no existe o no tiene package.json.`);
+  return { id: link.id, name: link.name, dir, root, script: link.script };
+}
+
+ipcMain.handle('api:pickFolder', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const root = projectRoot();
+  const win = BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow();
+  const r = await dialog.showOpenDialog(win!, { title: 'Carpeta de la API que usa este app', buttonLabel: 'Conectar esta API', defaultPath: dirname(root), properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  try {
+    return { canceled: false, link: addApiLink(root, { kind: 'folder', path: r.filePaths[0] }) };
+  } catch (err) {
+    if (err instanceof ApiLinkError) throw new Error(err.message);
+    throw err;
+  }
+});
+
+/** APIs de carpeta conectadas (para Ejecutar): sin analizar el código ni consultar URLs. */
+ipcMain.handle('api:links', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const root = projectRoot();
+  return readApiLinks(root)
+    .filter((l) => l.kind === 'folder')
+    .map((l) => {
+      const dir = apiLinkDir(root, l);
+      const ok = existsSync(join(dir, 'package.json'));
+      return { id: l.id, name: l.name, path: l.path, script: l.script, scripts: ok ? listScripts(dir).map((x) => x.name) : [], available: ok };
+    });
+});
+
+ipcMain.handle('api:status', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const out: Record<string, RunState> = {};
+  for (const [id, r] of apiRunners) out[id] = r.snapshot();
+  return out;
+});
+
+ipcMain.handle('api:scripts', async (e, id: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return listScripts(linkedApi(id).dir);
+});
+
+ipcMain.handle('api:start', async (e, id: unknown, script: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const l = linkedApi(id);
+  const name = typeof script === 'string' && script ? script : l.script;
+  if (!name) throw new Error('Elige el script con el que se levanta la API.');
+  const cmd = listScripts(l.dir).find((x) => x.name === name)?.command;
+  if (!cmd) throw new Error(`El script «${name}» no existe en ${l.name}.`);
+  const granted = await askPermission(e, {
+    message: `¿Ejecutar la API «${l.name}» con "npm run ${name}"?`,
+    command: `npm run ${name}  →  ${cmd}`,
+    cwd: l.dir,
+    warnings: ['La API está fuera del proyecto abierto: corre como un proceso aparte que puede leer y escribir su carpeta y abrir un puerto local.'],
+    okLabel: 'Ejecutar la API',
+  });
+  runAudit(l.root, 'run.permission', { command: `npm run ${name}`, app: `api:${l.id}`, issue: 'start', granted });
+  const r = apiRunner(l.id);
+  if (!granted) return { ...r.snapshot(), log: [...r.snapshot().log, `Permiso denegado: npm run ${name}`] };
+  if (name !== l.script) {
+    try {
+      setApiLinkScript(l.root, l.id, name);
+    } catch {
+      /* se recuerda la próxima vez */
+    }
+  }
+  return r.startScript(l.dir, name, { top: l.dir, app: l.name, auditRoot: l.root });
+});
+
+ipcMain.handle('api:stop', async (e, id: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const r = apiRunners.get(String(id));
+  return r ? r.stopScript() : { running: false, log: [], issues: [] };
+});
+
+/** Solo «Instalar dependencias» del diagnóstico de la API, con tu permiso. */
+ipcMain.handle('api:fix', async (e, id: unknown, issueId: unknown, index: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const l = linkedApi(id);
+  const r = apiRunner(l.id);
+  const st = r.snapshot();
+  const issue = st.issues.find((i) => i.id === issueId);
+  const fix = issue?.fixes[typeof index === 'number' ? index : -1];
+  if (!issue || !fix) throw new Error('Esa solución ya no aplica.');
+  if (fix.kind !== 'install' && fix.kind !== 'install-package') throw new Error('Esta solución se aplica desde la carpeta de la API.');
+  const granted = await askPermission(e, { message: `¿Instalar las dependencias de la API «${l.name}»?`, command: fix.command ?? 'npm install', cwd: l.dir, warnings: ['Descarga paquetes de npm y modifica node_modules y package-lock.json de la API.'], okLabel: 'Instalar' });
+  runAudit(l.root, 'run.permission', { command: fix.command, app: `api:${l.id}`, issue: issue.id, granted });
+  if (!granted) return { ...st, log: [...st.log, `Permiso denegado: ${fix.command}`] };
+  const script = st.script;
+  return r.runFix(l.dir, fix, script ? () => r.startScript(l.dir, script, { top: l.dir, app: l.name, auditRoot: l.root }) : undefined, { top: l.dir, app: l.name });
+});
+
+// ── Git (como el panel de Git de WebStorm) ───────────────────────────────
+// Leer (estado, historial, diffs) no cambia nada. Las acciones (commit, push, pull,
+// conectar GitHub) muestran el comando exacto y piden tu permiso cada vez.
+
+/** Raíz del repositorio del proyecto abierto (las rutas de git son relativas a ella). */
+function gitRoot(): { top: string; prefix: string; root: string } {
+  const root = projectRoot();
+  const t = gitTop(root);
+  return t ? { ...t, root } : { top: root, prefix: '', root };
+}
+
+ipcMain.handle('git:status', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const { top, prefix } = gitRoot();
+  return { ...gitStatus(top), prefix };
+});
+
+ipcMain.handle('git:log', async (e, opts: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const o = (opts ?? {}) as { limit?: unknown; skip?: unknown; path?: unknown; search?: unknown };
+  return gitLog(gitRoot().top, {
+    limit: typeof o.limit === 'number' ? o.limit : undefined,
+    skip: typeof o.skip === 'number' ? o.skip : undefined,
+    path: typeof o.path === 'string' && o.path ? o.path : undefined,
+    search: typeof o.search === 'string' && o.search ? o.search : undefined,
+  });
+});
+
+ipcMain.handle('git:show', async (e, hash: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return gitShow(gitRoot().top, String(hash));
+});
+
+ipcMain.handle('git:diff', async (e, opts: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const o = (opts ?? {}) as { path?: unknown; hash?: unknown; staged?: unknown; untracked?: unknown; context?: unknown };
+  return gitDiff(gitRoot().top, {
+    path: String(o.path ?? ''),
+    hash: typeof o.hash === 'string' && o.hash ? o.hash : undefined,
+    staged: o.staged === true,
+    untracked: o.untracked === true,
+    context: typeof o.context === 'number' ? o.context : undefined,
+  });
+});
+
+ipcMain.handle('git:fileAt', async (e, hash: unknown, path: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return gitFileAt(gitRoot().top, String(hash), String(path));
+});
+
+ipcMain.handle('git:action', async (e, action: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const a = (action ?? {}) as Record<string, unknown>;
+  const kind = a['kind'];
+  let act: GitAction;
+  if (kind === 'commit') act = { kind, message: String(a['message'] ?? ''), files: Array.isArray(a['files']) ? (a['files'] as unknown[]).map(String) : [], push: a['push'] === true };
+  else if (kind === 'remote') act = { kind, url: String(a['url'] ?? '') };
+  else if (kind === 'push' || kind === 'pull' || kind === 'fetch' || kind === 'init') act = { kind };
+  else throw new Error('Acción de git no permitida.');
+  const { top, root } = gitRoot();
+  const st = gitStatus(top);
+  if (act.kind !== 'init' && !st.repo) throw new Error('Este proyecto todavía no es un repositorio de git.');
+  let cmds: string[][];
+  try {
+    cmds = gitActionCommands(act, st);
+  } catch (err) {
+    throw new Error((err as Error).message);
+  }
+  const shown = cmds.map((c) => `git ${c.map((x) => (/[\s"']/.test(x) ? JSON.stringify(x) : x)).join(' ')}`);
+  const labels = { commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir a GitHub', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio' } as const;
+  const granted = await askPermission(e, {
+    message: `¿${labels[act.kind]}?`,
+    command: shown.join('\n'),
+    cwd: top,
+    warnings: act.kind === 'push' || (act.kind === 'commit' && act.push) ? ['Sube tus commits al repositorio remoto: quedarán visibles para quien tenga acceso a él.'] : [],
+    okLabel: labels[act.kind],
+  });
+  new AuditLog(auditFile(root)).append('git.action', 'git', { action: act.kind, commands: shown, granted });
+  if (!granted) return { ok: false, output: 'Permiso denegado.', status: { ...st, prefix: gitRoot().prefix } };
+  const output: string[] = [];
+  try {
+    for (const c of cmds) output.push(runGitCommand(top, c));
+  } catch (err) {
+    return { ok: false, output: [...output, (err as Error).message].filter(Boolean).join('\n'), status: { ...gitStatus(top), prefix: gitRoot().prefix } };
+  }
+  return { ok: true, output: output.filter(Boolean).join('\n'), status: { ...gitStatus(top), prefix: gitRoot().prefix } };
 });
 
 // ── Terminal de Guardian ────────────────────────────────────────────────
@@ -534,6 +765,7 @@ ipcMain.handle('run:status', async (e) => {
 
 app.on('before-quit', () => {
   stopScript();
+  stopApiRunners();
   killTerminals();
 });
 
@@ -600,9 +832,10 @@ ipcMain.handle('preview:open', async (e, rawUrl: unknown, mode: unknown) => {
   openPreviewWindow(url, m);
 });
 
-ipcMain.handle('editor:detach', async (e) => {
+ipcMain.handle('window:detach', async (e, page: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  openEditorWindow();
+  if (page !== 'archivos' && page !== 'ejecutar' && page !== 'git' && page !== 'conversacion') throw new Error('Pantalla no permitida.');
+  openDetachedWindow(page);
 });
 
 ipcMain.handle('secrets:set', async (e, name: unknown, value: unknown) => {
@@ -896,27 +1129,31 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
-/** El editor desacoplado: una sola ventana; si ya existe, se trae al frente. */
-let editorWindow: BrowserWindow | null = null;
-function openEditorWindow(): void {
-  if (editorWindow && !editorWindow.isDestroyed()) {
-    if (editorWindow.isMinimized()) editorWindow.restore();
-    editorWindow.focus();
+/** Pantallas desacopladas (editor, ejecución, git): una ventana por pantalla; si existe, se trae al frente. */
+const DETACHED_TITLES = { archivos: 'Editor · Guardian', ejecutar: 'Ejecutar · Guardian', git: 'Git · Guardian', conversacion: 'Chat · Guardian' } as const;
+const detachedWindows = new Map<keyof typeof DETACHED_TITLES, BrowserWindow>();
+function openDetachedWindow(page: keyof typeof DETACHED_TITLES): void {
+  const existing = detachedWindows.get(page);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
     return;
   }
-  editorWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 720,
+  const win = new BrowserWindow({
+    // El chat es una columna: ventana estrecha y alta; el resto, amplias.
+    width: page === 'conversacion' ? 560 : 1440,
+    height: page === 'conversacion' ? 860 : 900,
+    minWidth: page === 'conversacion' ? 380 : 720,
     minHeight: 480,
-    title: 'Editor · Guardian',
+    title: DETACHED_TITLES[page],
     backgroundColor: '#0B0D14',
     show: false,
     webPreferences: secureWebPreferences,
   });
-  editorWindow.once('ready-to-show', () => editorWindow?.show());
-  editorWindow.on('closed', () => (editorWindow = null));
-  void editorWindow.loadURL(`${APP_ORIGIN}/archivos?ventana=1`);
+  detachedWindows.set(page, win);
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => detachedWindows.delete(page));
+  void win.loadURL(`${APP_ORIGIN}/${page}?ventana=1`);
 }
 
 /** Pantalla emergente con la vista previa web/móvil del proyecto en desarrollo. */
@@ -962,6 +1199,35 @@ function buildMenu(): void {
     ]),
   );
 }
+
+// ── Versión nueva: se consulta la página oficial (o GitHub) al abrir y cada 6 horas ──
+let updateInfo: UpdateInfo | undefined;
+let updateCheck: Promise<UpdateInfo> | undefined;
+const UPDATE_EVERY_MS = 6 * 3_600_000;
+
+function refreshUpdate(): Promise<UpdateInfo> {
+  updateCheck ??= checkForUpdate(app.getVersion())
+    .then((info) => {
+      // Un fallo de red no borra una versión nueva ya encontrada.
+      updateInfo = info.error && updateInfo?.available ? { ...updateInfo, checkedAt: info.checkedAt } : info;
+      for (const w of BrowserWindow.getAllWindows()) w.webContents.send('app:update', updateInfo);
+      return updateInfo;
+    })
+    .finally(() => {
+      updateCheck = undefined;
+    });
+  return updateCheck;
+}
+
+ipcMain.handle('app:update', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return updateInfo ?? refreshUpdate();
+});
+
+ipcMain.handle('app:checkUpdate', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  return refreshUpdate();
+});
 
 // ── Endurecimiento global ────────────────────────────────────────────────
 app.on('web-contents-created', (_e, contents) => {
@@ -1017,6 +1283,8 @@ void app.whenReady().then(() => {
   // No se reabre el último proyecto en silencio: la bienvenida muestra los proyectos
   // abiertos recientemente y tú eliges con cuál trabajar.
   createMainWindow();
+  setTimeout(() => void refreshUpdate(), 10_000);
+  setInterval(() => void refreshUpdate(), UPDATE_EVERY_MS).unref?.();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

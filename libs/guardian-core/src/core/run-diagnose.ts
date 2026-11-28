@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { depInstalledUp } from './run-apps.js';
 
 /**
  * Diagnóstico de ejecución: cuando el proyecto no arranca o la vista previa no
@@ -291,7 +292,11 @@ export function permissionTerminalFix(line: string): RunFix {
  * Dependencias declaradas en package.json (raíz y workspaces) que no están en node_modules.
  * npm instala los workspaces en el node_modules de la raíz; si falta alguna, «npm install» la trae.
  */
-export function missingDependencies(root: string, max = 40): string[] {
+/**
+ * Dependencias declaradas que no están instaladas. `stop`: raíz del proyecto; se buscan
+ * también en los node_modules de las carpetas superiores (workspaces que elevan paquetes).
+ */
+export function missingDependencies(root: string, max = 40, stop: string = root): string[] {
   const read = (file: string): { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; workspaces?: string[] | { packages?: string[] } } | undefined => {
     try {
       return JSON.parse(readFileSync(file, 'utf8')) as never;
@@ -309,7 +314,7 @@ export function missingDependencies(root: string, max = 40): string[] {
     if (!pkg) continue;
     for (const name of Object.keys({ ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) })) {
       if (!PKG_NAME.test(name)) continue;
-      const here = existsSync(join(root, 'node_modules', name)) || existsSync(join(root, d, 'node_modules', name));
+      const here = existsSync(join(root, 'node_modules', name)) || existsSync(join(root, d, 'node_modules', name)) || depInstalledUp(join(root, d), stop, name);
       if (!here && !out.includes(name)) out.push(name);
       if (out.length >= max) return out;
     }
