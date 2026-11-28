@@ -28,7 +28,22 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
-      - run: npm run typecheck
+      - run: npm run build:libs
+      # Cada parte en su propio paso: si una falla, GitHub marca ESE paso y su log termina
+      # con la prueba que falló (con un solo «npm test» el fallo quedaba arriba, oculto).
+      - name: Pruebas · core
+        run: npm test -w @guardian/core
+      - name: Pruebas · db
+        if: ${{ !cancelled() }}
+        run: npm test -w @guardian/db
+      - name: Pruebas · server
+        if: ${{ !cancelled() }}
+        run: npm test -w @guardian/server
+      - name: Pruebas · relay
+        if: ${{ !cancelled() }}
+        run: npm test -w @guardian/relay
+      - name: Tipos
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
       # Activa cuando estén al día las traducciones (hoy faltan textos en en.json):
       # - run: npm run i18n:check
