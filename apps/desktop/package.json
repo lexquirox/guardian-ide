@@ -1,6 +1,6 @@
 {
   "name": "@guardian/desktop",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Guardian IDE para escritorio (macOS, Windows, Linux)",
   "license": "SEE LICENSE IN LICENSE",
