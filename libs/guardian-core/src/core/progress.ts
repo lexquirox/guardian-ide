@@ -408,7 +408,7 @@ export function updateProgressItem(project: GuardianProject, input: { id: string
     if ((input.status === 'accepted-risk' || input.status === 'discarded') && note.length < 10) throw new ProgressError('Explica el motivo (mínimo 10 caracteres).');
     const ctx: Ctx = { data, now, byId: new Map() };
     item.pinned = false;
-    setStatus(ctx, item, input.status, { kind: 'manual', note: note || `Marcado como ${input.status} por ti.` });
+    setStatus(ctx, item, input.status, { kind: 'manual', note: note || `Marcado como «${LABEL[input.status].toLowerCase()}» por ti.` });
     item.pinned = input.status === 'accepted-risk' || input.status === 'discarded';
     data.log.push({ at: now, kind: 'status', text: `${item.title} → ${input.status}${note ? ` (${note})` : ''}`, itemId: item.id });
   } else if (note) {

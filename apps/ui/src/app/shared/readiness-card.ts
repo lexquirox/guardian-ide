@@ -11,7 +11,7 @@ const STATE: Record<ReadinessDto['state'], { label: string; icon: string }> = {
   'esperando-ti': { label: 'Te espera', icon: 'inbox' },
   falta: { label: 'Faltan cosas', icon: 'alert' },
 };
-const STAGE: Record<ReadinessDto['stages'][number]['status'], string> = { hecho: 'Hecho', 'en-curso': 'En proceso', esperando: 'Te espera', pendiente: 'Pendiente' };
+const STAGE: Record<ReadinessDto['stages'][number]['status'], string> = { hecho: 'Hecho', 'en-curso': 'En proceso', esperando: 'Te espera', pendiente: 'Pendiente', 'sin-datos': 'Sin datos' };
 
 /** Texto de un error (sin el prefijo técnico del puente de Electron). */
 function message(e: unknown): string {
@@ -53,7 +53,7 @@ function message(e: unknown): string {
         <ol class="stages" aria-label="Etapas">
           @for (s of r.stages; track s.id; let i = $index) {
             <li class="stage" [class]="'stage stage--' + s.status">
-              <span class="stage__n">{{ s.status === 'hecho' ? '✓' : i + 1 }}</span>
+              <span class="stage__n">{{ s.status === 'hecho' ? '✓' : s.status === 'sin-datos' ? '–' : i + 1 }}</span>
               <div>
                 <strong>{{ s.label }}</strong>
                 <span class="muted small">{{ stageLabel[s.status] }} · {{ s.detail }}</span>

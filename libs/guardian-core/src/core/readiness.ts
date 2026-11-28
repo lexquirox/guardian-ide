@@ -16,7 +16,7 @@ import type { GuardianProject } from './types.js';
 
 export type ReadinessState = 'lista' | 'en-curso' | 'esperando-ti' | 'falta';
 export type StageId = 'correcciones' | 'pruebas' | 'produccion';
-export type StageStatus = 'hecho' | 'en-curso' | 'esperando' | 'pendiente';
+export type StageStatus = 'hecho' | 'en-curso' | 'esperando' | 'pendiente' | 'sin-datos';
 
 export interface ReadinessItem {
   id: string;
@@ -56,6 +56,11 @@ export interface Readiness {
 }
 
 const OPEN = ['pending', 'in-progress', 'blocked'];
+
+/** «1 cosa» / «3 cosas». */
+function n(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 const STALE_MS = 24 * 3_600_000;
 
 function stageOf(i: ProgressItem): StageId {
@@ -137,17 +142,19 @@ export function projectReadiness(project: GuardianProject, opts: { progress?: Pr
     const items = relevant.filter((i) => stageOf(i) === id);
     const openItems = items.filter((i) => OPEN.includes(i.status));
     const done = items.length - openItems.length;
-    let status: StageStatus = 'hecho';
+    let status: StageStatus = items.length ? 'hecho' : 'sin-datos';
     if (openItems.length) {
       if (openItems.some((i) => waitingYou.some((w) => w.id === i.id) || chainFor(chains.filter((c) => c.status === 'paused'), i))) status = 'esperando';
       else if (openItems.some((i) => covered.has(i.id))) status = 'en-curso';
       else status = 'pendiente';
     }
     const detail = !items.length
-      ? 'Nada que revisar todavía.'
+      ? id === 'pruebas'
+        ? 'Aún no hay endpoints propios que probar.'
+        : 'Nada que revisar todavía.'
       : !openItems.length
         ? `Todo comprobado (${done}).`
-        : `Faltan ${openItems.length} de ${items.length}${openItems.some((i) => covered.has(i.id)) ? `; ${openItems.filter((i) => covered.has(i.id)).length} en una cadena` : ''}.`;
+        : `Faltan ${openItems.length} de ${items.length}${openItems.some((i) => covered.has(i.id)) ? `; ${n(openItems.filter((i) => covered.has(i.id)).length, 'en una cadena', 'en cadenas')}` : ''}.`;
     return { id, label: STAGE_LABEL[id], status, done, total: items.length, detail };
   });
 
@@ -167,16 +174,16 @@ export function projectReadiness(project: GuardianProject, opts: { progress?: Pr
     detail = stale ? 'Vuelve a comprobar el código para confirmarlo con el estado de hoy.' : 'Cada pendiente se cerró al re-escanear el código; puedes ir a Despliegue.';
   } else if (waitingYou.length) {
     state = 'esperando-ti';
-    headline = `Te esperan ${waitingYou.length} decisión(es) para seguir.`;
-    detail = `${waitingYou[0]!.title}. ${openCount ? `Después faltan ${openCount} cosa(s).` : ''}`.trim();
+    headline = waitingYou.length === 1 ? 'Te espera una decisión para seguir.' : `Te esperan ${n(waitingYou.length, 'decisión', 'decisiones')} para seguir.`;
+    detail = `${waitingYou[0]!.title}. ${openCount ? `Después ${openCount === 1 ? 'falta 1 cosa' : `faltan ${openCount} cosas`}.` : ''}`.trim();
   } else if (inProgress.length) {
     state = 'en-curso';
     const c = inProgress[0]!.chain!;
     headline = `En proceso: la automatización trabaja en «${c.step}» (${c.position} de «${c.title}»).`;
-    detail = missing.length ? `Además faltan ${missing.length} cosa(s) que ninguna cadena está trabajando.` : 'No tienes que hacer nada por ahora: Guardian avisará si necesita tu aprobación.';
+    detail = missing.length ? `Además ${missing.length === 1 ? 'falta 1 cosa que ninguna cadena está trabajando' : `faltan ${missing.length} cosas que ninguna cadena está trabajando`}.` : 'No tienes que hacer nada por ahora: Guardian avisará si necesita tu aprobación.';
   } else {
     state = 'falta';
-    headline = total ? `Faltan ${openCount} cosa(s) y ninguna se está trabajando.` : 'Todavía no hay diagnóstico del proyecto.';
+    headline = total ? `${openCount === 1 ? 'Falta 1 cosa y no' : `Faltan ${openCount} cosas y ninguna`} se está trabajando.` : 'Todavía no hay diagnóstico del proyecto.';
     detail = total ? 'Ábrelas en Progreso y pulsa «Continuar», o crea una cadena para que avance sola.' : 'Pulsa «Comprobar ahora» para revisar el código.';
   }
 

@@ -933,7 +933,7 @@ export interface ReadinessDto {
   headline: string;
   detail: string;
   percent: number;
-  stages: { id: 'correcciones' | 'pruebas' | 'produccion'; label: string; status: 'hecho' | 'en-curso' | 'esperando' | 'pendiente'; done: number; total: number; detail: string }[];
+  stages: { id: 'correcciones' | 'pruebas' | 'produccion'; label: string; status: 'hecho' | 'en-curso' | 'esperando' | 'pendiente' | 'sin-datos'; done: number; total: number; detail: string }[];
   waitingYou: ReadinessItemDto[];
   inProgress: ReadinessItemDto[];
   missing: ReadinessItemDto[];

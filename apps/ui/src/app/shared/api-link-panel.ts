@@ -30,10 +30,10 @@ function message(e: unknown): string {
             <h2 id="api-link-title"><app-icon name="globe" [size]="18" /> API que usa el app</h2>
             <p class="muted">
               @if (d.calls.length) {
-                El app <code>{{ d.app }}</code> hace {{ d.totals.calls }} llamadas a la API.
+                El app@if (d.app !== '.') { <code>{{ d.app }}</code> } hace {{ d.totals.calls }} llamadas a la API.
                 @if (d.sources.length) { {{ d.totals.ok }} tienen endpoint, <strong [class.warn]="d.totals.missing">{{ d.totals.missing }} no lo encuentran</strong>. }
               } @else {
-                No encontré llamadas HTTP en <code>{{ d.app }}</code> (HttpClient, fetch o axios).
+                No encontré llamadas HTTP en el app (HttpClient, fetch o axios).
               }
             </p>
           </div>
@@ -60,7 +60,7 @@ function message(e: unknown): string {
                   <code class="mono">{{ b.key }}</code>
                   <span class="mono value">{{ b.value }}</span>
                   <button type="button" class="link mono" (click)="openFile.emit(b.file + ':' + b.line)">{{ b.file }}:{{ b.line }}</button>
-                  @if (b.value.startsWith('http') && !linkedUrl(b.value)) {
+                  @if (b.value.startsWith('http') && !linkedUrl(b.value) && !(b.port && sourcePort(b.port))) {
                     <button type="button" class="ghost ghost--sm" [disabled]="busy()" (click)="addUrl(b.value)">Conectar esta URL</button>
                   }
                 </li>
@@ -311,6 +311,11 @@ export class ApiLinkPanel {
 
   protected linkedUrl(v: string): boolean {
     return !!this.data.value()?.links.some((l) => l.url && v.startsWith(l.url));
+  }
+
+  /** Ya hay una API conectada que escucha en ese puerto: no hace falta conectar la URL. */
+  protected sourcePort(port: number): boolean {
+    return !!this.data.value()?.sources.some((s) => s.port === port);
   }
 
   protected portMatches(port: number): boolean {
