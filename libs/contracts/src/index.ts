@@ -564,7 +564,7 @@ export interface PipelineStatusDto {
   at: string;
   current?: { id: string; title: string; source: LaneSourceDto; startedAt: string; jobId?: string; stage?: TaskProgressDto['stage']; attempt?: number; of?: number; phase?: 'esperando' | 'pensando' | 'escribiendo'; chars?: number };
   queue: { id: string; title: string; source: LaneSourceDto; enqueuedAt: string; jobId?: string }[];
-  recent: { title: string; source: LaneSourceDto; finishedAt: string; result: 'pending_approval' | 'rejected_by_guardian' | 'error' | 'ok'; taskId?: string; jobId?: string }[];
+  recent: { title: string; source: LaneSourceDto; finishedAt: string; result: 'pending_approval' | 'rejected_by_guardian' | 'error' | 'ok'; taskId?: string; jobId?: string; /** Qué pasó después con la propuesta (aprobada, aplicada, rechazada…). */ decided?: 'approved' | 'applied' | 'rejected' | 'rolled-back' }[];
   automations: { id: string; title: string; status: ChainDto['status']; done: number; total: number; step?: { title: string; status: ChainStepStatusDto; note?: string }; nextCheckAt: string; reason?: string }[];
   proposals: { pending: number; approvedNotApplied: number };
   production?: { ready: boolean; score: number; passed: number; total: number; failing: { id: string; title: string; fix?: string }[]; checkedAt: string };
@@ -927,7 +927,7 @@ export interface AppUpdateDto {
   latest?: string;
   available: boolean;
   checkedAt?: string;
-  source?: 'pagina' | 'github';
+  source?: 'github' | 'github-main' | 'pagina';
   download?: { url: string; name: string; bytes?: number; sha256?: string; label: string };
   page: string;
   github: string;

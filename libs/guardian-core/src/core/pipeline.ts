@@ -15,7 +15,7 @@ import { componentsForTask, designPromptBlock, detectComponents, referencesFor }
 import { productionPromptBlock } from './production.js';
 import { compilePromptBlock } from './verify.js';
 import { languagePromptBlock } from './language.js';
-import { architecturePromptBlock, architectureContext, checkArchitecture, readArchitecture } from './architecture.js';
+import { architecturePromptBlock, architectureContext, checkArchitecture, checkImplicitArchitecture, implicitArchitecturePromptBlock, readArchitecture } from './architecture.js';
 import { applicableControls, mergeControls } from './controls.js';
 import { rulesForPaths } from './rules.js';
 import { redactSecrets } from './secrets.js';
@@ -197,6 +197,10 @@ export async function runTask(project: GuardianProject, provider: LlmProvider, t
   const architecture = readArchitecture(project.root);
   const archCtx = architecture ? architectureContext(project.root, architecture) : {};
   if (architecture) system += `\n\n${architecturePromptBlock(architecture, archCtx)}`;
+  else {
+    const implicit = implicitArchitecturePromptBlock(project.root);
+    if (implicit) system += `\n\n${implicit}`;
+  }
   const compileBlock = compilePromptBlock(project.root);
   if (compileBlock) system += `\n\n${compileBlock}`;
   const dbBlock = databaseBlockFor(project.root, ctx.task, ctx.files.map((f) => f.path));
@@ -375,6 +379,7 @@ export function validateProposalText(project: GuardianProject, raw: string, task
   const archCtx = opts.archCtx ?? (architecture ? architectureContext(project.root, architecture) : {});
   const check = checkProposal(raw, project.policy, project.rules, project.design, { existingTests, readFile: projectReader(project.root) });
   if (architecture && check.proposal) check.violations.push(...checkArchitecture(check.proposal.changes, architecture, archCtx));
+  else if (!architecture && check.proposal) check.violations.push(...checkImplicitArchitecture(project.root, check.proposal.changes));
   // Imports entre archivos: lo que la propuesta deja de exportar y otro archivo sigue usando.
   if (check.proposal) check.violations.push(...checkBrokenImports(project.root, check.proposal.changes), ...checkImportTargets(project.root, check.proposal.changes));
   const skill = opts.skillStep ?? !!resolveSkillStep(project.root, task);
@@ -491,6 +496,10 @@ export function taskBrief(project: GuardianProject, task: string, files: InputFi
   if (production) system += `\n\n${production}`;
   const architecture = readArchitecture(project.root);
   if (architecture) system += `\n\n${architecturePromptBlock(architecture, architectureContext(project.root, architecture))}`;
+  else {
+    const implicit = implicitArchitecturePromptBlock(project.root);
+    if (implicit) system += `\n\n${implicit}`;
+  }
   const compileBlock = compilePromptBlock(project.root);
   if (compileBlock) system += `\n\n${compileBlock}`;
   const dbBlock = databaseBlockFor(project.root, ctx.task, ctx.files.map((f) => f.path));
@@ -536,6 +545,30 @@ export function listPending(root: string): PendingRecord[] {
       return stale.length ? { ...r, stale } : r;
     })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * Estado actual de una propuesta (para no mostrar «lista para decidir» cuando ya se decidió).
+ * `undefined` si no existe.
+ */
+export function proposalState(root: string, taskId: string): 'pending' | 'approved' | 'applied' | 'rejected' | 'rolled-back' | undefined {
+  let file: string;
+  try {
+    file = pendingPath(root, taskId);
+  } catch {
+    return undefined;
+  }
+  if (!existsSync(file)) return undefined;
+  try {
+    const r = JSON.parse(readFileSync(file, 'utf8')) as PendingRecord;
+    if (r.rolledBackAt) return 'rolled-back';
+    if (r.applied) return 'applied';
+    if (r.status === 'approved') return 'approved';
+    if (r.status === 'rejected') return 'rejected';
+    return 'pending';
+  } catch {
+    return undefined;
+  }
 }
 
 /** ¿Se puede cancelar? Pendiente, o aprobada que no llegó a aplicarse (o que se deshizo). */

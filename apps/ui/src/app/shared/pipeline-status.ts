@@ -13,8 +13,9 @@ const STAGE: Record<TaskProgressDto['stage'], string> = {
   done: 'Cerrando',
 };
 const SOURCE: Record<string, string> = { tarea: 'Tarea', automatizacion: 'Automatización', directa: 'Adecuación' };
+const DECIDED: Record<string, string> = { approved: 'Aprobada · falta aplicarla', applied: 'Aprobada y aplicada', rejected: 'La rechazaste', 'rolled-back': 'Aplicada y luego deshecha' };
 const STEP: Record<string, string> = {
-  waiting: 'esperando el paso anterior', running: 'la IA lo prepara', proposed: 'propuesta para decidir', approved: 'aprobado, falta aplicar',
+  waiting: 'en espera', running: 'la IA lo prepara', proposed: 'propuesta para decidir', approved: 'aprobado, falta aplicar',
   applied: 'aplicado, verificando', done: 'hecho', blocked: 'bloqueado', rejected: 'rechazado', skipped: 'omitido',
 };
 
@@ -105,7 +106,10 @@ const STEP: Record<string, string> = {
                     <span class="muted">{{ a.done }}/{{ a.total }}{{ a.status === 'paused' ? ' · en pausa' : '' }}</span>
                   </div>
                   <span class="meter"><span [style.width.%]="a.total ? (a.done / a.total) * 100 : 0"></span></span>
-                  @if (a.step) { <span class="muted">Paso actual: {{ a.step.title }} — {{ step(a.step.status) }}</span> }
+                  @if (a.step) {
+                    <span class="muted">Paso actual: {{ a.step.title }} — {{ step(a.step.status) }}</span>
+                    @if (a.step.note && a.status !== 'paused') { <span class="muted">{{ a.step.note }}</span> }
+                  }
                   @if (a.status === 'paused' && a.reason) { <span class="warn">{{ a.reason }}</span> }
                 </div>
               }
@@ -118,14 +122,14 @@ const STEP: Record<string, string> = {
               <h4>Hecho hace poco</h4>
               @for (r of st.recent.slice(0, 4); track $index) {
                 <div class="row">
-                  <span class="mark" [class.mark--ok]="r.result === 'pending_approval' || r.result === 'ok'" [class.mark--bad]="r.result === 'rejected_by_guardian' || r.result === 'error'">
+                  <span class="mark" [class.mark--ok]="(r.result === 'pending_approval' && r.decided !== 'rejected' && r.decided !== 'rolled-back') || r.result === 'ok'" [class.mark--bad]="r.result === 'rejected_by_guardian' || r.result === 'error'">
                     {{ r.result === 'pending_approval' || r.result === 'ok' ? '✓' : '✕' }}
                   </span>
                   <div class="row__text">
                     <span class="ellipsis">{{ r.title }}</span>
-                    <span class="muted">{{ result(r.result) }}</span>
+                    <span class="muted">{{ result(r.result, r.decided) }}</span>
                   </div>
-                  @if (r.result === 'pending_approval' && r.taskId) { <a class="go" [routerLink]="['/propuestas', r.taskId]">Revisar</a> }
+                  @if (r.result === 'pending_approval' && !r.decided && r.taskId) { <a class="go" [routerLink]="['/propuestas', r.taskId]">Revisar</a> }
                 </div>
               }
             </section>
@@ -252,7 +256,8 @@ export class PipelineStatus {
   protected step(s: string): string {
     return STEP[s] ?? s;
   }
-  protected result(r: string): string {
+  protected result(r: string, decided?: string): string {
+    if (r === 'pending_approval' && decided) return DECIDED[decided] ?? 'Propuesta decidida';
     return r === 'pending_approval' ? 'Propuesta lista para decidir' : r === 'rejected_by_guardian' ? 'Guardian la rechazó' : r === 'error' ? 'Se detuvo' : 'Terminó';
   }
   protected since(at: string): string {

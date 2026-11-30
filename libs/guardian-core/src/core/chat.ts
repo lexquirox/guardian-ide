@@ -11,7 +11,7 @@ import { blockTarget, chatCodeBlocks, contentFromBlock } from './chat-apply.js';
 import { progressBlock } from './progress.js';
 import { laneStatus } from './ai-lane.js';
 import { listChains } from './automation.js';
-import { architectureContext, architecturePromptBlock, readArchitecture } from './architecture.js';
+import { architectureContext, architecturePromptBlock, implicitArchitecturePromptBlock, readArchitecture } from './architecture.js';
 import { projectSnapshot, snapshotBlock, snapshotHash } from './snapshot.js';
 import { findFiles, referencedFiles, resolveProjectPath, searchProject } from './workspace.js';
 import { auditFile } from './config.js';
@@ -321,7 +321,7 @@ export async function sendChat(project: GuardianProject, provider: LlmProvider, 
     snapshotBlock(projectSnapshot(project)) +
     (progress ? `\n\n${progress}` : '') +
     (running ? `\n\n${running}` : '') +
-    (arch ? `\n\n${architecturePromptBlock(arch, architectureContext(project.root, arch))}` : '\n\n## Arquitectura\nEste proyecto no tiene arquitectura definida. Si la persona pide crear o reorganizar código, recomienda definirla en Guardian → Arquitectura.');
+    (arch ? `\n\n${architecturePromptBlock(arch, architectureContext(project.root, arch))}` : `\n\n${implicitArchitecturePromptBlock(project.root) ?? '## Arquitectura'}\n` + 'Este proyecto no tiene arquitectura definida. Si la persona pide crear o reorganizar código, recomienda definirla en Guardian → Arquitectura.');
   const factsHash = snapshotHash(facts);
   const factsChanged = session.snapshotHash !== factsHash;
 

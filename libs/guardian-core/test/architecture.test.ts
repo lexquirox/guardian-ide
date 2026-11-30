@@ -8,6 +8,8 @@ import {
   architecturePromptBlock,
   architectureStatus,
   checkArchitecture,
+  checkImplicitArchitecture,
+  implicitArchitecturePromptBlock,
   createApp,
   creationPlan,
   hardeningSteps,
@@ -278,4 +280,27 @@ test('código de servidor en la web y archivos fuera de las partes: se rechazan 
   // Docs y scripts sí pueden ir fuera; y con la arquitectura desactualizada no se bloquea.
   assert.ok(!checkArchitecture([{ file: 'scripts/seed.ts', action: 'create', content: '' }], cfg, { missingParts: [] }).some((x) => x.code === 'arquitectura:fuera-de-partes'));
   assert.ok(!checkArchitecture([{ file: 'src/auth/auth.service.ts', action: 'create', content: '' }], cfg, { missingParts: ['escuela/app'] }).some((x) => x.code === 'arquitectura:fuera-de-partes'));
+});
+
+test('sin arquitectura: una API NestJS sola rechaza pantallas de Angular y avisa del proyecto padre', () => {
+  const mono = tmp();
+  mkdirSync(join(mono, '.guardian'), { recursive: true });
+  writeFileSync(join(mono, '.guardian', 'architecture.yaml'), 'blueprint: web-api\nmode: existente\nparts: []\n');
+  const api = join(mono, 'module-api');
+  mkdirSync(api, { recursive: true });
+  writeFileSync(join(api, 'package.json'), JSON.stringify({ dependencies: { '@nestjs/core': '11.0.0' } }));
+  const v = checkImplicitArchitecture(api, [
+    { file: 'web/src/app/cuenta/eliminar-cuenta.component.ts', action: 'create', content: "import { Component } from '@angular/core';\n" },
+    { file: 'src/modules/auth/auth.controller.ts', action: 'modify', content: "import { Controller } from '@nestjs/common';\n" },
+  ]);
+  assert.equal(v.length, 1);
+  assert.equal(v[0]!.code, 'arquitectura:implicita:codigo-de-web');
+  assert.match(v[0]!.message, /abre esa carpeta/);
+  assert.match(implicitArchitecturePromptBlock(api) ?? '', /SOLO una API NestJS/);
+
+  const web = tmp();
+  writeFileSync(join(web, 'package.json'), JSON.stringify({ dependencies: { '@angular/core': '21.0.0' } }));
+  const w = checkImplicitArchitecture(web, [{ file: 'src/app/x.ts', action: 'create', content: "import { Injectable } from '@nestjs/common';\n" }]);
+  assert.equal(w[0]?.code, 'arquitectura:implicita:codigo-de-servidor');
+  assert.deepEqual(checkImplicitArchitecture(tmp(), [{ file: 'a.component.ts', action: 'create', content: '' }]), []);
 });

@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { addProgressItem, createChain, getChain, loadProject, projectReadiness, sameStep, tickChain, updateProgressItem, type LlmProvider } from '../src/core/index.js';
+import { addProgressItem, createChain, getChain, linkChainProgress, linkedProgressId, loadProject, projectReadiness, sameStep, tickChain, updateProgressItem, type LlmProvider } from '../src/core/index.js';
 
 function project() {
   const dir = mkdtempSync(join(tmpdir(), 'guardian-sync-'));
@@ -99,4 +99,37 @@ test('el estado del proyecto dice qué se trabaja, qué te espera y qué falta, 
   assert.ok(r.missing.some((i) => i.title === 'Agregar recuperación de contraseña'));
   assert.notEqual(r.state, 'lista');
   assert.ok(r.stages.find((s) => s.id === 'correcciones')!.total >= 2);
+});
+
+test('una cadena que viene de un ítem del Progreso no termina hasta que el ítem pase', () => {
+  const steps = [
+    { id: 's0', title: 'Crear el servicio', task: 'Crear Turnstile.\n\n[progreso:prod:PROD-BOT-PROTECTION]', checks: [], status: 'done' as const, attempts: 1 },
+    { id: 's1', title: 'Aplicarlo', task: 'Aplicar el guard en auth.', checks: [], status: 'waiting' as const, attempts: 0 },
+  ];
+  assert.equal(linkChainProgress(steps), true);
+  assert.equal(steps[1]!.progressId, 'prod:PROD-BOT-PROTECTION');
+  assert.deepEqual(steps[1]!.checks, [{ kind: 'progress-done', id: 'prod:PROD-BOT-PROTECTION' }]);
+  assert.equal(linkChainProgress(steps), false, 'no se duplica');
+  assert.equal(linkedProgressId('sin marca'), undefined);
+});
+
+test('cadenas ya creadas: el último paso pasa a comprobar el ítem y se cierra sin IA si ya está resuelto', async () => {
+  const p = project();
+  const id = manualItem(p, 'Proteger el registro con captcha');
+  const chain = createChain(p, {
+    title: 'Captcha',
+    steps: [
+      { title: 'Crear el servicio de captcha', task: `Crear el servicio.\n\n[progreso:${id}]` },
+      { title: 'Aplicarlo en el registro', task: 'Aplicar el guard en el registro.' },
+    ],
+  });
+  const file = join(p.root, '.guardian', 'automation', `${chain.id}.json`);
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  saved.steps[0].status = 'done';
+  writeFileSync(file, JSON.stringify(saved));
+  updateProgressItem(p, { id, status: 'done' });
+  const r = await tickChain(p, noAi, chain.id);
+  assert.equal(r.aiCalled, false);
+  assert.equal(r.chain.steps[1]!.progressId, id);
+  assert.equal(r.chain.steps[1]!.status, 'done');
 });

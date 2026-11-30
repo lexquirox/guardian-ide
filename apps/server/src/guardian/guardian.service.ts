@@ -108,6 +108,7 @@ import {
   buildStrategicReport,
   decide,
   listPending,
+  proposalState,
   renderReportMarkdown,
   buildHistoryTimeline,
   rollbackProposal,
@@ -371,6 +372,11 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
     for (const r of lane.recent) {
       if (jobById.has(r.id) || !r.finishedAt) continue;
       recent.push({ title: r.title, source: r.source, finishedAt: r.finishedAt, result: r.outcome === 'error' ? 'error' : 'ok' });
+    }
+    for (const r of recent) {
+      if (r.result !== 'pending_approval' || !r.taskId) continue;
+      const state = proposalState(root, r.taskId);
+      if (state && state !== 'pending') r.decided = state;
     }
     recent.sort((a, b) => b.finishedAt.localeCompare(a.finishedAt));
 

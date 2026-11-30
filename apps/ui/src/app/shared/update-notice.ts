@@ -10,7 +10,7 @@ function message(e: unknown): string {
 
 /**
  * Aviso de versión nueva al pie del menú lateral (solo escritorio). Guardian consulta la
- * página oficial (o GitHub) al abrir y cada 6 horas. Al pulsarlo: el instalador para esta
+ * versión publicada en GitHub (lexquirox/guardian-ide) al abrir y cada 6 horas. Al pulsarlo: el instalador para esta
  * computadora, la página de descargas y las versiones en GitHub. Nada se instala solo.
  */
 @Component({
@@ -27,7 +27,7 @@ function message(e: unknown): string {
             @if (!compact()) { <span class="upd__text"><strong>Nueva versión {{ u.latest }}</strong><span>Tienes la {{ u.current }} · actualizar</span></span> }
           </button>
         } @else if (!compact()) {
-          <button #trigger type="button" class="ver" [disabled]="checking()" (click)="check()" [title]="u.error ?? 'Buscar una versión nueva'">
+          <button #trigger type="button" class="ver" [disabled]="checking()" (click)="check()" [title]="u.error ?? 'Buscar una versión nueva en GitHub'">
             Guardian {{ u.current }} · {{ checking() ? 'buscando…' : u.error ? 'no se pudo comprobar' : 'al día' }}
           </button>
         }
@@ -43,7 +43,7 @@ function message(e: unknown): string {
               @if (d.sha256) { <span class="muted mono" title="Huella SHA-256 del instalador">SHA-256 {{ d.sha256.slice(0, 16) }}…</span> }
             }
             <a class="btn-alt" [href]="u.page" target="_blank" rel="noopener"><app-icon name="globe" [size]="14" /> Página de descargas</a>
-            <a class="btn-alt" [href]="u.github" target="_blank" rel="noopener"><app-icon name="git" [size]="14" /> Versiones en GitHub</a>
+            <a class="btn-alt" [href]="u.github" target="_blank" rel="noopener"><app-icon name="git" [size]="14" /> {{ u.source === 'github-main' ? 'Código en GitHub' : 'Versiones en GitHub' }}</a>
             <p class="muted">Descarga el instalador, ciérrame y ábrelo: reemplaza Guardian y conserva tus proyectos, ajustes y llaves del Llavero.</p>
             <button type="button" class="link" [disabled]="checking()" (click)="check()">{{ checking() ? 'Buscando…' : 'Buscar de nuevo' }}</button>
             @if (error()) { <p class="err" role="alert">{{ error() }}</p> }

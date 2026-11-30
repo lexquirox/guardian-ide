@@ -8,7 +8,7 @@ import { runInLane } from './ai-lane.js';
 import { applyProposal } from './apply.js';
 import { cancelProposal, decide, isCancellable, pendingPath, runTask, type LlmProvider, type PendingRecord } from './pipeline.js';
 import { assessProject } from './assess.js';
-import { readProgress, syncProgress } from './progress.js';
+import { PROGRESS_MARK, readProgress, syncProgress } from './progress.js';
 import type { FollowUp, FollowUpCheck } from './proposal.js';
 import { worthRedispatch } from './cost-strategy.js';
 import { spentSince } from './usage.js';
@@ -329,6 +329,28 @@ function stepsFrom(followUps: FollowUp[], fromTaskId: string | undefined, start:
   return followUps.map((f, i) => ({ id: `s${start + i}`, title: f.title, task: f.task, checks: f.check ?? [], status: 'waiting', attempts: 0, fromTaskId }));
 }
 
+/** Ítem del Progreso que la tarea dice resolver (`[progreso:prod:ID]`), si lo trae. */
+export function linkedProgressId(task: string | undefined): string | undefined {
+  const id = task ? PROGRESS_MARK.exec(task)?.[1]?.trim() : undefined;
+  return id || undefined;
+}
+
+/**
+ * Si algún paso viene de un ítem del Progreso (p. ej. «Pase a producción: …»), la cadena no
+ * termina hasta que ese ítem pase: el ÚLTIMO paso pendiente lleva la comprobación. Así un
+ * primer paso parcial (crear el servicio) no cuenta como «resuelto» si falta aplicarlo.
+ * Devuelve true si cambió algo (sirve también para cadenas ya creadas).
+ */
+export function linkChainProgress(steps: ChainStep[]): boolean {
+  const id = steps.map((s) => s.progressId ?? linkedProgressId(s.task)).find(Boolean);
+  if (!id || steps.some((s) => s.progressId === id)) return false;
+  const last = [...steps].reverse().find((s) => s.status !== 'skipped');
+  if (!last || last.status === 'done') return false;
+  last.progressId = id;
+  if (!last.checks.some((c) => c.kind === 'progress-done' && c.id === id)) last.checks = [...last.checks, { kind: 'progress-done', id }];
+  return true;
+}
+
 function newChain(root: string, title: string, origin: Chain['origin'], steps: ChainStep[], everyMinutes: number): Chain {
   const now = new Date().toISOString();
   const priority = nextPriority(root);
@@ -346,6 +368,7 @@ export function createChainFromProposal(project: GuardianProject, taskId: string
   const c = cfg(project);
   const first: ChainStep = { id: 's0', title: firstLine(rec.task), task: rec.task, checks: [], status: 'proposed', taskId, attempts: 1, startedAt: rec.createdAt };
   const steps = [first, ...stepsFrom(followUps, taskId, 1)].slice(0, c.maxSteps);
+  linkChainProgress(steps);
   const chain = newChain(project.root, first.title, { kind: 'proposal', taskId }, steps, opts.everyMinutes ?? c.everyMinutes);
   save(project.root, chain);
   audit(project.root, 'automation.created', chain, { origin: taskId, steps: steps.map((s) => s.title) });
@@ -572,6 +595,9 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
       saveTick(root, chain, base);
       return { chain, aiCalled: false };
     }
+
+    // Cadenas creadas antes: si vienen de un ítem del Progreso, el último paso lo comprueba.
+    if (linkChainProgress(chain.steps)) log('El último paso ahora comprueba el ítem del Progreso: la cadena no termina hasta que pase.');
 
     // Avanza por los pasos ya completados.
     let step: ChainStep | undefined;

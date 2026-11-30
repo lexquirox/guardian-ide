@@ -1421,3 +1421,82 @@ export function architectureRules(): Record<PartKind, { label: string; layout?: 
 export function isEmptyDir(dir: string): boolean {
   return !existsSync(dir) || (statSync(dir).isDirectory() && readdirSync(dir).filter((f) => !['.DS_Store', '.git'].includes(f)).length === 0);
 }
+
+// ── Proyecto sin arquitectura definida: lo que se deduce del propio proyecto ──
+
+/** Carpeta superior con `.guardian/architecture.yaml` (p. ej. abriste solo la API de un monorepo). */
+export function parentWithArchitecture(root: string): string | undefined {
+  let dir = resolve(root);
+  for (let i = 0; i < 4; i++) {
+    const up = dirname(dir);
+    if (up === dir) return undefined;
+    dir = up;
+    if (existsSync(architectureFile(dir))) return dir;
+  }
+  return undefined;
+}
+
+/** Qué es el proyecto cuando no tiene arquitectura: solo API (NestJS) o solo web (Angular). */
+export function implicitKind(root: string): 'nestjs' | 'angular' | undefined {
+  const stack = detectStack(root);
+  const ng = stack.includes('angular');
+  const nest = stack.includes('nestjs');
+  if (nest && !ng) return 'nestjs';
+  if (ng && !nest) return 'angular';
+  return undefined;
+}
+
+const ANGULAR_FILE = /\.(component|directive|pipe)\.(ts|html|s?css)$|(^|\/)app\.(config|routes)\.ts$|\.routes\.ts$/;
+
+function implicitHint(root: string, other: string): string {
+  const parent = parentWithArchitecture(root);
+  return parent
+    ? `Este proyecto es parte de «${basename(parent)}»: abre esa carpeta en Guardian para que ${other} vaya a su parte.`
+    : `Si el proyecto necesita ${other}, defínelo en Guardian → Arquitectura (con su propia parte).`;
+}
+
+/**
+ * Sin `architecture.yaml` también hay reglas: en una API NestJS no se crea código de Angular
+ * (p. ej. una pantalla en `web/src/app/…`), y en una web Angular no se importa código de servidor.
+ */
+export function checkImplicitArchitecture(root: string, changes: ArchitectureChange[], kind: 'nestjs' | 'angular' | undefined = implicitKind(root)): Violation[] {
+  if (!kind) return [];
+  const out: Violation[] = [];
+  for (const ch of changes) {
+    if (ch.action === 'delete') continue;
+    const file = ch.file.replace(/^\.\//, '');
+    if (kind === 'nestjs') {
+      const wrong = ch.content ? wrongSideImport('nestjs', ch.content) : undefined;
+      if (ANGULAR_FILE.test(file) || wrong) {
+        out.push({
+          code: 'arquitectura:implicita:codigo-de-web',
+          message: `${file} es código de Angular, pero este proyecto es una API NestJS (no tiene web). ${implicitHint(root, 'la pantalla')}`,
+          file,
+          ...(wrong ? { line: wrong.line } : {}),
+        });
+      }
+    } else if (ch.content) {
+      const wrong = wrongSideImport('angular', ch.content);
+      if (wrong) {
+        out.push({
+          code: 'arquitectura:implicita:codigo-de-servidor',
+          message: `${file} importa «${wrong.spec}», que solo funciona en el servidor, pero este proyecto es una web Angular. ${implicitHint(root, 'el servidor')}`,
+          file,
+          line: wrong.line,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Instrucciones para la IA cuando el proyecto no tiene arquitectura pero su tipo es claro. */
+export function implicitArchitecturePromptBlock(root: string): string | undefined {
+  const kind = implicitKind(root);
+  if (!kind) return undefined;
+  const parent = parentWithArchitecture(root);
+  const where = parent ? ` Forma parte de «${basename(parent)}»; lo que no sea de este lado va en la otra parte de ese proyecto, no aquí.` : '';
+  return kind === 'nestjs'
+    ? `## Arquitectura\nEste proyecto es SOLO una API NestJS. No crees componentes, rutas ni pantallas de Angular (ni carpetas web/ o src/app/ con Angular): Guardian los rechaza.${where} Si la tarea pide una pantalla, haz solo la parte de la API y dilo en el resumen.`
+    : `## Arquitectura\nEste proyecto es SOLO una web Angular. No importes código de servidor (@nestjs, base de datos, node:fs…): Guardian lo rechaza.${where} Si la tarea necesita servidor, haz solo la parte web y dilo en el resumen.`;
+}
