@@ -188,13 +188,13 @@ export interface SkillEditorResult {
     </section>
   `,
   styles: `
-    :host { position: fixed; inset: 0; z-index: 1000; display: grid; justify-items: end; }
+    :host { position: fixed; inset: 0; z-index: 1000; display: block; }
     .scrim { position: absolute; inset: 0; background: var(--color-shadow-soft); backdrop-filter: blur(2px); }
-    .panel { position: relative; display: grid; grid-template-rows: auto 1fr auto; width: min(720px, 100vw); height: 100%; background: var(--color-surface); box-shadow: 0 0 40px var(--color-shadow-soft); }
+    .panel { position: absolute; top: 0; right: 0; bottom: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(720px, 100vw); max-height: 100dvh; overflow: hidden; background: var(--color-surface); box-shadow: 0 0 40px var(--color-shadow-soft); }
     .panel__head, .panel__foot { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-6); border-bottom: 1px solid var(--color-border); }
     .panel__foot { border-top: 1px solid var(--color-border); border-bottom: 0; justify-content: flex-end; flex-wrap: wrap; }
     .panel__head h2 { flex: 1; margin: 0; font-size: var(--font-lg); font-weight: 500; }
-    .panel__body { display: grid; align-content: start; gap: var(--space-3); padding: var(--space-4) var(--space-6); overflow: auto; }
+    .panel__body { display: grid; align-content: start; gap: var(--space-3); min-height: 0; padding: var(--space-4) var(--space-6) var(--space-8, var(--space-6)); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
     h3 { margin: var(--space-2) 0 0; font-size: var(--font-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); }
     .x, .tool { display: grid; place-items: center; min-width: 32px; height: 32px; border: 0; border-radius: var(--radius-full); background: var(--color-surface-alt); color: var(--color-text); cursor: pointer; }
     .tool[disabled] { opacity: 0.4; cursor: default; }
@@ -207,7 +207,8 @@ export interface SkillEditorResult {
     .icons { display: flex; flex-wrap: wrap; gap: var(--space-1); }
     .ic { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-alt); color: var(--color-text-muted); cursor: pointer; }
     .ic--on { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary); }
-    .check { display: flex; gap: var(--space-2); align-items: center; font-size: var(--font-sm); }
+    .check { display: flex; justify-content: flex-start; gap: var(--space-2); align-items: center; font-size: var(--font-sm); cursor: pointer; }
+    .check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-primary); }
     .step { display: grid; gap: var(--space-3); margin: 0; padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
     .step legend { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-2); font-size: var(--font-sm); font-weight: 600; }
     .step__tools { display: inline-flex; gap: var(--space-1); }

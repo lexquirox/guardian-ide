@@ -160,6 +160,7 @@ const STATUS: Record<SkillStepStatusDto['status'], string> = { hecho: 'Hecho', '
     .ai { display: grid; gap: var(--space-3); padding: var(--space-4) var(--space-6); border-radius: var(--radius-xl); background: var(--color-surface); }
     .ai textarea { width: 100%; box-sizing: border-box; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-alt); color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: vertical; }
     .check { display: inline-flex; align-items: center; gap: var(--space-2); }
+    .check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-primary); }
     .tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
     .ghost { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: none; color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
     .ghost[disabled] { opacity: 0.4; cursor: default; }
