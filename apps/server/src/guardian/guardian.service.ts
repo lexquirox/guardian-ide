@@ -12,6 +12,17 @@ import {
   readArchitecture,
   designOverview,
   installSkill,
+  exportSkill,
+  getSkill,
+  importSkill,
+  moveSkillStep,
+  parseSkillDraft,
+  removeGlobalSkill,
+  removeSkillStep,
+  saveSkill,
+  saveSkillStep,
+  shareSkillGlobally,
+  skillDraftPrompt,
   removeSkill,
   SkillError,
   skillsOverview,
@@ -122,7 +133,7 @@ import {
   type CostSettingsUpdate,
   usageReport,
 } from '@guardian/core';
-import type { ChainActionDto, ChatApplyResultDto, PipelineStatusDto, ChatSendDto, GuardianApi, PendingProposalDto, SecurityOptionsDto, SecurityOptionsUpdateDto, OpenApiDto, TaskProgressDto, TaskRequestDto, WorkspaceApi } from '@guardian/contracts';
+import type { SkillDto, SkillStepDto, ChainActionDto, ChatApplyResultDto, PipelineStatusDto, ChatSendDto, GuardianApi, PendingProposalDto, SecurityOptionsDto, SecurityOptionsUpdateDto, OpenApiDto, TaskProgressDto, TaskRequestDto, WorkspaceApi } from '@guardian/contracts';
 import type { Database } from '@guardian/db';
 
 export const GUARDIAN_DEPS = Symbol('GUARDIAN_DEPS');
@@ -287,6 +298,63 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
       throw e;
     }
     return skillsOverview(this.project.root);
+  }
+
+  private skillOp<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (e) {
+      if (e instanceof SkillError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  async skillGet(id: string): Promise<SkillDto> {
+    return this.skillOp(() => getSkill(this.project.root, String(id)));
+  }
+
+  async skillSave(input: { skill: SkillDto; global?: boolean; previousId?: string; isNew?: boolean }) {
+    this.skillOp(() => saveSkill(this.project.root, input?.skill, { global: !!input?.global, previousId: input?.previousId, isNew: !!input?.isNew }));
+    return skillsOverview(this.project.root);
+  }
+
+  async skillStepSave(input: { skillId: string; step: SkillStepDto; previousId?: string }) {
+    this.skillOp(() => saveSkillStep(this.project.root, String(input?.skillId), input?.step, { previousId: input?.previousId }));
+    return skillsOverview(this.project.root);
+  }
+
+  async skillStepRemove(input: { skillId: string; stepId: string }) {
+    this.skillOp(() => removeSkillStep(this.project.root, String(input?.skillId), String(input?.stepId)));
+    return skillsOverview(this.project.root);
+  }
+
+  async skillStepMove(input: { skillId: string; stepId: string; delta: -1 | 1 }) {
+    this.skillOp(() => moveSkillStep(this.project.root, String(input?.skillId), String(input?.stepId), input?.delta === -1 ? -1 : 1));
+    return skillsOverview(this.project.root);
+  }
+
+  async skillShare(input: { id: string; global: boolean }) {
+    this.skillOp(() => (input?.global ? shareSkillGlobally(this.project.root, String(input.id)) : removeGlobalSkill(String(input?.id))));
+    return skillsOverview(this.project.root);
+  }
+
+  async skillExport(id: string) {
+    return this.skillOp(() => exportSkill(this.project.root, String(id)));
+  }
+
+  async skillImport(input: { yaml: string; global?: boolean }) {
+    this.skillOp(() => importSkill(this.project.root, String(input?.yaml ?? ''), { global: !!input?.global }));
+    return skillsOverview(this.project.root);
+  }
+
+  async skillDraft(description: string): Promise<SkillDto> {
+    const text = String(description ?? '').trim();
+    if (text.length < 10) throw new Error('Describe la funcionalidad con al menos una frase.');
+    const prompt = skillDraftPrompt(text, readArchitecture(this.project.root));
+    const reply = await runInLane({ title: `Skill nuevo: ${text.slice(0, 60)}`, source: 'directa' }, () =>
+      this.deps.provider.complete({ system: prompt.system, messages: [{ role: 'user', content: prompt.user }] }),
+    );
+    return this.skillOp(() => parseSkillDraft(reply));
   }
 
   async designOverview() {

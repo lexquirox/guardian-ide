@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { SkillDto, SkillEndpointDto, SkillsOverviewDto, SkillStatusDto, SkillStepDto, SkillStepStatusDto } from '@guardian/contracts';
@@ -27,12 +28,25 @@ export function skillsDir(root: string): string {
   return join(root, '.guardian', 'skills');
 }
 
-function audit(root: string, action: 'project.skill-installed' | 'project.skill-removed', id: string): void {
+function audit(root: string, action: 'project.skill-installed' | 'project.skill-removed', id: string, detail: Record<string, unknown> = {}): void {
   try {
-    new AuditLog(auditFile(root)).append(action, id, {});
+    new AuditLog(auditFile(root)).append(action, id, detail);
   } catch {
     /* sin auditoría todavía */
   }
+}
+
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const AUTHS = ['publico', 'sesion', 'rol'];
+
+function validEndpoint(e: unknown): e is SkillEndpointDto {
+  const x = e as Partial<SkillEndpointDto> | null;
+  return !!x && METHODS.includes(String(x.method)) && typeof x.path === 'string' && /^[\w:./{}-]{1,120}$/.test(x.path.replace(/^\//, '')) && AUTHS.includes(String(x.auth));
+}
+
+function validScreen(e: unknown): boolean {
+  const x = e as { route?: unknown } | null;
+  return !!x && typeof x.route === 'string' && /^[\w:./-]{1,120}$/.test(x.route);
 }
 
 function validSkill(raw: unknown): SkillDto | undefined {
@@ -49,8 +63,8 @@ function validSkill(raw: unknown): SkillDto | undefined {
     steps: steps.map((st) => ({
       ...st,
       facciones: Array.isArray(st.facciones) ? st.facciones.map(String) : ['*'],
-      endpoints: Array.isArray(st.endpoints) ? st.endpoints : [],
-      screens: Array.isArray(st.screens) ? st.screens : [],
+      endpoints: Array.isArray(st.endpoints) ? st.endpoints.filter(validEndpoint).map((e) => ({ ...e, facciones: Array.isArray(e.facciones) && e.facciones.length ? e.facciones.map(String) : ['*'], summary: String(e.summary ?? '') })) : [],
+      screens: Array.isArray(st.screens) ? st.screens.filter(validScreen).map((x) => ({ ...x, facciones: Array.isArray(x.facciones) && x.facciones.length ? x.facciones.map(String) : ['*'], title: String(x.title ?? x.route), summary: String(x.summary ?? '') })) : [],
       tables: Array.isArray(st.tables) ? st.tables.map(String) : [],
       security: Array.isArray(st.security) ? st.security.map(String) : [],
       tests: Array.isArray(st.tests) ? st.tests.map(String) : [],
@@ -78,7 +92,7 @@ export function loadSkills(root: string): SkillDto[] {
 }
 
 export function installSkill(root: string, id: string): SkillDto {
-  const s = SKILL_CATALOG.find((x) => x.id === id);
+  const s = SKILL_CATALOG.find((x) => x.id === id) ?? loadGlobalSkills().find((x) => x.id === id);
   if (!s) throw new SkillError('Skill desconocido.');
   const dir = skillsDir(root);
   mkdirSync(dir, { recursive: true });
@@ -364,9 +378,12 @@ export function skillsOverview(root: string): SkillsOverviewDto {
   const installed = loadSkills(root);
   const cache = new Map<string, Src[]>();
   const skills: SkillStatusDto[] = [];
-  for (const base of [...installed, ...SKILL_CATALOG.filter((c) => !installed.some((i) => i.id === c.id))]) {
+  const globals = loadGlobalSkills();
+  const available = [...SKILL_CATALOG, ...globals.filter((g) => !SKILL_CATALOG.some((c) => c.id === g.id))];
+  for (const base of [...installed, ...available.filter((c) => !installed.some((i) => i.id === c.id))]) {
     const isInstalled = installed.some((i) => i.id === base.id);
     const catalog = SKILL_CATALOG.find((c) => c.id === base.id);
+    const origin: SkillStatusDto['origin'] = catalog ? 'guardian' : globals.some((g) => g.id === base.id) ? 'global' : 'proyecto';
     const steps = cfg && isInstalled ? base.steps.map((st) => stepStatus(root, cfg, base, st, cache)) : base.steps.map((st) => ({ id: st.id, title: st.title, summary: st.summary, module: st.module, status: 'pendiente' as const, facciones: [], task: '', scope: [] }));
     skills.push({
       id: base.id,
@@ -374,6 +391,8 @@ export function skillsOverview(root: string): SkillsOverviewDto {
       summary: base.summary,
       icon: base.icon,
       installed: isInstalled,
+      origin,
+      global: globals.some((g) => g.id === base.id),
       custom: isInstalled && !!catalog && JSON.stringify(validSkill(JSON.parse(JSON.stringify(catalog)))) !== JSON.stringify(base),
       done: steps.filter((s) => s.status === 'hecho').length,
       total: steps.length,
@@ -462,4 +481,206 @@ export function checkSkillProposal(root: string, task: string, changes: { file: 
     }
   }
   return out;
+}
+
+// ── Skills propios: crear, editar pasos, globales, importar/exportar e IA ──
+
+/** Skills tuyos para todos tus proyectos (fuera de los repositorios). */
+export function globalSkillsDir(): string {
+  return process.env.GUARDIAN_SKILLS_DIR || join(homedir(), '.guardian', 'skills');
+}
+
+export function loadGlobalSkills(): SkillDto[] {
+  const dir = globalSkillsDir();
+  if (!existsSync(dir)) return [];
+  const out: SkillDto[] = [];
+  for (const f of readdirSync(dir).sort()) {
+    if (!f.endsWith('.yaml')) continue;
+    try {
+      const s = validSkill(parseYaml(readFileSync(join(dir, f), 'utf8')));
+      if (s) out.push(s);
+    } catch {
+      /* ilegible: se ignora */
+    }
+  }
+  return out;
+}
+
+/** Id legible a partir de un título («Reservas y citas» → reservas-y-citas). */
+export function skillSlug(text: string): string {
+  const s = text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+  return /^[a-z]/.test(s) && s.length >= 2 ? s : `skill-${s || 'nuevo'}`.slice(0, 40);
+}
+
+const lines = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : []).map((x) => String(x).trim()).filter(Boolean);
+
+/**
+ * Normaliza y valida un skill escrito por la persona (o propuesto por la IA). Completa ids y
+ * módulos que falten; falla con un mensaje claro si algo no se puede usar.
+ */
+export function normalizeSkillInput(raw: unknown): SkillDto {
+  const r = (raw ?? {}) as Partial<SkillDto> & { steps?: Partial<SkillStepDto>[] };
+  const title = String(r.title ?? '').trim().slice(0, 80);
+  if (title.length < 3) throw new SkillError('El skill necesita un título (mínimo 3 letras).');
+  const id = r.id && ID_RE.test(String(r.id)) ? String(r.id) : skillSlug(title);
+  if (!Array.isArray(r.steps) || !r.steps.length) throw new SkillError('El skill necesita al menos un paso.');
+  if (r.steps.length > 30) throw new SkillError('Máximo 30 pasos por skill.');
+  const seen = new Set<string>();
+  const steps = r.steps.map((st, i) => {
+    const stTitle = String(st?.title ?? '').trim().slice(0, 100);
+    if (stTitle.length < 3) throw new SkillError(`El paso ${i + 1} necesita un título.`);
+    let sid = st?.id && ID_RE.test(String(st.id)) ? String(st.id) : skillSlug(stTitle);
+    while (seen.has(sid)) sid = `${sid.slice(0, 37)}-${i + 1}`;
+    seen.add(sid);
+    const module = st?.module && ID_RE.test(String(st.module)) ? String(st.module) : id.slice(0, 40);
+    return { ...st, id: sid, title: stTitle, summary: String(st?.summary ?? '').trim(), module, security: lines(st?.security), tests: lines(st?.tests), acceptance: lines(st?.acceptance), tables: lines(st?.tables), files: lines(st?.files).length ? lines(st?.files) : undefined };
+  });
+  const s = validSkill({ ...r, id, title, summary: String(r.summary ?? '').trim(), icon: r.icon || 'layers', rules: lines(r.rules), controls: lines(r.controls), steps });
+  if (!s || s.steps.length !== steps.length) throw new SkillError('Algún paso tiene un módulo inválido (usa minúsculas y guiones).');
+  return s;
+}
+
+function writeSkillFile(dir: string, s: SkillDto, note: string): void {
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${s.id}.yaml`);
+  if (existsSync(file)) {
+    try {
+      renameSync(file, `${file}.antes`);
+    } catch {
+      /* sin copia previa */
+    }
+  }
+  writeFileSync(file, `# ${note}\n${stringifyYaml(s, { lineWidth: 0, aliasDuplicateObjects: false })}`);
+}
+
+/** Un skill completo (instalado, global o del catálogo) para editarlo o exportarlo. */
+export function getSkill(root: string, id: string): SkillDto {
+  if (!ID_RE.test(id)) throw new SkillError('Skill inválido.');
+  const s = loadSkills(root).find((x) => x.id === id) ?? loadGlobalSkills().find((x) => x.id === id) ?? SKILL_CATALOG.find((x) => x.id === id);
+  if (!s) throw new SkillError('No encuentro ese skill.');
+  return JSON.parse(JSON.stringify(s)) as SkillDto;
+}
+
+/**
+ * Crea o reemplaza un skill del proyecto (y, si pides `global`, también en tus skills para
+ * todos los proyectos). `previousId` permite renombrar: el anterior se conserva como .quitado.
+ */
+export function saveSkill(root: string, raw: unknown, opts: { global?: boolean; previousId?: string; isNew?: boolean } = {}): SkillDto {
+  const s = normalizeSkillInput(raw);
+  const exists = loadSkills(root).some((x) => x.id === s.id);
+  if (opts.isNew && (exists || SKILL_CATALOG.some((c) => c.id === s.id))) throw new SkillError(`Ya existe un skill «${s.id}». Cambia el título o edita el existente.`);
+  writeSkillFile(skillsDir(root), s, `Skill de Guardian: ${s.title}. Va al repositorio; Guardian lo usa para guiar y verificar cada paso.`);
+  if (opts.previousId && opts.previousId !== s.id && ID_RE.test(opts.previousId)) removeSkill(root, opts.previousId);
+  if (opts.global) writeSkillFile(globalSkillsDir(), s, `Skill global de Guardian: ${s.title}. Disponible para todos tus proyectos.`);
+  audit(root, 'project.skill-installed', s.id, { origen: opts.isNew ? 'nuevo' : 'editado', global: !!opts.global, pasos: s.steps.length });
+  return s;
+}
+
+/** Guarda un skill del proyecto en tus skills globales (para usarlo en otros proyectos). */
+export function shareSkillGlobally(root: string, id: string): SkillDto {
+  const s = getSkill(root, id);
+  writeSkillFile(globalSkillsDir(), s, `Skill global de Guardian: ${s.title}. Disponible para todos tus proyectos.`);
+  return s;
+}
+
+/** Quita un skill de tus skills globales (los proyectos que ya lo tienen lo conservan). */
+export function removeGlobalSkill(id: string): void {
+  if (!ID_RE.test(id)) throw new SkillError('Skill inválido.');
+  const file = join(globalSkillsDir(), `${id}.yaml`);
+  if (existsSync(file)) renameSync(file, `${file}.quitado`);
+}
+
+/** Agrega o reemplaza un paso dentro de un skill (si es del catálogo, lo instala primero). */
+export function saveSkillStep(root: string, skillId: string, rawStep: unknown, opts: { previousId?: string; index?: number } = {}): SkillDto {
+  if (!loadSkills(root).some((x) => x.id === skillId)) installSkill(root, skillId);
+  const s = getSkill(root, skillId);
+  const step = rawStep as Partial<SkillStepDto>;
+  const at = s.steps.findIndex((x) => x.id === (opts.previousId ?? step.id));
+  const steps = [...s.steps];
+  if (at >= 0) steps[at] = { ...steps[at]!, ...step } as SkillStepDto;
+  else steps.splice(opts.index ?? steps.length, 0, { ...step, id: step.id && ID_RE.test(step.id) && !steps.some((x) => x.id === step.id) ? step.id : undefined } as SkillStepDto);
+  return saveSkill(root, { ...s, steps });
+}
+
+export function removeSkillStep(root: string, skillId: string, stepId: string): SkillDto {
+  const s = getSkill(root, skillId);
+  if (!loadSkills(root).some((x) => x.id === skillId)) throw new SkillError('Ese skill no está en el proyecto.');
+  const steps = s.steps.filter((x) => x.id !== stepId);
+  if (steps.length === s.steps.length) throw new SkillError('No encuentro ese paso.');
+  if (!steps.length) throw new SkillError('Es el único paso: quita el skill completo en su lugar.');
+  return saveSkill(root, { ...s, steps: steps.map((x) => ({ ...x, dependsOn: x.dependsOn?.filter((d) => d !== stepId) })) });
+}
+
+/** Mueve un paso arriba o abajo. */
+export function moveSkillStep(root: string, skillId: string, stepId: string, delta: -1 | 1): SkillDto {
+  const s = getSkill(root, skillId);
+  const i = s.steps.findIndex((x) => x.id === stepId);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= s.steps.length) return s;
+  const steps = [...s.steps];
+  [steps[i], steps[j]] = [steps[j]!, steps[i]!];
+  return saveSkill(root, { ...s, steps });
+}
+
+/** YAML de un skill para compartirlo o llevarlo a otro proyecto. */
+export function exportSkill(root: string, id: string): { file: string; yaml: string } {
+  const s = getSkill(root, id);
+  return { file: `${s.id}.yaml`, yaml: `# Skill de Guardian: ${s.title}\n${stringifyYaml(s, { lineWidth: 0, aliasDuplicateObjects: false })}` };
+}
+
+/** Importa un skill (YAML o JSON). Si ya hay uno con el mismo id, se reemplaza y el anterior queda como .antes. */
+export function importSkill(root: string, text: string, opts: { global?: boolean } = {}): SkillDto {
+  if (typeof text !== 'string' || !text.trim()) throw new SkillError('El archivo está vacío.');
+  if (text.length > 400_000) throw new SkillError('El archivo es demasiado grande para un skill.');
+  let raw: unknown;
+  try {
+    raw = parseYaml(text);
+  } catch (e) {
+    throw new SkillError(`No es un YAML válido: ${(e as Error).message}`);
+  }
+  return saveSkill(root, raw, { global: opts.global });
+}
+
+/** Encargo para que la IA proponga un skill a partir de una descripción (no se guarda solo). */
+export function skillDraftPrompt(description: string, cfg?: ArchitectureConfig): { system: string; user: string } {
+  const facs = cfg?.facciones?.length ? cfg.facciones.map((f) => f.id).join(', ') : 'ninguna (una sola web y API)';
+  const example = SKILL_CATALOG[0]!;
+  const sample = { ...example, steps: example.steps.slice(0, 1) };
+  return {
+    system: [
+      'Eres el diseñador de skills de Guardian IDE (Angular + NestJS + PostgreSQL).',
+      'Un skill es una funcionalidad completa dividida en pasos pequeños; cada paso es una entrega que se puede construir y verificar sola: endpoints de la API, pantallas, tablas, seguridad, pruebas y criterios de aceptación.',
+      'Responde SOLO con un objeto JSON (sin texto antes ni después, sin ```), con la misma forma que este ejemplo:',
+      JSON.stringify(sample),
+      'Reglas: ids y module en minúsculas con guiones; method GET|POST|PUT|PATCH|DELETE; auth publico|sesion|rol; path sin /api ni facción (p. ej. reservas/:id); entre 3 y 8 pasos; facciones "*" para todas o "_" para API común.',
+      `Facciones del proyecto: ${facs}.`,
+      'Escribe en español claro. No inventes servicios externos que la persona no mencionó.',
+    ].join('\n'),
+    user: `Funcionalidad que quiero: ${description.trim().slice(0, 4000)}`,
+  };
+}
+
+/** Lee la respuesta de la IA y la convierte en un skill válido (sin guardarlo). */
+export function parseSkillDraft(text: string): SkillDto {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new SkillError('La IA no devolvió un skill legible. Intenta describirlo con más detalle.');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    try {
+      raw = parseYaml(text.slice(start, end + 1));
+    } catch {
+      throw new SkillError('La IA no devolvió un skill legible. Intenta de nuevo.');
+    }
+  }
+  return normalizeSkillInput(raw);
 }

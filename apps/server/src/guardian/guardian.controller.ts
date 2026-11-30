@@ -155,6 +155,15 @@ const ProgressUpdateBody = z
   })
   .strict();
 
+const SkillId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
+const SkillSaveBody = z.object({ skill: z.record(z.string(), z.unknown()), global: z.boolean().optional(), previousId: SkillId.optional(), isNew: z.boolean().optional() }).strict();
+const SkillStepBody = z.object({ skillId: SkillId, step: z.record(z.string(), z.unknown()), previousId: SkillId.optional() }).strict();
+const SkillStepRefBody = z.object({ skillId: SkillId, stepId: SkillId }).strict();
+const SkillStepMoveBody = SkillStepRefBody.extend({ delta: z.union([z.literal(-1), z.literal(1)]) }).strict();
+const SkillShareBody = z.object({ id: SkillId, global: z.boolean() }).strict();
+const SkillImportBody = z.object({ yaml: z.string().min(1).max(400_000), global: z.boolean().optional() }).strict();
+const SkillDraftBody = z.object({ description: z.string().min(10).max(4000) }).strict();
+
 function parse<S extends ZodTypeAny>(schema: S, value: unknown): z.infer<S> {
   const r = schema.safeParse(value ?? {});
   if (!r.success) throw new BadRequestException({ error: 'entrada inválida', issues: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) });
@@ -321,6 +330,63 @@ export class GuardianController {
   async skillInstall(@Param('id') id: string) {
     if (!/^[a-z][a-z0-9-]{1,40}$/.test(id)) throw new BadRequestException({ error: 'Skill inválido.' });
     return this.bad(() => this.guardian.skillInstall(id));
+  }
+
+  @Get('skill/:id')
+  async skillGet(@Param('id') id: string) {
+    if (!/^[a-z][a-z0-9-]{1,40}$/.test(id)) throw new BadRequestException({ error: 'Skill inválido.' });
+    return this.bad(() => this.guardian.skillGet(id));
+  }
+
+  @Get('skill/:id/export')
+  async skillExport(@Param('id') id: string) {
+    if (!/^[a-z][a-z0-9-]{1,40}$/.test(id)) throw new BadRequestException({ error: 'Skill inválido.' });
+    return this.bad(() => this.guardian.skillExport(id));
+  }
+
+  @Post('skill/save')
+  @HttpCode(200)
+  async skillSave(@Body() body: unknown) {
+    const b = parse(SkillSaveBody, body);
+    return this.bad(() => this.guardian.skillSave(b as never));
+  }
+
+  @Post('skill/step')
+  @HttpCode(200)
+  async skillStepSave(@Body() body: unknown) {
+    const b = parse(SkillStepBody, body);
+    return this.bad(() => this.guardian.skillStepSave(b as never));
+  }
+
+  @Post('skill/step/remove')
+  @HttpCode(200)
+  async skillStepRemove(@Body() body: unknown) {
+    return this.bad(() => this.guardian.skillStepRemove(parse(SkillStepRefBody, body)));
+  }
+
+  @Post('skill/step/move')
+  @HttpCode(200)
+  async skillStepMove(@Body() body: unknown) {
+    return this.bad(() => this.guardian.skillStepMove(parse(SkillStepMoveBody, body)));
+  }
+
+  @Post('skill/share')
+  @HttpCode(200)
+  async skillShare(@Body() body: unknown) {
+    return this.bad(() => this.guardian.skillShare(parse(SkillShareBody, body)));
+  }
+
+  @Post('skill/import')
+  @HttpCode(200)
+  async skillImport(@Body() body: unknown) {
+    return this.bad(() => this.guardian.skillImport(parse(SkillImportBody, body)));
+  }
+
+  @Throttle(SENSITIVE)
+  @Post('skill/draft')
+  @HttpCode(200)
+  async skillDraft(@Body() body: unknown) {
+    return this.bad(() => this.guardian.skillDraft(parse(SkillDraftBody, body).description));
   }
 
   @Delete('skills/:id')

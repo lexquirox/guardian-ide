@@ -87,6 +87,15 @@ export const ALLOWED_METHODS = [
   'openApi',
   'skillInstall',
   'skillRemove',
+  'skillGet',
+  'skillSave',
+  'skillStepSave',
+  'skillStepRemove',
+  'skillStepMove',
+  'skillShare',
+  'skillExport',
+  'skillImport',
+  'skillDraft',
 ] as const;
 
 /** Editores externos que se pueden abrir desde el explorador. */

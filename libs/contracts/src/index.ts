@@ -1217,6 +1217,16 @@ export interface GuardianApi {
   openApi(): Promise<OpenApiDto>;
   skillInstall(id: string): Promise<SkillsOverviewDto>;
   skillRemove(id: string): Promise<SkillsOverviewDto>;
+  skillGet(id: string): Promise<SkillDto>;
+  skillSave(input: { skill: SkillDto; global?: boolean; previousId?: string; isNew?: boolean }): Promise<SkillsOverviewDto>;
+  skillStepSave(input: { skillId: string; step: SkillStepDto; previousId?: string }): Promise<SkillsOverviewDto>;
+  skillStepRemove(input: { skillId: string; stepId: string }): Promise<SkillsOverviewDto>;
+  skillStepMove(input: { skillId: string; stepId: string; delta: -1 | 1 }): Promise<SkillsOverviewDto>;
+  skillShare(input: { id: string; global: boolean }): Promise<SkillsOverviewDto>;
+  skillExport(id: string): Promise<{ file: string; yaml: string }>;
+  skillImport(input: { yaml: string; global?: boolean }): Promise<SkillsOverviewDto>;
+  /** La IA propone un skill a partir de una descripción; no se guarda hasta que lo revises. */
+  skillDraft(description: string): Promise<SkillDto>;
   automationUpdate(input: { id: string; action: ChainActionDto; everyMinutes?: number }): Promise<ChainDto>;
   progressAdd(input: { title: string; detail?: string }): Promise<ProgressReportDto>;
   progressUpdate(input: { id: string; status?: ProgressStatusDto; note?: string }): Promise<ProgressReportDto>;
@@ -1946,6 +1956,10 @@ export interface SkillStatusDto {
   summary: string;
   icon: string;
   installed: boolean;
+  /** De dónde viene: catálogo de Guardian, creado en este proyecto o de tus skills globales. */
+  origin?: 'guardian' | 'proyecto' | 'global';
+  /** También está en tus skills globales (para todos tus proyectos). */
+  global?: boolean;
   /** Instalado y editado por el equipo (difiere del catálogo). */
   custom?: boolean;
   done: number;

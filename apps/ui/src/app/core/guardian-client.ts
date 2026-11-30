@@ -62,6 +62,8 @@ import type {
   TaskRequestDto,
   WriteAccessDto,
   SkillsOverviewDto,
+  SkillDto,
+  SkillStepDto,
   RemoteRunDto,
   DataModelDto,
   SecurityAuditRunDto,
@@ -550,6 +552,33 @@ export class GuardianClient implements GuardianApi {
   }
   skillRemove(id: string): Promise<SkillsOverviewDto> {
     return this.ipc ? this.desktop('skillRemove', id) : this.http('DELETE', `/guardian/skills/${encodeURIComponent(id)}`);
+  }
+  skillGet(id: string): Promise<SkillDto> {
+    return this.ipc ? this.desktop('skillGet', id) : this.http('GET', `/guardian/skill/${encodeURIComponent(id)}`);
+  }
+  skillSave(input: { skill: SkillDto; global?: boolean; previousId?: string; isNew?: boolean }): Promise<SkillsOverviewDto> {
+    return this.ipc ? this.desktop('skillSave', input) : this.http('POST', '/guardian/skill/save', input);
+  }
+  skillStepSave(input: { skillId: string; step: SkillStepDto; previousId?: string }): Promise<SkillsOverviewDto> {
+    return this.ipc ? this.desktop('skillStepSave', input) : this.http('POST', '/guardian/skill/step', input);
+  }
+  skillStepRemove(input: { skillId: string; stepId: string }): Promise<SkillsOverviewDto> {
+    return this.ipc ? this.desktop('skillStepRemove', input) : this.http('POST', '/guardian/skill/step/remove', input);
+  }
+  skillStepMove(input: { skillId: string; stepId: string; delta: -1 | 1 }): Promise<SkillsOverviewDto> {
+    return this.ipc ? this.desktop('skillStepMove', input) : this.http('POST', '/guardian/skill/step/move', input);
+  }
+  skillShare(input: { id: string; global: boolean }): Promise<SkillsOverviewDto> {
+    return this.ipc ? this.desktop('skillShare', input) : this.http('POST', '/guardian/skill/share', input);
+  }
+  skillExport(id: string): Promise<{ file: string; yaml: string }> {
+    return this.ipc ? this.desktop('skillExport', id) : this.http('GET', `/guardian/skill/${encodeURIComponent(id)}/export`);
+  }
+  skillImport(input: { yaml: string; global?: boolean }): Promise<SkillsOverviewDto> {
+    return this.ipc ? this.desktop('skillImport', input) : this.http('POST', '/guardian/skill/import', input);
+  }
+  skillDraft(description: string): Promise<SkillDto> {
+    return this.ipc ? this.desktop('skillDraft', description) : this.http('POST', '/guardian/skill/draft', { description });
   }
   automationUpdate(input: { id: string; action: ChainActionDto; everyMinutes?: number }): Promise<ChainDto> {
     const { id, ...body } = input;
