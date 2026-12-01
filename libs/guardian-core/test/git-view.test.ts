@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitActionCommands, gitDiff, gitLog, gitShow, gitStatus, githubSlug, ignoreGuardianDir, runGitCommand, safeRepoPath } from '../src/core/index.js';
+import { gitActionCommands, gitDiff, gitDiffAsync, gitLog, gitLogAsync, gitShow, gitShowAsync, gitStatus, gitStatusAsync, gitTopAsync, githubSlug, ignoreGuardianDir, runGitCommand, runGitCommandAsync, safeRepoPath } from '../src/core/index.js';
 
 function repo() {
   const root = mkdtempSync(join(tmpdir(), 'git-'));
@@ -105,4 +105,21 @@ test('.guardian no aparece entre los cambios ni entra en un commit; se puede sac
   assert.deepEqual(after.guardian?.tracked, []);
   assert.match(g('log', '-1', '--format=%s'), /\.guardian deja de estar en git/);
   assert.ok(existsSync(join(root, '.guardian', 'audit', 'log.jsonl')), 'los archivos siguen en tu disco');
+});
+
+test('las versiones sin bloqueo devuelven lo mismo que las síncronas', async () => {
+  const { root, g } = repo();
+  writeFileSync(join(root, 'src', 'a.ts'), 'const a = 10;\nconst b = 3;\nexport { a, b };\n');
+  writeFileSync(join(root, 'nuevo.txt'), 'hola\n');
+  g('add', 'nuevo.txt');
+  assert.deepEqual(await gitStatusAsync(root), gitStatus(root));
+  assert.deepEqual(await gitLogAsync(root, { limit: 5 }), gitLog(root, { limit: 5 }));
+  const head = gitLog(root, { limit: 1 })[0]!.hash;
+  assert.deepEqual(await gitShowAsync(root, head), gitShow(root, head));
+  assert.deepEqual(await gitDiffAsync(root, { path: 'src/a.ts' }), gitDiff(root, { path: 'src/a.ts' }));
+  assert.equal((await gitTopAsync(root))?.prefix, '');
+  assert.match(await runGitCommandAsync(root, ['rev-parse', '--abbrev-ref', 'HEAD']), /main/);
+  const none = mkdtempSync(join(tmpdir(), 'nogit-'));
+  assert.equal((await gitStatusAsync(none)).repo, false);
+  assert.deepEqual(await gitLogAsync(none), []);
 });

@@ -1,5 +1,17 @@
 /** Convierte un glob simple (*, **, ?) en expresión regular. */
+const GLOB_RE = new Map<string, RegExp>();
+
 export function globToRegExp(glob: string): RegExp {
+  let r = GLOB_RE.get(glob);
+  if (!r) {
+    r = buildGlob(glob);
+    if (GLOB_RE.size > 2000) GLOB_RE.clear();
+    GLOB_RE.set(glob, r);
+  }
+  return r;
+}
+
+function buildGlob(glob: string): RegExp {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i] as string;

@@ -242,7 +242,20 @@ export function extractTestCalls(file: string, content: string): TestCall[] {
 /*  Correspondencia                                                     */
 /* ------------------------------------------------------------------ */
 
+const ROUTE_RE = new Map<string, RegExp>();
+
+/** Expresión de una ruta (cacheada: con cientos de endpoints × pruebas se compilaba miles de veces). */
 function routeRegex(path: string): RegExp {
+  let re = ROUTE_RE.get(path);
+  if (!re) {
+    re = buildRouteRegex(path);
+    if (ROUTE_RE.size > 5000) ROUTE_RE.clear();
+    ROUTE_RE.set(path, re);
+  }
+  return re;
+}
+
+function buildRouteRegex(path: string): RegExp {
   const body = path
     .split('/')
     .map((seg) => (seg.startsWith(':') || seg === '*' ? '[^/]+' : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
@@ -265,8 +278,17 @@ export interface EndpointCoverage {
 }
 
 export function coverage(endpoints: Endpoint[], calls: TestCall[]): EndpointCoverage[] {
+  // Las llamadas repetidas (mismo método y ruta) se comparan una sola vez.
+  const unique = new Map<string, TestCall[]>();
+  for (const c of calls) {
+    const k = `${c.method ?? '*'} ${c.path}`;
+    const list = unique.get(k);
+    if (list) list.push(c);
+    else unique.set(k, [c]);
+  }
+  const groups = [...unique.values()];
   return endpoints.map((endpoint) => {
-    const hits = calls.filter((c) => callHits(endpoint, c));
+    const hits = groups.filter((g) => callHits(endpoint, g[0]!)).flat();
     return {
       endpoint,
       tested: hits.length > 0,

@@ -104,6 +104,8 @@ function weight(code: string): number {
   return 1;
 }
 
+const SCAN_CACHE = new Map<string, { rules: string; vs: Violation[] }>();
+
 export function assessProject(project: GuardianProject, opts: { maxFiles?: number } = {}): Assessment {
   const files: string[] = [];
   const truncated = walk(project.root, project.root, files, opts.maxFiles ?? 5000);
@@ -113,11 +115,26 @@ export function assessProject(project: GuardianProject, opts: { maxFiles?: numbe
   let weighted = 0;
 
   const sources: { file: string; content: string }[] = [];
+  const rulesKey = JSON.stringify([project.policy, project.design ?? null]);
   for (const f of files) {
-    const content = readFileSync(join(project.root, f), 'utf8');
+    const full = join(project.root, f);
+    const content = readFileSync(full, 'utf8');
     if (/\.[cm]?[jt]sx?$/.test(f)) sources.push({ file: f, content });
     // Archivos prohibidos (p. ej. .env) se detectan por ruta; el resto por contenido.
-    const vs = scanFile(f, content, project.policy, project.design);
+    // Un archivo sin cambios (mismo tamaño y fecha) no se vuelve a escanear.
+    let key = '';
+    try {
+      const st = statSync(full);
+      key = `${full}\0${st.size}\0${st.mtimeMs}`;
+    } catch {
+      /* sin fecha: se escanea */
+    }
+    const hit = key ? SCAN_CACHE.get(key) : undefined;
+    const vs = hit && hit.rules === rulesKey ? hit.vs : scanFile(f, content, project.policy, project.design);
+    if (key && hit?.vs !== vs) {
+      if (SCAN_CACHE.size > 20_000) SCAN_CACHE.clear();
+      SCAN_CACHE.set(key, { rules: rulesKey, vs });
+    }
     if (!vs.length) continue;
     byFile.set(f, vs.length);
     for (const v of vs) {

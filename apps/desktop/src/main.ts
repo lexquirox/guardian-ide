@@ -28,7 +28,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, gitDiff, gitFileAt, gitLog, gitShow, gitStatus, gitTop, ignoreGuardianDir, runGitCommand, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, ignoreGuardianDir, runGitCommandAsync, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -37,11 +37,49 @@ import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProv
  */
 function fixPath(): void {
   if (process.platform === 'win32') return;
+  // Abrir una shell de inicio de sesión (nvm, oh-my-zsh…) puede tardar segundos: se usa el PATH
+  // guardado la vez anterior y se actualiza en segundo plano. Solo la primera vez se espera.
+  let cacheFile = '';
   try {
-    const shell = process.env.SHELL || '/bin/zsh';
-    const out = spawnSync(shell, ['-ilc', 'printf "__P__%s__P__" "$PATH"'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '';
+    cacheFile = join(app.getPath('userData'), 'login-path.txt');
+  } catch {
+    /* sin carpeta de datos todavía */
+  }
+  const cached = (() => {
+    try {
+      return cacheFile ? readFileSync(cacheFile, 'utf8').trim() : '';
+    } catch {
+      return '';
+    }
+  })();
+  const shell = process.env.SHELL || '/bin/zsh';
+  const args = ['-ilc', 'printf "__P__%s__P__" "$PATH"'];
+  const save = (out: string): void => {
     const m = /__P__(.*)__P__/.exec(out);
-    if (m?.[1]) process.env.PATH = m[1];
+    if (!m?.[1]) return;
+    process.env.PATH = m[1];
+    try {
+      if (cacheFile && m[1] !== cached) writeFileSync(cacheFile, m[1]);
+    } catch {
+      /* sin caché: la próxima vez se espera de nuevo */
+    }
+  };
+  if (cached) {
+    process.env.PATH = cached;
+    try {
+      const child = spawn(shell, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = '';
+      child.stdout?.on('data', (d: Buffer) => (out += d.toString('utf8')));
+      child.on('close', () => save(out));
+      child.on('error', () => undefined);
+      setTimeout(() => child.kill(), 10_000).unref();
+    } catch {
+      /* se mantiene el PATH guardado */
+    }
+    return;
+  }
+  try {
+    save(spawnSync(shell, args, { encoding: 'utf8', timeout: 5000 }).stdout ?? '');
   } catch {
     /* se mantiene el PATH actual */
   }
@@ -634,22 +672,23 @@ ipcMain.handle('api:fix', async (e, id: unknown, issueId: unknown, index: unknow
 // conectar GitHub) muestran el comando exacto y piden tu permiso cada vez.
 
 /** Raíz del repositorio del proyecto abierto (las rutas de git son relativas a ella). */
-function gitRoot(): { top: string; prefix: string; root: string } {
+// Git corre sin bloquear: antes, cada refresco del panel de Git congelaba todas las ventanas.
+async function gitRoot(): Promise<{ top: string; prefix: string; root: string }> {
   const root = projectRoot();
-  const t = gitTop(root);
+  const t = await gitTopAsync(root);
   return t ? { ...t, root } : { top: root, prefix: '', root };
 }
 
 ipcMain.handle('git:status', async (e) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  const { top, prefix } = gitRoot();
-  return { ...gitStatus(top), prefix };
+  const { top, prefix } = await gitRoot();
+  return { ...(await gitStatusAsync(top)), prefix };
 });
 
 ipcMain.handle('git:log', async (e, opts: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   const o = (opts ?? {}) as { limit?: unknown; skip?: unknown; path?: unknown; search?: unknown };
-  return gitLog(gitRoot().top, {
+  return gitLogAsync((await gitRoot()).top, {
     limit: typeof o.limit === 'number' ? o.limit : undefined,
     skip: typeof o.skip === 'number' ? o.skip : undefined,
     path: typeof o.path === 'string' && o.path ? o.path : undefined,
@@ -659,13 +698,13 @@ ipcMain.handle('git:log', async (e, opts: unknown) => {
 
 ipcMain.handle('git:show', async (e, hash: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  return gitShow(gitRoot().top, String(hash));
+  return gitShowAsync((await gitRoot()).top, String(hash));
 });
 
 ipcMain.handle('git:diff', async (e, opts: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   const o = (opts ?? {}) as { path?: unknown; hash?: unknown; staged?: unknown; untracked?: unknown; context?: unknown };
-  return gitDiff(gitRoot().top, {
+  return gitDiffAsync((await gitRoot()).top, {
     path: String(o.path ?? ''),
     hash: typeof o.hash === 'string' && o.hash ? o.hash : undefined,
     staged: o.staged === true,
@@ -676,7 +715,7 @@ ipcMain.handle('git:diff', async (e, opts: unknown) => {
 
 ipcMain.handle('git:fileAt', async (e, hash: unknown, path: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  return gitFileAt(gitRoot().top, String(hash), String(path));
+  return gitFileAtAsync((await gitRoot()).top, String(hash), String(path));
 });
 
 ipcMain.handle('git:action', async (e, action: unknown) => {
@@ -688,8 +727,8 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   else if (kind === 'remote') act = { kind, url: String(a['url'] ?? '') };
   else if (kind === 'push' || kind === 'pull' || kind === 'fetch' || kind === 'init' || kind === 'untrack-guardian') act = { kind };
   else throw new Error('Acción de git no permitida.');
-  const { top, root } = gitRoot();
-  const st = gitStatus(top);
+  const { top, root, prefix } = await gitRoot();
+  const st = await gitStatusAsync(top);
   if (act.kind !== 'init' && !st.repo) throw new Error('Este proyecto todavía no es un repositorio de git.');
   let cmds: string[][];
   try {
@@ -712,15 +751,15 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
     okLabel: labels[act.kind],
   });
   new AuditLog(auditFile(root)).append('git.action', 'git', { action: act.kind, commands: shown, granted });
-  if (!granted) return { ok: false, output: 'Permiso denegado.', status: { ...st, prefix: gitRoot().prefix } };
+  if (!granted) return { ok: false, output: 'Permiso denegado.', status: { ...st, prefix } };
   const output: string[] = [];
   try {
     if (act.kind === 'untrack-guardian' && ignoreGuardianDir(top, st.guardian?.tracked)) output.push('.gitignore: añadida la carpeta .guardian');
-    for (const c of cmds) output.push(runGitCommand(top, c));
+    for (const c of cmds) output.push(await runGitCommandAsync(top, c));
   } catch (err) {
-    return { ok: false, output: [...output, (err as Error).message].filter(Boolean).join('\n'), status: { ...gitStatus(top), prefix: gitRoot().prefix } };
+    return { ok: false, output: [...output, (err as Error).message].filter(Boolean).join('\n'), status: { ...(await gitStatusAsync(top)), prefix } };
   }
-  return { ok: true, output: output.filter(Boolean).join('\n'), status: { ...gitStatus(top), prefix: gitRoot().prefix } };
+  return { ok: true, output: output.filter(Boolean).join('\n'), status: { ...(await gitStatusAsync(top)), prefix } };
 });
 
 // ── Terminal de Guardian ────────────────────────────────────────────────

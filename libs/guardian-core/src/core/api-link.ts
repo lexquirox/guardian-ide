@@ -443,7 +443,8 @@ export function detectClientCalls(files: { file: string; content: string }[]): C
       out.push({ method, path, base, file: normalizePath(file), line: lineAt(content, index) });
     };
     // receptor.metodo<T>( 'url' | `url` | base + '/url'
-    const chain = new RegExp(`([\\w$.]+)\\s*\\.\\s*(${METHODS.join('|')})\\s*(?:<[^>()]*(?:<[^>]*>[^>()]*)*>)?\\s*\\(\\s*(?:(['"\`])((?:[^'"\`\\\\]|\\$\\{[^}]*\\})*?)\\3|([\\w$.]+)\\s*\\+\\s*(['"\`])([^'"\`]*)\\6|([\\w$.]+)\\s*[,)])`, 'g');
+    // (?<![\\w$.]) evita reintentar desde cada letra de un identificador largo (era lo más lento).
+    const chain = new RegExp(`(?<![\\w$.])([\\w$.]+)\\s*\\.\\s*(${METHODS.join('|')})\\s*(?:<[^>()]*(?:<[^>]*>[^>()]*)*>)?\\s*\\(\\s*(?:(['"\`])((?:[^'"\`\\\\]|\\$\\{[^}]*\\})*?)\\3|([\\w$.]+)\\s*\\+\\s*(['"\`])([^'"\`]*)\\6|([\\w$.]+)\\s*[,)])`, 'g');
     for (const m of content.matchAll(chain)) {
       const recv = m[1]!.split('.').pop() ?? '';
       if (!RECEIVER.test(recv)) continue;

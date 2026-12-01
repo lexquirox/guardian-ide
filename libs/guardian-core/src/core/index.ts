@@ -63,3 +63,4 @@ export * from './build-progress.js';
 export * from './build-functional.js';
 export * from './skills.js';
 export * from './skills-catalog.js';
+export * from './tree-cache.js';

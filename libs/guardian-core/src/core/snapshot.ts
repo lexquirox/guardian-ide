@@ -6,6 +6,7 @@ import { DEFAULT_ENDPOINT_TESTING, isTestFile, projectEndpointCoverage } from '.
 import { detectStack } from './init.js';
 import { matchesAny, normalizePath } from './paths.js';
 import { listPending } from './pipeline.js';
+import { memoByStamp, sourceStamp } from './tree-cache.js';
 import type { GuardianProject } from './types.js';
 
 /**
@@ -37,6 +38,24 @@ function readJson(file: string): Record<string, unknown> | undefined {
 }
 
 export function projectSnapshot(project: GuardianProject, maxFiles = 4000): ProjectSnapshot {
+  // La parte pesada (leer el código y cruzar endpoints con pruebas) solo se repite si el código cambió.
+  const key = `${sourceStamp(project.root)}|${maxFiles}|${JSON.stringify(project.policy.forbiddenPaths)}|${JSON.stringify(project.policy.endpointTesting ?? null)}`;
+  const base = memoByStamp(`snapshot:${project.root}`, key, () => scanSnapshot(project, maxFiles));
+  return { ...base, ...snapshotGuardianState(project.root) };
+}
+
+function snapshotGuardianState(root: string): Pick<ProjectSnapshot, 'lastAssessment' | 'pending'> {
+  let lastAssessment: ProjectSnapshot['lastAssessment'];
+  const reports = join(root, '.guardian', 'reports');
+  if (existsSync(reports)) {
+    const last = readdirSync(reports).filter((f) => f.startsWith('adecuacion-')).sort().at(-1);
+    const r = last ? readJson(join(reports, last)) : undefined;
+    if (r) lastAssessment = { score: Number(r['score']), findings: Number(r['findings']), createdAt: String(r['createdAt']) };
+  }
+  return { lastAssessment, pending: pendingTitles(root) };
+}
+
+function scanSnapshot(project: GuardianProject, maxFiles: number): ProjectSnapshot {
   const root = project.root;
   const files: string[] = [];
   const packages: ProjectSnapshot['packages'] = [];
@@ -97,14 +116,6 @@ export function projectSnapshot(project: GuardianProject, maxFiles = 4000): Proj
     folders.set(folder, (folders.get(folder) ?? 0) + 1);
   }
 
-  let lastAssessment: ProjectSnapshot['lastAssessment'];
-  const reports = join(root, '.guardian', 'reports');
-  if (existsSync(reports)) {
-    const last = readdirSync(reports).filter((f) => f.startsWith('adecuacion-')).sort().at(-1);
-    const r = last ? readJson(join(reports, last)) : undefined;
-    if (r) lastAssessment = { score: Number(r['score']), findings: Number(r['findings']), createdAt: String(r['createdAt']) };
-  }
-
   return {
     name: basename(root),
     stack: detectStack(root),
@@ -113,9 +124,12 @@ export function projectSnapshot(project: GuardianProject, maxFiles = 4000): Proj
     endpoints: cov.map((c) => ({ method: c.endpoint.method, path: c.endpoint.path, file: c.endpoint.file, line: c.endpoint.line, protected: c.endpoint.protected, tested: c.tested, authTested: c.authTested })),
     tests: files.filter((f) => isTestFile(f, policy)),
     codeFiles: files.length,
-    lastAssessment,
-    pending: listPending(root).map((p) => String(p.proposal.plan).slice(0, 120)),
+    pending: [],
   };
+}
+
+function pendingTitles(root: string): string[] {
+  return listPending(root).map((p) => String(p.proposal.plan).slice(0, 120));
 }
 
 /** Bloque de texto para la IA (acotado para no llenar el contexto). */

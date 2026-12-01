@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -115,6 +115,20 @@ function git(root: string, args: string[], opts: { allowFail?: boolean } = {}): 
   }
 }
 
+const GIT_ENV = () => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' });
+
+/** Igual que git(), sin bloquear el proceso (para el escritorio). */
+function gitAsync(root: string, args: string[], opts: { allowFail?: boolean } = {}): Promise<string> {
+  return new Promise((ok, fail) => {
+    execFile('git', ['-c', 'core.quotepath=off', '-c', 'color.ui=false', ...args], { cwd: resolve(root), encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 15_000, env: GIT_ENV() }, (err, stdout, stderr) => {
+      if (!err) return ok(stdout);
+      if (opts.allowFail) return ok('');
+      const msg = String(stderr ?? '').trim() || err.message;
+      fail(new GitViewError(msg.split('\n')[0] ?? 'git falló'));
+    });
+  });
+}
+
 /** Ruta relativa segura dentro del repositorio (sin .., sin absolutas, sin opciones). */
 export function safeRepoPath(p: unknown): string {
   if (typeof p !== 'string' || !p || p.length > 1000) throw new GitViewError('Ruta inválida.');
@@ -164,10 +178,43 @@ function numstat(out: string): Map<string, { added?: number; removed?: number; b
   return map;
 }
 
+const STATUS_ARGS = ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'];
+const GUARDIAN_LS = ['ls-files', '-z', '--', ':(glob)**/.guardian/**', ':(glob).guardian/**'];
+const HEAD_ARGS = ['log', '-1', '--format=%H%x00%s%x00%cI'];
+
 export function gitStatus(root: string): GitStatus {
   if (!isRepo(root)) return { repo: false, ahead: 0, behind: 0, changes: [], remotes: [] };
-  const out = git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
-  const st: GitStatus = { repo: true, ahead: 0, behind: 0, changes: [], remotes: gitRemotes(root) };
+  const out = git(root, STATUS_ARGS);
+  return parseStatus({
+    status: out,
+    remotes: git(root, ['remote', '-v'], { allowFail: true }),
+    guardian: git(root, GUARDIAN_LS, { allowFail: true }),
+    staged: git(root, ['diff', '--cached', '--numstat', '-M'], { allowFail: true }),
+    work: git(root, ['diff', '--numstat', '-M'], { allowFail: true }),
+    head: git(root, HEAD_ARGS, { allowFail: true }),
+  });
+}
+
+/**
+ * Igual que gitStatus, sin bloquear: las órdenes de git corren en paralelo y en segundo plano.
+ * El escritorio usa esta versión para no congelar las ventanas mientras git trabaja.
+ */
+export async function gitStatusAsync(root: string): Promise<GitStatus> {
+  if ((await gitAsync(root, ['rev-parse', '--is-inside-work-tree'], { allowFail: true })).trim() !== 'true') return { repo: false, ahead: 0, behind: 0, changes: [], remotes: [] };
+  const [status, remotes, guardian, staged, work, head] = await Promise.all([
+    gitAsync(root, STATUS_ARGS),
+    gitAsync(root, ['remote', '-v'], { allowFail: true }),
+    gitAsync(root, GUARDIAN_LS, { allowFail: true }),
+    gitAsync(root, ['diff', '--cached', '--numstat', '-M'], { allowFail: true }),
+    gitAsync(root, ['diff', '--numstat', '-M'], { allowFail: true }),
+    gitAsync(root, HEAD_ARGS, { allowFail: true }),
+  ]);
+  return parseStatus({ status, remotes, guardian, staged, work, head });
+}
+
+function parseStatus(raw: { status: string; remotes: string; guardian: string; staged: string; work: string; head: string }): GitStatus {
+  const out = raw.status;
+  const st: GitStatus = { repo: true, ahead: 0, behind: 0, changes: [], remotes: parseRemotes(raw.remotes) };
   const parts = out.split('\0');
   for (let i = 0; i < parts.length; i++) {
     const rec = parts[i]!;
@@ -197,13 +244,13 @@ export function gitStatus(root: string): GitStatus {
   // Los datos de Guardian no son cambios tuyos: se ocultan (y se dice cuántos).
   const hidden = st.changes.filter((c) => isGuardianPath(c.path));
   st.changes = st.changes.filter((c) => !isGuardianPath(c.path));
-  const tracked = [...new Set(git(root, ['ls-files', '-z', '--', ':(glob)**/.guardian/**', ':(glob).guardian/**'], { allowFail: true }).split('\0').filter(Boolean).map((f) => f.slice(0, f.indexOf('.guardian') + '.guardian'.length)))];
+  const tracked = [...new Set(raw.guardian.split('\0').filter(Boolean).map((f) => f.slice(0, f.indexOf('.guardian') + '.guardian'.length)))];
   st.guardian = { hidden: hidden.length, tracked };
   // Conteo de líneas (+/−) de lo preparado y de lo no preparado.
-  const staged = numstat(git(root, ['diff', '--cached', '--numstat', '-M'], { allowFail: true }));
-  const work = numstat(git(root, ['diff', '--numstat', '-M'], { allowFail: true }));
+  const staged = numstat(raw.staged);
+  const work = numstat(raw.work);
   for (const c of st.changes) Object.assign(c, (c.staged ? staged : work).get(c.path) ?? {});
-  const head = git(root, ['log', '-1', '--format=%H%x00%s%x00%cI'], { allowFail: true }).trim();
+  const head = raw.head.trim();
   if (head) {
     const [hash, subject, date] = head.split('\0');
     st.head = { hash: hash!, subject: subject!, date: date! };
@@ -212,8 +259,12 @@ export function gitStatus(root: string): GitStatus {
 }
 
 export function gitRemotes(root: string): GitRemote[] {
+  return parseRemotes(git(root, ['remote', '-v'], { allowFail: true }));
+}
+
+function parseRemotes(text: string): GitRemote[] {
   const seen = new Map<string, GitRemote>();
-  for (const line of git(root, ['remote', '-v'], { allowFail: true }).split('\n')) {
+  for (const line of text.split('\n')) {
     const m = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(line.trim());
     if (!m || seen.has(m[1]!)) continue;
     // Nunca se muestran credenciales embebidas en la URL (https://usuario:token@…).
@@ -440,4 +491,92 @@ export function ignoreGuardianDir(top: string, dirs: string[] = ['.guardian']): 
   if (!add.length) return false;
   writeFileSync(file, `${current}${current && !current.endsWith('\n') ? '\n' : ''}\n# Datos de Guardian (auditoría, cadenas, respaldos): no van en git\n${add.join('\n')}\n`);
   return true;
+}
+
+// ── Versiones sin bloqueo (el escritorio las usa para no congelar la ventana) ──
+
+export async function gitTopAsync(root: string): Promise<{ top: string; prefix: string } | undefined> {
+  const [top, prefix] = await Promise.all([gitAsync(root, ['rev-parse', '--show-toplevel'], { allowFail: true }), gitAsync(root, ['rev-parse', '--show-prefix'], { allowFail: true })]);
+  return top.trim() ? { top: top.trim(), prefix: prefix.trim() } : undefined;
+}
+
+export async function gitLogAsync(root: string, opts: { limit?: number; skip?: number; path?: string; search?: string } = {}): Promise<GitCommit[]> {
+  if ((await gitAsync(root, ['rev-parse', '--is-inside-work-tree'], { allowFail: true })).trim() !== 'true') return [];
+  const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+  const args = ['log', `--max-count=${limit}`, `--skip=${Math.max(opts.skip ?? 0, 0)}`, `--format=${LOG_FORMAT}%x1e`];
+  if (opts.search) args.push('-i', `--grep=${opts.search.slice(0, 120)}`);
+  args.push('--');
+  if (opts.path) args.push(safeRepoPath(opts.path));
+  return (await gitAsync(root, args, { allowFail: true }))
+    .split('\x1e')
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map(parseCommit);
+}
+
+export async function gitShowAsync(root: string, hash: string): Promise<GitCommitDetail> {
+  const h = safeHash(hash);
+  const head = await gitAsync(root, ['show', '-s', `--format=${LOG_FORMAT}%x1f%b`, h]);
+  const parts = head.split('\x1f');
+  const commit = parseCommit(parts.slice(0, 8).join('\x1f'));
+  const base = commit.parents.length === 0 ? ['--root'] : [];
+  const [status, numbers] = await Promise.all([
+    gitAsync(root, ['diff-tree', '--no-commit-id', '-r', '-M', '--name-status', '-z', ...base, h]),
+    gitAsync(root, ['diff-tree', '--no-commit-id', '-r', '-M', '--numstat', ...base, h]),
+  ]);
+  return { ...commit, body: (parts[8] ?? '').trim(), files: parseNameStatus(status, numstat(numbers)) };
+}
+
+function parseNameStatus(status: string, stats: Map<string, { added?: number; removed?: number; binary?: boolean }>): GitFileChange[] {
+  const files: GitFileChange[] = [];
+  const tok = status.split('\0').filter((x) => x !== '');
+  for (let i = 0; i < tok.length; i++) {
+    const letter = tok[i]![0]!;
+    if (letter === 'R' || letter === 'C') {
+      const from = tok[++i]!;
+      const path = tok[++i]!;
+      files.push({ path, from, status: 'R', staged: true, ...stats.get(path) });
+    } else {
+      const path = tok[++i]!;
+      files.push({ path, status: letter === 'A' ? 'A' : letter === 'D' ? 'D' : 'M', staged: true, ...stats.get(path) });
+    }
+  }
+  return files;
+}
+
+export async function gitDiffAsync(root: string, opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }): Promise<GitDiff> {
+  const path = safeRepoPath(opts.path);
+  const ctx = `-U${Math.min(Math.max(opts.context ?? 3, 0), 50)}`;
+  let out: string;
+  if (opts.hash) {
+    const h = safeHash(opts.hash);
+    const parents = (await gitAsync(root, ['rev-list', '--parents', '-n', '1', h])).trim().split(' ').slice(1);
+    out = parents.length
+      ? await gitAsync(root, ['diff', ctx, '-M', '--no-ext-diff', `${h}^`, h, '--', path], { allowFail: true })
+      : await gitAsync(root, ['show', ctx, '--no-ext-diff', '--format=', h, '--', path], { allowFail: true });
+    if (!out.trim() && parents.length) out = await gitAsync(root, ['show', ctx, '-M', '--no-ext-diff', '--format=', h, '--', path], { allowFail: true });
+  } else if (opts.untracked) {
+    out = await gitAsync(root, ['diff', ctx, '--no-index', '--no-ext-diff', '--', '/dev/null', path], { allowFail: true });
+  } else {
+    out = await gitAsync(root, ['diff', ctx, '-M', '--no-ext-diff', ...(opts.staged ? ['--cached'] : []), '--', path], { allowFail: true });
+  }
+  return parseUnifiedDiff(out, path);
+}
+
+export function gitFileAtAsync(root: string, hash: string, path: string): Promise<string> {
+  return gitAsync(root, ['show', `${safeHash(hash)}:${safeRepoPath(path)}`], { allowFail: true });
+}
+
+/** runGitCommand sin bloquear (push/pull pueden tardar: la ventana sigue respondiendo). */
+export function runGitCommandAsync(root: string, args: string[]): Promise<string> {
+  return new Promise((ok, fail) => {
+    execFile('git', args, { cwd: resolve(root), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
+      if (!err) return ok(String(stdout).trim());
+      const text = `${stdout ?? ''}\n${stderr ?? ''}`.trim() || err.message;
+      if (/could not read Username|Authentication failed|Permission denied \(publickey\)|terminal prompts disabled/i.test(text)) {
+        return fail(new GitViewError('GitHub pidió iniciar sesión. Conéctate una vez con «gh auth login» (GitHub CLI) o configura tu llave SSH, y vuelve a intentarlo.'));
+      }
+      fail(new GitViewError(text.split('\n').slice(-6).join('\n')));
+    });
+  });
 }

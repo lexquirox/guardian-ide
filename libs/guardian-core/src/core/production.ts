@@ -12,6 +12,7 @@ import { buildProgress } from './build-progress.js';
 import { latestAuditSummary } from './security-audit.js';
 import { hasAngularPlaceholder } from './design-setup.js';
 import { benchmarkGate } from './benchmark.js';
+import { memoByStamp, sourceStamp } from './tree-cache.js';
 
 /**
  * Pase a producción: controles deterministas que el proyecto debe cumplir antes de
@@ -406,21 +407,58 @@ function task(id: string): string {
 }
 
 /** Revisa el pase a producción. Determinista: no llama a la IA. */
+const LAST_SAVED = new Map<string, string>();
+
+/** Firma del último informe de producción guardado (para no repetirlo tras reiniciar). */
+function lastSavedSignature(root: string): string | undefined {
+  if (LAST_SAVED.has(root)) return LAST_SAVED.get(root);
+  try {
+    const dir = join(root, '.guardian', 'reports');
+    const last = readdirSync(dir).filter((f) => f.startsWith('produccion-')).sort().at(-1);
+    if (!last) return undefined;
+    const r = JSON.parse(readFileSync(join(dir, last), 'utf8')) as ProductionReport;
+    const sig = JSON.stringify([r.ready, r.score, r.checks.map((c) => `${c.id}:${c.status}`)]);
+    LAST_SAVED.set(root, sig);
+    return sig;
+  } catch {
+    return undefined;
+  }
+}
+
 export function checkProduction(project: GuardianProject, opts: { snapshot?: ProjectSnapshot; save?: boolean } = {}): ProductionReport {
   const root = project.root;
   const policy = readProductionPolicy(root);
-  const src = collect(root, project.policy.forbiddenPaths);
-  const snap = opts.snapshot ?? projectSnapshot(project);
-  const run: Record<string, () => Omit<ProductionCheck, 'id' | 'title' | 'description'>> = {
+  // Las comprobaciones que leen el código (las más costosas) se repiten solo si el código cambió.
+  const codeKey = `${sourceStamp(root)}|${JSON.stringify(project.policy.forbiddenPaths)}|${JSON.stringify(project.policy.endpointTesting ?? null)}|${JSON.stringify(policy)}`;
+  type Result = Omit<ProductionCheck, 'id' | 'title' | 'description'>;
+  const fromCode = memoByStamp(`produccion:${root}`, codeKey, () => {
+    const src = collect(root, project.policy.forbiddenPaths);
+    const snap = opts.snapshot ?? projectSnapshot(project);
+    const out: Record<string, Result> = {};
+    const code: Record<string, () => Result> = {
+      'PROD-ACCOUNT-DELETE': () => checkAccountDelete(snap, src),
+      'PROD-AUDIT-HISTORY': () => checkAuditHistory(snap, src),
+      'PROD-BOT-PROTECTION': () => checkBotProtection(snap, src, policy),
+      'PROD-EDGE': () => checkEdge(root, src, policy),
+      'PROD-PWA-MANIFEST': () => checkManifest(root, src),
+      'PROD-APP-ICONS': () => checkIcons(root, src),
+      'PROD-ENDPOINT-TESTS': () => checkEndpoints(snap),
+      'PROD-SECRETS': () => checkSecrets(root, src),
+    };
+    for (const [id, fn] of Object.entries(code)) if (!policy.disabledChecks.includes(id)) out[id] = fn();
+    return out;
+  });
+  const cached = (id: string) => () => fromCode[id] ?? { status: 'na' as const, evidence: [] };
+  const run: Record<string, () => Result> = {
     'PROD-APP-BUILT': () => checkBuilt(root),
-    'PROD-ACCOUNT-DELETE': () => checkAccountDelete(snap, src),
-    'PROD-AUDIT-HISTORY': () => checkAuditHistory(snap, src),
-    'PROD-BOT-PROTECTION': () => checkBotProtection(snap, src, policy),
-    'PROD-EDGE': () => checkEdge(root, src, policy),
-    'PROD-PWA-MANIFEST': () => checkManifest(root, src),
-    'PROD-APP-ICONS': () => checkIcons(root, src),
-    'PROD-ENDPOINT-TESTS': () => checkEndpoints(snap),
-    'PROD-SECRETS': () => checkSecrets(root, src),
+    'PROD-ACCOUNT-DELETE': cached('PROD-ACCOUNT-DELETE'),
+    'PROD-AUDIT-HISTORY': cached('PROD-AUDIT-HISTORY'),
+    'PROD-BOT-PROTECTION': cached('PROD-BOT-PROTECTION'),
+    'PROD-EDGE': cached('PROD-EDGE'),
+    'PROD-PWA-MANIFEST': cached('PROD-PWA-MANIFEST'),
+    'PROD-APP-ICONS': cached('PROD-APP-ICONS'),
+    'PROD-ENDPOINT-TESTS': cached('PROD-ENDPOINT-TESTS'),
+    'PROD-SECRETS': cached('PROD-SECRETS'),
     'PROD-ASSESSMENT': () => checkAssessment(root, policy),
     'PROD-BENCHMARK': () => benchmarkGate(root),
     'PROD-SECURITY-AUDIT': () => checkSecurityAudit(root, policy),
@@ -441,7 +479,11 @@ export function checkProduction(project: GuardianProject, opts: { snapshot?: Pro
     checks,
     disabled,
   };
-  if (opts.save !== false) {
+  // Se guarda un informe (y una entrada de auditoría) solo cuando el resultado cambia: antes se
+  // escribía uno en cada consulta de cualquier pantalla y la carpeta crecía sin parar.
+  const signature = JSON.stringify([report.ready, report.score, checks.map((c) => `${c.id}:${c.status}`)]);
+  if (opts.save !== false && LAST_SAVED.get(root) !== signature && lastSavedSignature(root) !== signature) {
+    LAST_SAVED.set(root, signature);
     try {
       const dir = join(root, '.guardian', 'reports');
       mkdirSync(dir, { recursive: true });
