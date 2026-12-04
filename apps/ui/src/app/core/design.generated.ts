@@ -71,7 +71,7 @@ export const THEMES: readonly ThemeOption[] = [
     "scheme": "light"
   }
 ];
-export const DEFAULT_THEME = "claro";
+export const DEFAULT_THEME = "sistema";
 
 export const PREVIEWS = {
   "mobile": {

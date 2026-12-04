@@ -142,7 +142,7 @@ components:
 
 # Temas de la interfaz. "claro" usa los tokens de arriba; los demás sobrescriben colores.
 # El selector de Ajustes ofrece todos + "Sistema" (sigue al sistema operativo con darkTheme).
-defaultTheme: claro
+defaultTheme: sistema
 darkTheme: oscuro
 themes:
   claro:
