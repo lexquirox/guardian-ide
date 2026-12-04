@@ -16,6 +16,7 @@ export class Conversations {
   constructor() {
     effect(() => {
       this.client.projectVersion();
+      this.client.project().path;
       untracked(() => this.currentId.set(this.read()));
     });
   }

@@ -189,6 +189,16 @@ export function deployRuns(): DeployRunDto[] {
   return list.slice(0, 30);
 }
 
+/** Última publicación correcta de un proyecto (para su tarjeta en la bienvenida). */
+export function lastPublished(root: string): { at: string; target: string; url?: string } | undefined {
+  try {
+    const r = readRuns().find((x) => x.project === root && x.action === 'deploy' && x.status === 'ok');
+    return r ? { at: r.endedAt ?? r.startedAt, target: r.targetName, url: r.url } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function deployCurrent(): DeployRunDto | undefined {
   return current?.run;
 }

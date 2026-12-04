@@ -247,6 +247,7 @@ function readFolded(): Set<string> {
       .rail__nav .rail__item { min-height: 36px; font-size: var(--font-sm); }
       .rail__group { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-3); padding: var(--space-1) var(--space-3); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer; border-radius: var(--radius-sm); }
       .rail__group:hover { color: var(--color-text); }
+      .rail__group .rail__label { text-align: left; }
       .rail__modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 0 var(--space-2) var(--space-2); padding: 2px; border-radius: var(--radius-full); background: var(--color-surface-alt); }
       .rail__mode { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: 30px; border: 0; border-radius: var(--radius-full); background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); cursor: pointer; }
       .rail__mode.is-on { background: var(--color-surface); color: var(--color-text); font-weight: 600; box-shadow: 0 1px 2px var(--color-shadow-soft); }

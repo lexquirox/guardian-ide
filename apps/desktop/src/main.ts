@@ -19,7 +19,7 @@ import {
 import { APP_ORIGIN, isAllowedMethod, isExternalEditor, isPlainJson, isSafeRelPath, safePreviewUrl, type ExternalEditor, type HostRequest, type HostResponse } from './ipc-contract.js';
 import { deleteSecret, getSecret, setSecret } from './secret-store.js';
 import { startCrashTrail, trail } from './crash-trail.js';
-import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deploySummary, deployTest, initDeploy } from './deploy.js';
+import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deploySummary, deployTest, initDeploy, lastPublished } from './deploy.js';
 import { closeAllDb, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, initDbAdmin } from './db-admin.js';
 import { RemoteLink, type RemoteSettings } from './remote.js';
 import { audit as runAudit, createRunner, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript, type Runner, type RunState } from './runner.js';
@@ -28,7 +28,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, ignoreGuardianDir, runGitCommandAsync, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, ignoreGuardianDir, runGitCommandAsync, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -896,7 +896,15 @@ app.on('before-quit', () => {
 
 ipcMain.handle('project:recent', async (e) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
-  return recentProjects();
+  // Cada tarjeta lleva su etapa, el camino a producción y el tiempo estimado de revisión.
+  return recentProjects().map((p) => {
+    if (!p.available) return p;
+    try {
+      return { ...p, summary: projectCardSummary(p.path, lastPublished(p.path)) };
+    } catch {
+      return p;
+    }
+  });
 });
 
 // Solo reabre rutas que ya están en la lista de recientes (elegidas por ti en el diálogo).

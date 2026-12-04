@@ -6,7 +6,7 @@ import { GuardianClient } from '../core/guardian-client';
 import { LangSwitch } from '../shared/lang-switch';
 import { Icon } from '../shared/icon';
 import { OpenProjects } from '../shared/open-projects';
-import { WorkMode } from '../core/work-mode';
+import { WorkMode, type WorkModeId } from '../core/work-mode';
 
 type Choice = 'auditoria' | 'crear' | 'desarrollar';
 
@@ -45,10 +45,13 @@ const OPTIONS: Option[] = [
       </header>
 
       @if (step() === 'choose' && client.isDesktop) {
-        <app-open-projects (opened)="afterOpen($event.initialized)" />
+        <app-open-projects (opened)="afterOpen($event.initialized, $event.mode)" />
       }
       @if (step() === 'choose') {
-        <p class="muted pick">o elige qué vienes a hacer:</p>
+        <header class="pick">
+          <h2>¿Vamos a crear o a auditar?</h2>
+          <p class="muted">Elige qué vienes a hacer: el menú se adapta a cada modo.</p>
+        </header>
         <div class="choices">
           @for (o of options; track o.id) {
             <button
@@ -163,11 +166,13 @@ const OPTIONS: Option[] = [
     .create:hover { transform: translateY(-2px); }
     .create:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 4px; }
     .create__icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--radius-full); background: var(--color-primary-soft); color: var(--color-primary); }
-    .pick { margin: var(--space-2) 0 0; }
+    .pick { margin-top: var(--space-4); }
+    .pick h2 { margin: 0 0 var(--space-1); font-size: var(--font-lg); }
+    .pick .muted { margin: 0; font-size: var(--font-sm); }
     .choice.is-busy { opacity: 0.7; }
     .alt { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-4); }
-    .alt__link { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-sm); text-decoration: underline; cursor: pointer; }
-    .alt__link:hover { color: var(--color-text); }
+    .alt__link { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 40px; padding: 0 var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); text-decoration: none; cursor: pointer; transition: border-color var(--dur-base) var(--ease-standard); }
+    .alt__link:hover { border-color: var(--color-primary); color: var(--color-primary); }
     .alt__link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
     .connect { display: grid; gap: var(--space-4); max-width: 560px; width: 100%; justify-self: center; border-radius: var(--radius-lg); }
     .hidden-submit { display: none; }
@@ -246,8 +251,8 @@ export class Bienvenida {
   );
 
   /** Proyecto reciente abierto: entra en el modo que usaste la última vez con él. */
-  protected afterOpen(initialized?: boolean): void {
-    void this.router.navigate([initialized && this.workMode.mode() === 'desarrollo' ? '/adecuacion' : this.workMode.home()]);
+  protected afterOpen(initialized: boolean | undefined, mode: WorkModeId): void {
+    void this.router.navigate([initialized && mode === 'desarrollo' ? '/adecuacion' : this.workMode.home(mode)]);
   }
 
   /** Auditoría y Desarrollar abren un proyecto en ese modo; Crear app abre el asistente. */

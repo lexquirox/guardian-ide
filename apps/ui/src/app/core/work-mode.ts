@@ -16,8 +16,10 @@ export class WorkMode {
   private pending: WorkModeId | undefined;
 
   constructor() {
+    // Al abrir o cambiar de proyecto (también cuando el proyecto ya estaba abierto al arrancar).
     effect(() => {
       this.client.projectVersion();
+      this.client.project().path;
       untracked(() => {
         const m = this.pending ?? this.stored() ?? 'desarrollo';
         this.pending = undefined;

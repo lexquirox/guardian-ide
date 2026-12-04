@@ -1606,6 +1606,19 @@ export interface RecentProjectDto {
   path: string;
   name: string;
   available: boolean;
+  /** Etapa, camino a producción y tiempo estimado de revisión (de lo que Guardian ya guardó). */
+  summary?: ProjectCardDto;
+}
+export interface ProjectCardDto {
+  stage: 'desarrollo' | 'lista' | 'publicada';
+  progress: { closed: number; total: number; pct: number };
+  production?: { ready: boolean; score: number; failing: number; at: string };
+  audit?: { score: number; findings: number; at: string };
+  pentest?: { score: number; high: number; findings: number; at: string };
+  remainingMinutes: number;
+  remainingItems: number;
+  lastActivity?: string;
+  published?: { at: string; target: string; url?: string };
 }
 
 export type BuildTarget = 'pwa' | 'desktop-mac' | 'desktop-win' | 'desktop-linux' | 'android' | 'ios' | 'server';
