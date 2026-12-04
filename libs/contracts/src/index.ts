@@ -716,6 +716,8 @@ export const REMOTE_METHODS = [
   'chatList',
   'chatGet',
   'chatSend',
+  'chatAddTask',
+  'chatUpdateTask',
   'chatApplyBlock',
   'chatImage',
   'runState',
@@ -1233,6 +1235,17 @@ export interface GuardianApi {
   chatList(): Promise<ChatListItemDto[]>;
   chatGet(id: string): Promise<ChatSessionDto>;
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }>;
+  /** Registra una tarea en la conversación (Nueva tarea y chat son la misma conversación). */
+  pentestOverview(): Promise<PentestOverviewDto>;
+  /** Pruebas automáticas seguras contra tu app (local o un servidor tuyo confirmado). */
+  pentestRun(input: { baseUrl: string; apiPrefix?: string }): Promise<PentestReportDto>;
+  /** La IA arma un plan de ataque leyendo el código; no ejecuta nada. */
+  pentestPlan(input: { baseUrl: string }): Promise<PentestPlanDto>;
+  /** Ejecuta UN paso del plan (con tu permiso). */
+  pentestStep(input: { planId: string; index: number }): Promise<PentestPlanDto>;
+  pentestHost(input: { host: string; allow: boolean }): Promise<string[]>;
+  chatAddTask(input: { chatId?: string; task: string; title?: string; jobId?: string }): Promise<ChatSessionDto>;
+  chatUpdateTask(input: { chatId: string; jobId: string; status: ChatTaskInfoDto['status']; taskId?: string; detail?: string }): Promise<ChatSessionDto>;
   chatApplyBlock(input: { chatId: string; at: string; block: number }): Promise<ChatApplyResultDto>;
   chatImage(id: string, file: string): Promise<{ mediaType: string; base64: string }>;
   securityOptions(): Promise<SecurityOptionsDto>;
@@ -1347,6 +1360,57 @@ export interface ChatMessageDto {
   review?: ChatReviewDto;
   images?: { name: string; mediaType: string; file: string }[];
   context?: ChatContextDto;
+  /** Mensaje que representa una tarea (Nueva tarea o «Pedir un cambio» en el chat). */
+  task?: ChatTaskInfoDto;
+}
+export interface PentestFindingDto {
+  id: string;
+  severity: 'alta' | 'media' | 'baja' | 'info';
+  title: string;
+  detail: string;
+  evidence: string[];
+  fix: string;
+  category: string;
+}
+export interface PentestReportDto {
+  id: string;
+  createdAt: string;
+  baseUrl: string;
+  apiPrefix: string;
+  requests: number;
+  ms: number;
+  findings: PentestFindingDto[];
+  passed: string[];
+  skipped: string[];
+  score: number;
+}
+export interface PentestPlanStepDto {
+  title: string;
+  why: string;
+  request: { method: string; path: string; headers?: Record<string, string>; body?: unknown };
+  expect: string;
+  expectStatus?: number[];
+  result?: { at: string; status: number; ok: boolean; verdict: string; snippet: string; ms: number };
+}
+export interface PentestPlanDto {
+  id: string;
+  createdAt: string;
+  baseUrl: string;
+  summary: string;
+  steps: PentestPlanStepDto[];
+}
+export interface PentestOverviewDto {
+  reports: PentestReportDto[];
+  plan?: PentestPlanDto;
+  hosts: string[];
+  apiPrefix: string;
+}
+export interface ChatTaskInfoDto {
+  jobId?: string;
+  taskId?: string;
+  title: string;
+  status: 'enviada' | 'propuesta' | 'rechazada' | 'error' | 'aplicada';
+  detail?: string;
 }
 export interface ChatSessionDto {
   id: string;

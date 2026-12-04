@@ -10,6 +10,8 @@ import { ConfigLink } from '../shared/config-link';
 import { Mascot } from '../shared/mascot';
 import { TaskProgress } from '../shared/task-progress';
 import { TaskRunner } from '../core/task-runner';
+import { ChatBubble } from '../shared/chat-bubble';
+import { WorkContext } from '../core/work-context';
 
 interface Result {
   status: string;
@@ -26,22 +28,30 @@ const MAX_FILE_BYTES = 400_000;
  */
 @Component({
   selector: 'app-nueva',
-  imports: [FormsModule, Icon, Mascot, TaskProgress, ConfigLink],
+  imports: [FormsModule, Icon, Mascot, TaskProgress, ConfigLink, ChatBubble],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="hero">
+    <header class="head">
       <button type="button" class="mascot-btn" (click)="mascot.bark()" title="Guardian" aria-label="Guardian (ladra)">
-        <app-mascot #mascot [size]="96" [glow]="true" [busy]="busy()" />
+        <app-mascot #mascot [size]="48" [glow]="true" [busy]="busy()" />
       </button>
-      <h1 class="greet">{{ greeting() }}<br />¿Qué vamos a construir <span class="accent">hoy</span>?</h1>
-    </section>
+      <div class="head__text">
+        <h1 class="greet">{{ greeting() }}, ¿qué vamos a construir <span class="accent">hoy</span>?</h1>
+        <p class="muted">Pregunta o pide un cambio: es la misma conversación del chat, con las tareas y sus propuestas en un solo lugar.</p>
+      </div>
+      <div class="head__tools">
+        <button type="button" class="ghost" [class.is-on]="showTpl() || !!template()" (click)="toggleTpl()" [attr.aria-expanded]="showTpl() || !!template()"><app-icon name="layers" [size]="14" /> Plantillas de negocio</button>
+        <button type="button" class="ghost" (click)="openStudio()"><app-icon name="expand" [size]="14" /> Estudio</button>
+      </div>
+    </header>
 
     @if (job(); as j) {
       <app-task-progress [job]="j" [task]="runner.taskOf(j.id)" (close)="newTask()" (retry)="retryEdit(j.id)" (cancel)="runner.cancel(j.id)" />
       @if (otherRunning().length) {
         <p class="muted others">En la cola de la IA (de a una): @for (o of otherRunning(); track o.id) { <button type="button" class="link" (click)="runner.open(o.id)">{{ o.status === 'running' ? '▶ ' : (o.position ? o.position + '. ' : '') }}{{ o.title }}</button> }</p>
       }
-    } @else {
+    }
+    @if (showTpl() || template()) {
     <form class="composer" (submit)="$event.preventDefault(); send()">
       @if (template(); as t) {
         <div class="composer__chips">
@@ -122,18 +132,6 @@ const MAX_FILE_BYTES = 400_000;
       </div>
     </form>
 
-    @if (recent().length) {
-      <section class="recent">
-        <h2 class="eyebrow">Tareas recientes</h2>
-        @for (r of recent(); track r.id) {
-          <button type="button" class="recent__item" (click)="runner.open(r.id)">
-            <app-icon [name]="r.status === 'running' ? 'spark' : r.status === 'queued' ? 'layers' : r.result?.status === 'pending_approval' ? 'check' : 'alert'" [size]="14" />
-            <span>{{ r.title }}</span>
-            <span class="muted">{{ r.status === 'running' ? 'en marcha' : r.status === 'queued' ? 'en cola' + (r.position ? ' · puesto ' + r.position : '') : r.result?.status === 'pending_approval' ? 'propuesta lista' : r.status === 'error' ? 'error' : 'rechazada' }}</span>
-          </button>
-        }
-      </section>
-    }
     @if (error()) { <p class="badge badge-danger" role="alert">{{ error() }}</p> }
 
     <section class="examples">
@@ -149,9 +147,18 @@ const MAX_FILE_BYTES = 400_000;
       <p class="muted hint">Todas las plantillas siguen el mismo flujo: objetivo, usuarios, reglas, datos, máquina de estados, seguridad, perímetro web/móvil, secretos, auditoría, diseño, entregables, pruebas de endpoints y aceptación. Edítalas en <app-config-link path=".guardian/templates/negocios.yaml" />.</p>
     </section>
     }
+    <app-chat-bubble class="conv" [page]="true" [startInTaskMode]="true" />
   `,
   styles: `
-    :host { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); max-width: 760px; margin: 0 auto; padding-top: var(--space-6); }
+    :host { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: var(--space-4); max-width: 960px; min-height: calc(100dvh - 6 * var(--space-4)); margin: 0 auto; }
+    .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+    .head__text { flex: 1; min-width: 240px; }
+    .head__text .muted { margin: var(--space-1) 0 0; font-size: var(--font-sm); }
+    .head__tools { display: flex; gap: var(--space-2); }
+    .ghost { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 34px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+    .ghost.is-on { border-color: var(--color-primary); color: var(--color-primary); }
+    .ghost:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .conv { display: flex; min-height: 520px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; background: var(--color-surface); }
     /* Ningún hijo puede ensanchar la página (textos largos en tareas recientes o en el encargo). */
     :host > * { min-width: 0; }
     .hero { display: grid; justify-items: center; gap: var(--space-4); text-align: center; }
@@ -163,7 +170,7 @@ const MAX_FILE_BYTES = 400_000;
     .recent__item { display: flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; min-height: 40px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
     .recent__item span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .recent__item:hover { border-color: var(--color-primary); }
-    .greet { font-size: var(--font-xl); font-weight: 500; line-height: 1.25; margin: 0; }
+    .greet { font-size: var(--font-lg); font-weight: 500; line-height: 1.25; margin: 0; }
     .accent { color: var(--color-accent); }
 
     .composer {
@@ -365,7 +372,9 @@ export class Nueva {
   protected readonly runner = inject(TaskRunner);
   protected readonly job = this.runner.currentJob;
   protected readonly otherRunning = computed(() => this.runner.active().filter((j) => j.id !== this.runner.current()));
-  protected readonly recent = computed(() => this.runner.jobs().slice(0, 4));
+  /** El encargo detallado (plantillas de negocio, plataforma, producción) se abre a pedido. */
+  protected readonly showTpl = signal(false);
+  private readonly work = inject(WorkContext);
   readonly trabajo = input<string>('');
   protected readonly error = signal('');
 
@@ -386,10 +395,14 @@ export class Nueva {
     effect(() => {
       const id = this.plantilla();
       if (id && !this.template()) this.pick(id);
+      // Otras pantallas mandan una tarea lista: se deja en la conversación, en «Pedir un cambio».
       const t = this.tarea();
       if (t && !this.task()) {
         this.task.set(t);
-        untracked(() => this.runner.clearCurrent());
+        untracked(() => {
+          this.runner.clearCurrent();
+          this.work.askChat(t);
+        });
       }
       const w = this.trabajo();
       if (w) untracked(() => this.runner.open(w));
@@ -406,6 +419,13 @@ export class Nueva {
     this.template.set(t);
     this.edited.set(false);
     if (!t) this.task.set('');
+  }
+
+  protected toggleTpl(): void {
+    if (this.template()) {
+      this.clearTemplate();
+      this.showTpl.set(false);
+    } else this.showTpl.update((v) => !v);
   }
 
   clearTemplate(): void {

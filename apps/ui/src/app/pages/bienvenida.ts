@@ -6,8 +6,9 @@ import { GuardianClient } from '../core/guardian-client';
 import { LangSwitch } from '../shared/lang-switch';
 import { Icon } from '../shared/icon';
 import { OpenProjects } from '../shared/open-projects';
+import { WorkMode } from '../core/work-mode';
 
-type Choice = 'local' | 'server' | 'preview';
+type Choice = 'auditoria' | 'crear' | 'desarrollar';
 
 interface Option {
   id: Choice;
@@ -18,10 +19,11 @@ interface Option {
   desktopOnly?: boolean;
 }
 
+/** Lo que vienes a hacer: el menú se adapta a cada modo. */
 const OPTIONS: Option[] = [
-  { id: 'local', icon: 'folder', title: 'En este equipo', text: 'Abre un proyecto con su carpeta .guardian. Todo corre local, sin red.', tone: 'primary', desktopOnly: true },
-  { id: 'server', icon: 'server', title: 'Conectar a mi servidor', text: 'Usa tu API de Guardian con token. Para la PWA, el móvil y equipos.', tone: 'info' },
-  { id: 'preview', icon: 'eye', title: 'Solo vista previa', text: 'Mira tu app en web y móvil mientras la desarrollas.', tone: 'accent' },
+  { id: 'auditoria', icon: 'shield', title: 'Auditoría', text: 'Audita una app existente: código, pen testing, seguridad, rendimiento y pase a producción.', tone: 'info', desktopOnly: true },
+  { id: 'crear', icon: 'plus', title: 'Crear app', text: 'Un asistente paso a paso: tipo de app, partes, usuarios, funciones y diseño, con la seguridad incluida.', tone: 'primary', desktopOnly: true },
+  { id: 'desarrollar', icon: 'code', title: 'Desarrollar', text: 'Trabaja con la IA en tu proyecto, corre la app, edita sus archivos y mírala en web y móvil.', tone: 'accent', desktopOnly: true },
 ];
 
 /**
@@ -43,25 +45,18 @@ const OPTIONS: Option[] = [
       </header>
 
       @if (step() === 'choose' && client.isDesktop) {
-        <app-open-projects (opened)="router.navigate([$event.initialized ? '/adecuacion' : '/inicio'])" />
-        <a class="create" routerLink="/nueva-app">
-          <span class="create__icon"><app-icon name="plus" [size]="22" /></span>
-          <span><strong>Crear una app nueva</strong><span class="muted">Empieza por la arquitectura (Angular, NestJS, PostgreSQL) con la seguridad incluida.</span></span>
-          <app-icon name="arrow" [size]="20" />
-        </a>
+        <app-open-projects (opened)="afterOpen($event.initialized)" />
       }
       @if (step() === 'choose') {
-        <div class="choices" role="radiogroup" aria-label="Modo de uso">
+        <p class="muted pick">o elige qué vienes a hacer:</p>
+        <div class="choices">
           @for (o of options; track o.id) {
             <button
               type="button"
               class="choice"
-              role="radio"
-              [attr.aria-checked]="selected() === o.id"
-              [class.is-selected]="selected() === o.id"
-              [disabled]="o.desktopOnly && !client.isDesktop"
-              (click)="selected.set(o.id)"
-              (dblclick)="selected.set(o.id); next()"
+              [class.is-busy]="busy() && selected() === o.id"
+              [disabled]="busy() || (o.desktopOnly && !client.isDesktop)"
+              (click)="choose(o.id)"
             >
               <span class="choice__bubble" [class]="'tone-' + o.tone"><app-icon [name]="o.icon" [size]="30" /></span>
               <strong class="choice__title">{{ o.title }}</strong>
@@ -69,6 +64,10 @@ const OPTIONS: Option[] = [
             </button>
           }
         </div>
+        <nav class="alt" aria-label="Otras formas de usar Guardian">
+          <button type="button" class="alt__link" (click)="step.set('connect')"><app-icon name="server" [size]="14" /> Conectar a mi servidor</button>
+          <a class="alt__link" routerLink="/vista-previa"><app-icon name="eye" [size]="14" /> Solo vista previa</a>
+        </nav>
       } @else {
         <form class="connect card" (submit)="$event.preventDefault(); connect()">
           <label class="field">URL de la API
@@ -92,20 +91,14 @@ const OPTIONS: Option[] = [
 
       @if (error()) { <p class="badge badge-danger" role="alert">{{ error() }}</p> }
 
-      <footer class="actions">
-        @if (step() === 'connect') {
+      @if (step() === 'connect') {
+        <footer class="actions">
           <button type="button" class="btn btn-ghost" (click)="step.set('choose'); error.set('')">Atrás</button>
-        }
-        <button
-          type="button"
-          class="btn-round"
-          [attr.aria-label]="busy() ? 'Procesando' : 'Continuar'"
-          [disabled]="busy() || !canContinue()"
-          (click)="step() === 'choose' ? next() : connect()"
-        >
-          <app-icon name="arrow" [size]="24" />
-        </button>
-      </footer>
+          <button type="button" class="btn-round" [attr.aria-label]="busy() ? 'Procesando' : 'Conectar'" [disabled]="busy() || !canContinue()" (click)="connect()">
+            <app-icon name="arrow" [size]="24" />
+          </button>
+        </footer>
+      }
     </section>
   `,
   styles: `
@@ -170,6 +163,12 @@ const OPTIONS: Option[] = [
     .create:hover { transform: translateY(-2px); }
     .create:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 4px; }
     .create__icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--radius-full); background: var(--color-primary-soft); color: var(--color-primary); }
+    .pick { margin: var(--space-2) 0 0; }
+    .choice.is-busy { opacity: 0.7; }
+    .alt { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-4); }
+    .alt__link { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-sm); text-decoration: underline; cursor: pointer; }
+    .alt__link:hover { color: var(--color-text); }
+    .alt__link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
     .connect { display: grid; gap: var(--space-4); max-width: 560px; width: 100%; justify-self: center; border-radius: var(--radius-lg); }
     .hidden-submit { display: none; }
 
@@ -235,7 +234,8 @@ export class Bienvenida {
   protected readonly client = inject(GuardianClient);
   protected readonly router = inject(Router);
   protected readonly options = OPTIONS;
-  protected readonly selected = signal<Choice>(this.client.isDesktop ? 'local' : 'server');
+  protected readonly selected = signal<Choice | undefined>(undefined);
+  private readonly workMode = inject(WorkMode);
   protected readonly step = signal<'choose' | 'connect'>('choose');
   protected readonly url = signal(this.client.apiUrl());
   protected readonly token = signal('');
@@ -245,22 +245,28 @@ export class Bienvenida {
     this.step() === 'choose' ? true : this.url().trim() !== '' && this.token().trim() !== '',
   );
 
-  async next(): Promise<void> {
+  /** Proyecto reciente abierto: entra en el modo que usaste la última vez con él. */
+  protected afterOpen(initialized?: boolean): void {
+    void this.router.navigate([initialized && this.workMode.mode() === 'desarrollo' ? '/adecuacion' : this.workMode.home()]);
+  }
+
+  /** Auditoría y Desarrollar abren un proyecto en ese modo; Crear app abre el asistente. */
+  async choose(choice: Choice): Promise<void> {
     this.error.set('');
-    const choice = this.selected();
-    if (choice === 'preview') {
-      await this.router.navigate(['/vista-previa']);
+    this.selected.set(choice);
+    if (choice === 'crear') {
+      this.workMode.prepare('desarrollo');
+      await this.router.navigate(['/nueva-app']);
       return;
     }
-    if (choice === 'server') {
-      this.step.set('connect');
-      return;
-    }
+    const mode = choice === 'auditoria' ? 'auditoria' : 'desarrollo';
     this.busy.set(true);
     try {
+      this.workMode.prepare(mode);
       const s = await this.client.openProject();
-      if (s.ready) await this.router.navigate([s.initialized ? '/adecuacion' : '/inicio']);
+      if (s.ready) await this.router.navigate([s.initialized && mode === 'desarrollo' ? '/adecuacion' : this.workMode.home(mode)]);
       else if (s.error) this.error.set(`No se pudo abrir el proyecto: ${s.error}`);
+      if (!s.ready) this.workMode.clearPending();
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {

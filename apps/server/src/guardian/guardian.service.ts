@@ -101,6 +101,19 @@ import {
   listChats,
   projectActivity,
   sendChat,
+  addChatTask,
+  allowPentestHost,
+  detectApiPrefix,
+  latestPentestPlan,
+  listPentestReports,
+  pentestAllowedHosts,
+  pentestPlanPrompt,
+  PentestError,
+  removePentestHost,
+  runPentest,
+  runPentestStep,
+  savePentestPlan,
+  updateChatTask,
   diagnose,
   endpointIndex,
   inspectFile,
@@ -765,6 +778,52 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
   /** Chat con la IA del proyecto: mismas reglas, sin escribir archivos. */
   async chatSend(input: ChatSendDto) {
     return sendChat(this.project, this.deps.provider, input);
+  }
+
+  private async pentestOp<T>(fn: () => Promise<T> | T): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof PentestError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  async pentestOverview() {
+    const root = this.project.root;
+    return { reports: listPentestReports(root, 10), plan: latestPentestPlan(root), hosts: pentestAllowedHosts(root), apiPrefix: detectApiPrefix(root) };
+  }
+
+  async pentestRun(input: { baseUrl: string; apiPrefix?: string }) {
+    return this.pentestOp(() => runPentest(this.project, { baseUrl: String(input?.baseUrl ?? ''), apiPrefix: input?.apiPrefix }));
+  }
+
+  async pentestPlan(input: { baseUrl: string }) {
+    const root = this.project.root;
+    const baseUrl = String(input?.baseUrl ?? '');
+    return this.pentestOp(async () => {
+      const prompt = pentestPlanPrompt(this.project, baseUrl, listPentestReports(root, 1)[0]);
+      const reply = await runInLane({ title: 'Plan de pen testing', source: 'directa' }, () =>
+        this.deps.provider.complete({ system: prompt.system, messages: [{ role: 'user', content: prompt.user }] }),
+      );
+      return savePentestPlan(root, baseUrl, reply);
+    });
+  }
+
+  async pentestStep(input: { planId: string; index: number }) {
+    return this.pentestOp(() => runPentestStep(this.project.root, String(input?.planId), Number(input?.index)));
+  }
+
+  async pentestHost(input: { host: string; allow: boolean }) {
+    return this.pentestOp(() => (input?.allow ? allowPentestHost(this.project.root, String(input.host)) : removePentestHost(this.project.root, String(input?.host))));
+  }
+
+  async chatAddTask(input: { chatId?: string; task: string; title?: string; jobId?: string }) {
+    return addChatTask(this.project, input);
+  }
+
+  async chatUpdateTask(input: { chatId: string; jobId: string; status: 'enviada' | 'propuesta' | 'rechazada' | 'error' | 'aplicada'; taskId?: string; detail?: string }) {
+    return updateChatTask(this.project, input);
   }
 
   /** Aplica TAL CUAL un bloque del chat: lo convierte en propuesta sin IA y espera tu aprobación. */

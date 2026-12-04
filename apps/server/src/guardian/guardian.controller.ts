@@ -155,6 +155,8 @@ const ProgressUpdateBody = z
   })
   .strict();
 
+const ChatTaskBody = z.object({ chatId: z.string().uuid().optional(), task: z.string().min(3).max(40_000), title: z.string().max(200).optional(), jobId: z.string().max(80).optional() }).strict();
+const ChatTaskUpdateBody = z.object({ chatId: z.string().uuid(), jobId: z.string().max(80), status: z.enum(['enviada', 'propuesta', 'rechazada', 'error', 'aplicada']), taskId: z.string().max(120).optional(), detail: z.string().max(2000).optional() }).strict();
 const SkillId = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
 const SkillSaveBody = z.object({ skill: z.record(z.string(), z.unknown()), global: z.boolean().optional(), previousId: SkillId.optional(), isNew: z.boolean().optional() }).strict();
 const SkillStepBody = z.object({ skillId: SkillId, step: z.record(z.string(), z.unknown()), previousId: SkillId.optional() }).strict();
@@ -716,6 +718,64 @@ export class GuardianController {
       return await this.guardian.chatSend(parse(ChatBody, body));
     } catch (e) {
       if (e instanceof BadRequestException) throw e;
+      throw new BadRequestException((e as Error).message);
+    }
+  }
+
+  @Get('pentest')
+  async pentestOverview() {
+    return this.guardian.pentestOverview();
+  }
+
+  @Throttle(SENSITIVE)
+  @Post('pentest/run')
+  @HttpCode(200)
+  async pentestRun(@Body() body: unknown) {
+    const b = parse(z.object({ baseUrl: z.string().url().max(500), apiPrefix: z.string().max(60).optional() }).strict(), body);
+    return this.bad(() => this.guardian.pentestRun(b));
+  }
+
+  @Throttle(SENSITIVE)
+  @Post('pentest/plan')
+  @HttpCode(200)
+  async pentestPlan(@Body() body: unknown) {
+    const b = parse(z.object({ baseUrl: z.string().url().max(500) }).strict(), body);
+    return this.bad(() => this.guardian.pentestPlan(b));
+  }
+
+  @Throttle(SENSITIVE)
+  @Post('pentest/step')
+  @HttpCode(200)
+  async pentestStep(@Body() body: unknown) {
+    const b = parse(z.object({ planId: z.string().uuid(), index: z.number().int().min(0).max(50) }).strict(), body);
+    return this.bad(() => this.guardian.pentestStep(b));
+  }
+
+  @Post('pentest/host')
+  @HttpCode(200)
+  async pentestHost(@Body() body: unknown) {
+    const b = parse(z.object({ host: z.string().min(3).max(260), allow: z.boolean() }).strict(), body);
+    return this.bad(() => this.guardian.pentestHost(b));
+  }
+
+  @Post('chat/task')
+  @HttpCode(200)
+  async chatAddTask(@Body() body: unknown) {
+    const b = parse(ChatTaskBody, body);
+    try {
+      return await this.guardian.chatAddTask(b);
+    } catch (e) {
+      throw new BadRequestException((e as Error).message);
+    }
+  }
+
+  @Post('chat/task/update')
+  @HttpCode(200)
+  async chatUpdateTask(@Body() body: unknown) {
+    const b = parse(ChatTaskUpdateBody, body);
+    try {
+      return await this.guardian.chatUpdateTask(b);
+    } catch (e) {
       throw new BadRequestException((e as Error).message);
     }
   }

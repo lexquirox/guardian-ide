@@ -9,7 +9,41 @@ import { ConfigLink } from '../shared/config-link';
 import { TechLogo } from '../shared/tech-stack';
 import { techIdFor } from '../shared/tech-logos';
 
-type Step = 'arquitectura' | 'datos' | 'diseno' | 'resumen';
+type Step = 'idea' | 'arquitectura' | 'datos' | 'diseno' | 'funciones' | 'resumen';
+
+/** Funcionalidades completas (skills de Guardian) que se pueden agregar desde el principio. */
+const FEATURES: { id: string; icon: string; title: string; text: string }[] = [
+  { id: 'cuenta-acceso', icon: 'user', title: 'Cuenta y acceso', text: 'Registro, verificación por código, inicio de sesión, recuperar contraseña, perfil y usuarios.' },
+  { id: 'pagos-cobros', icon: 'cart', title: 'Pagos y cobros', text: 'Libro de movimientos, pago con Azul, pago retenido, comisiones y reembolsos.' },
+  { id: 'comunicacion', icon: 'chat', title: 'Comunicación', text: 'Correos, notificaciones, push y mensajes entre cliente y negocio.' },
+  { id: 'operacion-negocio', icon: 'layers', title: 'Operación del negocio', text: 'Catálogo y búsqueda, archivos, reseñas, moderación y panel de administración.' },
+  { id: 'api-integraciones', icon: 'server', title: 'API e integraciones', text: 'Swagger, llaves de API para terceros y webhooks firmados.' },
+  { id: 'asistente-ia', icon: 'spark', title: 'Asistente con IA', text: 'Chat del asistente en la app con el conocimiento de tu negocio.' },
+];
+
+interface Kind {
+  id: string;
+  icon: string;
+  title: string;
+  text: string;
+  blueprint?: string;
+  platforms?: ('movil' | 'escritorio')[];
+  data?: Partial<DataDesignDto>;
+  entities?: string;
+  screens?: string[];
+  features?: string[];
+}
+
+/** Tipos de app: al elegir uno, el asistente deja preseleccionadas las opciones recomendadas. */
+const KINDS: Kind[] = [
+  { id: 'tienda', icon: 'cart', title: 'Tienda en línea', text: 'Catálogo, carrito, pedidos y pagos.', blueprint: 'web-api', platforms: ['movil'], data: { money: 'simple', charges: ['impuestos', 'descuentos'], multiTenant: false }, entities: 'productos, categorias, clientes, pedidos, pagos', screens: ['login', 'registro', 'inicio', 'listado', 'detalle', 'pagos'], features: ['cuenta-acceso', 'pagos-cobros', 'comunicacion', 'operacion-negocio'] },
+  { id: 'reservas', icon: 'clock', title: 'Reservas y citas', text: 'Agenda, horarios, recordatorios y cobro.', blueprint: 'web-api', platforms: ['movil'], data: { money: 'simple', charges: [], multiTenant: false }, entities: 'servicios, horarios, clientes, reservas, pagos', screens: ['login', 'registro', 'inicio', 'listado', 'formulario'], features: ['cuenta-acceso', 'pagos-cobros', 'comunicacion'] },
+  { id: 'escolar', icon: 'book', title: 'Gestión escolar', text: 'Estudiantes, cursos, notas y cuotas.', blueprint: 'web-api', data: { money: 'libro', charges: ['recurrentes', 'mora', 'descuentos'], multiTenant: true, reports: true }, entities: 'estudiantes, cursos, inscripciones, calificaciones, cuotas, pagos', screens: ['login', 'inicio', 'listado', 'detalle', 'formulario', 'pagos'], features: ['cuenta-acceso', 'pagos-cobros', 'comunicacion', 'operacion-negocio'] },
+  { id: 'marketplace', icon: 'bag', title: 'Marketplace de servicios', text: 'Clientes, negocios y administración.', blueprint: 'facciones', platforms: ['movil'], data: { money: 'libro', charges: ['comisiones'], multiTenant: true }, entities: 'negocios, servicios, clientes, pedidos, pagos, resenas', screens: ['login', 'registro', 'inicio', 'listado', 'detalle', 'pagos'], features: ['cuenta-acceso', 'pagos-cobros', 'comunicacion', 'operacion-negocio'] },
+  { id: 'gestion', icon: 'chart', title: 'Gestión interna (ERP/CRM)', text: 'Clientes, ventas, facturas y reportes.', blueprint: 'web-api', platforms: ['escritorio'], data: { money: 'libro', charges: ['impuestos'], multiTenant: false, reports: true }, entities: 'clientes, contactos, oportunidades, facturas, pagos', screens: ['login', 'inicio', 'listado', 'detalle', 'formulario'], features: ['cuenta-acceso', 'pagos-cobros', 'api-integraciones'] },
+  { id: 'api', icon: 'server', title: 'Solo una API', text: 'Para otras apps o integraciones.', blueprint: 'api', data: { money: 'ninguno', charges: [] }, features: ['cuenta-acceso', 'api-integraciones'] },
+  { id: 'otra', icon: 'spark', title: 'Otra', text: 'Eliges todo tú, paso a paso.' },
+];
 
 const CHARGES: { id: ChargeKindDto; label: string; text: string }[] = [
   { id: 'recurrentes', label: 'Cargos recurrentes', text: 'Mensualidades, cuotas o suscripciones que se generan solas.' },
@@ -49,14 +83,31 @@ const CHARGES: { id: ChargeKindDto; label: string; text: string }[] = [
       }
 
       @switch (step()) {
-        @case ('arquitectura') {
+        @case ('idea') {
           <section class="card">
             <label class="field">Nombre de la app
               <input [ngModel]="name()" (ngModelChange)="name.set($event)" name="name" placeholder="mi-app" autocomplete="off" spellcheck="false" aria-describedby="name-help" />
             </label>
             <p id="name-help" class="hint" [class.hint--bad]="name() && !nameOk()">Minúsculas, números y guiones (2 a 40). Será la carpeta del proyecto.</p>
           </section>
+          <section class="card">
+            <h2>¿Qué vas a crear?</h2>
+            <p class="hint">Guardian deja listas las opciones recomendadas para ese tipo de app. Puedes cambiarlas en los pasos siguientes.</p>
+            <div class="cards three" role="radiogroup" aria-label="Tipo de app">
+              @for (k of kinds; track k.id) {
+                <button type="button" class="opt kind" role="radio" [attr.aria-checked]="kind() === k.id" [class.is-selected]="kind() === k.id" (click)="pickKind(k)">
+                  <span class="kind__icon"><app-icon [name]="k.icon" [size]="18" /></span>
+                  <strong>{{ k.title }}</strong><span class="muted">{{ k.text }}</span>
+                </button>
+              }
+            </div>
+            <label class="field">Descríbela en tus palabras (opcional)
+              <textarea rows="3" [ngModel]="data().domain" (ngModelChange)="patch({ domain: $event })" name="idea" placeholder="Ej.: una app para que los colegios cobren las cuotas, envíen las notas y avisen a los padres."></textarea>
+            </label>
+          </section>
+        }
 
+        @case ('arquitectura') {
           <section class="card">
             <h2>Arquitectura</h2>
             <div class="cards" role="radiogroup" aria-label="Arquitectura">
@@ -162,6 +213,21 @@ const CHARGES: { id: ChargeKindDto; label: string; text: string }[] = [
           <app-design-form [(value)]="design" />
         }
 
+        @case ('funciones') {
+          <section class="card">
+            <h2>Funcionalidades completas</h2>
+            <p class="hint">Cada una llega dividida en pasos pequeños (Skills): la IA construye uno a la vez y Guardian verifica en el código lo que se hizo. Puedes agregar o quitar después en Skills.</p>
+            <div class="cards" role="group" aria-label="Funcionalidades">
+              @for (f of features; track f.id) {
+                <button type="button" class="opt kind" [attr.aria-pressed]="chosen().includes(f.id)" [class.is-selected]="chosen().includes(f.id)" (click)="toggleFeature(f.id)">
+                  <span class="kind__icon"><app-icon [name]="chosen().includes(f.id) ? 'check' : f.icon" [size]="18" /></span>
+                  <strong>{{ f.title }}</strong><span class="muted">{{ f.text }}</span>
+                </button>
+              }
+            </div>
+          </section>
+        }
+
         @case ('resumen') {
           <section class="card">
             <h2>{{ name() }} · {{ blueprintTitle() }}</h2>
@@ -177,6 +243,10 @@ const CHARGES: { id: ChargeKindDto; label: string; text: string }[] = [
               <ul class="rules">
                 @for (r of dataRules(); track r) { <li><app-icon name="check" [size]="16" /> {{ r }}</li> }
               </ul>
+            }
+            @if (chosen().length) {
+              <h3>Funcionalidades que se agregan</h3>
+              <p class="hint">{{ chosenTitles() }}</p>
             }
             <p class="hint">Se guarda en <app-config-link path=".guardian/architecture.yaml" />. Las propuestas de la IA que no la respeten se rechazan y vuelven a la IA con el motivo.</p>
           </section>
@@ -219,6 +289,8 @@ const CHARGES: { id: ChargeKindDto; label: string; text: string }[] = [
     .hint { margin: 0; font-size: var(--font-xs); color: var(--color-text-muted); }
     .hint--bad { color: var(--color-danger); }
     .cards { display: grid; gap: var(--space-3); grid-template-columns: 1fr; }
+    .kind { position: relative; }
+    .kind__icon { display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: var(--space-1); border-radius: var(--radius-full); background: var(--color-primary-soft); color: var(--color-primary); }
     .opt {
       display: grid; gap: var(--space-2); align-content: start; text-align: left;
       padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
@@ -276,7 +348,13 @@ export class NuevaApp {
     { id: 'grande' as const, title: 'Grande', text: 'Millones: particiones por fecha, BRIN, vistas materializadas y réplica de lectura.' },
   ];
 
-  protected readonly step = signal<Step>('arquitectura');
+  protected readonly kinds = KINDS;
+  protected readonly features = FEATURES;
+  protected readonly kind = signal<string>('');
+  /** Funcionalidades (skills) a agregar al crear la app. */
+  protected readonly chosen = signal<string[]>(['cuenta-acceso']);
+  protected readonly chosenTitles = computed(() => FEATURES.filter((f) => this.chosen().includes(f.id)).map((f) => f.title).join(' · '));
+  protected readonly step = signal<Step>('idea');
   protected readonly name = signal('');
   protected readonly blueprint = signal('web-api');
   protected readonly database = signal<'postgres' | 'ninguna'>('postgres');
@@ -304,13 +382,30 @@ export class NuevaApp {
   protected readonly blueprintTitle = computed(() => BLUEPRINT_CATALOG.find((b) => b.id === this.blueprint())?.title ?? '');
   protected readonly nameOk = computed(() => /^[a-z0-9][a-z0-9-]{1,39}$/.test(this.name()));
   protected readonly stepList = computed(() => [
+    { id: 'idea' as const, label: 'Tu app' },
     { id: 'arquitectura' as const, label: 'Arquitectura' },
     ...(this.usesDb() ? [{ id: 'datos' as const, label: 'Datos y negocio' }] : []),
     ...(this.hasWeb() ? [{ id: 'diseno' as const, label: 'Diseño' }] : []),
+    { id: 'funciones' as const, label: 'Funcionalidades' },
     { id: 'resumen' as const, label: 'Resumen' },
   ]);
   protected readonly stepIndex = computed(() => this.stepList().findIndex((s) => s.id === this.step()));
-  protected readonly canNext = computed(() => (this.step() === 'arquitectura' ? this.nameOk() : true));
+  protected readonly canNext = computed(() => (this.step() === 'idea' ? this.nameOk() && !!this.kind() : true));
+
+  /** Deja preseleccionado lo recomendado para el tipo de app. */
+  protected pickKind(k: Kind): void {
+    this.kind.set(k.id);
+    if (k.blueprint) this.blueprint.set(k.blueprint);
+    if (k.platforms) this.extraPlatforms.set(k.platforms.filter((p) => p !== this.blueprint()));
+    if (k.data) this.patch(k.data);
+    if (k.entities) this.entitiesText.set(k.entities);
+    if (k.screens) this.design.update((d) => ({ ...d, screens: k.screens!.map((id) => ({ id })) }));
+    if (k.features) this.chosen.set(k.features);
+  }
+
+  protected toggleFeature(id: string): void {
+    this.chosen.update((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]));
+  }
   protected readonly dataRules = computed(() => {
     const d = this.data();
     const r = [
@@ -361,7 +456,17 @@ export class NuevaApp {
     };
     try {
       const r = await this.client.createProject(input);
-      if (!r.canceled) await this.router.navigate(['/arquitectura']);
+      if (!r.canceled) {
+        // Las funcionalidades elegidas quedan en el plan de construcción (Skills).
+        for (const id of this.chosen()) {
+          try {
+            await this.client.skillInstall(id);
+          } catch {
+            /* se puede agregar después desde Skills */
+          }
+        }
+        await this.router.navigate(['/arquitectura']);
+      }
     } catch (e) {
       this.error.set((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
     } finally {

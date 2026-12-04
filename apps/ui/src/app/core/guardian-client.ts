@@ -63,6 +63,10 @@ import type {
   WriteAccessDto,
   SkillsOverviewDto,
   SkillDto,
+  ChatTaskInfoDto,
+  PentestOverviewDto,
+  PentestPlanDto,
+  PentestReportDto,
   SkillStepDto,
   RemoteRunDto,
   DataModelDto,
@@ -602,6 +606,27 @@ export class GuardianClient implements GuardianApi {
   }
   chatGet(id: string): Promise<ChatSessionDto> {
     return this.ipc ? this.desktop('chatGet', id) : this.http('GET', `/guardian/chats/${encodeURIComponent(id)}`);
+  }
+  pentestOverview(): Promise<PentestOverviewDto> {
+    return this.ipc ? this.desktop('pentestOverview') : this.http('GET', '/guardian/pentest');
+  }
+  pentestRun(input: { baseUrl: string; apiPrefix?: string }): Promise<PentestReportDto> {
+    return this.ipc ? this.desktop('pentestRun', input) : this.http('POST', '/guardian/pentest/run', input);
+  }
+  pentestPlan(input: { baseUrl: string }): Promise<PentestPlanDto> {
+    return this.ipc ? this.desktop('pentestPlan', input) : this.http('POST', '/guardian/pentest/plan', input);
+  }
+  pentestStep(input: { planId: string; index: number }): Promise<PentestPlanDto> {
+    return this.ipc ? this.desktop('pentestStep', input) : this.http('POST', '/guardian/pentest/step', input);
+  }
+  pentestHost(input: { host: string; allow: boolean }): Promise<string[]> {
+    return this.ipc ? this.desktop('pentestHost', input) : this.http('POST', '/guardian/pentest/host', input);
+  }
+  chatAddTask(input: { chatId?: string; task: string; title?: string; jobId?: string }): Promise<ChatSessionDto> {
+    return this.ipc ? this.desktop('chatAddTask', input) : this.http('POST', '/guardian/chat/task', input);
+  }
+  chatUpdateTask(input: { chatId: string; jobId: string; status: ChatTaskInfoDto['status']; taskId?: string; detail?: string }): Promise<ChatSessionDto> {
+    return this.ipc ? this.desktop('chatUpdateTask', input) : this.http('POST', '/guardian/chat/task/update', input);
   }
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }> {
     return this.ipc ? this.desktop('chatSend', input) : this.http('POST', '/guardian/chat', input);

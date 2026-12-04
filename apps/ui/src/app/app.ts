@@ -16,6 +16,7 @@ import { WriteAccessBanner } from './shared/write-access-banner';
 import { LangSwitch } from './shared/lang-switch';
 import { UpdateNotice } from './shared/update-notice';
 import { I18n } from './core/i18n';
+import { WorkMode, type WorkModeId } from './core/work-mode';
 
 /**
  * Mismo código en web, PWA, escritorio y móvil:
@@ -54,8 +55,18 @@ function readFolded(): Set<string> {
             <app-icon name="sidebar" [size]="18" />
           </button>
         </div>
+        @if (!client.isRelay) {
+          <div class="rail__modes" role="radiogroup" aria-label="Modo de trabajo">
+            <button type="button" role="radio" class="rail__mode" [class.is-on]="workMode.mode() === 'desarrollo'" [attr.aria-checked]="workMode.mode() === 'desarrollo'" (click)="switchMode('desarrollo')" title="Desarrollo: conversar, construir y probar">
+              <app-icon name="layers" [size]="14" /><span class="rail__label">Desarrollo</span>
+            </button>
+            <button type="button" role="radio" class="rail__mode" [class.is-on]="workMode.mode() === 'auditoria'" [attr.aria-checked]="workMode.mode() === 'auditoria'" (click)="switchMode('auditoria')" title="Auditoría: pen testing, calidad y publicación">
+              <app-icon name="shield" [size]="14" /><span class="rail__label">Auditoría</span>
+            </button>
+          </div>
+        }
         <nav class="rail__nav" aria-label="Secciones">
-          @for (g of groups; track g.id) {
+          @for (g of groups(); track g.id) {
             @if (g.title) {
               <button type="button" class="rail__group" (click)="toggleGroup(g.id)" [attr.aria-expanded]="!folded().has(g.id)" [title]="g.hint">
                 <span class="rail__label">{{ g.title }}</span><app-icon name="chevron" [size]="12" class="rail__fold" [class.is-folded]="folded().has(g.id)" />
@@ -115,7 +126,7 @@ function readFolded(): Set<string> {
         <button type="button" class="toast__x" aria-label="Cerrar aviso" (click)="toast.set(undefined)"><app-icon name="x" [size]="14" /></button>
       </div>
     }
-    @defer (on idle) { <app-chat-bubble /> }
+    @if (!onConversation()) { @defer (on idle) { <app-chat-bubble /> } }
     }
   `,
   styles: `
@@ -236,6 +247,11 @@ function readFolded(): Set<string> {
       .rail__nav .rail__item { min-height: 36px; font-size: var(--font-sm); }
       .rail__group { display: flex; align-items: center; justify-content: space-between; margin-top: var(--space-3); padding: var(--space-1) var(--space-3); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer; border-radius: var(--radius-sm); }
       .rail__group:hover { color: var(--color-text); }
+      .rail__modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 0 var(--space-2) var(--space-2); padding: 2px; border-radius: var(--radius-full); background: var(--color-surface-alt); }
+      .rail__mode { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: 30px; border: 0; border-radius: var(--radius-full); background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+      .rail__mode.is-on { background: var(--color-surface); color: var(--color-text); font-weight: 600; box-shadow: 0 1px 2px var(--color-shadow-soft); }
+      .rail__mode:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+      .is-collapsed .rail__modes { grid-template-columns: 1fr; border-radius: var(--radius-md); }
       .rail__group:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
       .rail__fold { transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease-standard); }
       .rail__fold.is-folded { transform: rotate(0deg); }
@@ -283,48 +299,78 @@ export class App {
    * Menú lateral agrupado por lo que estás haciendo: el día a día arriba, luego construir,
    * probar, calidad antes de publicar y la configuración. En el teléfono solo lo remoto.
    */
-  protected readonly groups = (
-    [
-      { id: 'dia', title: '', hint: '', items: [
-        { route: '/panel', label: 'Panel y despliegue', icon: 'rocket' },
-        { route: '/inicio', label: 'Inicio', icon: 'home' },
-        { route: '/nueva', label: 'Nueva tarea', icon: 'plus' },
-        { route: '/propuestas', label: 'Propuestas', icon: 'inbox' },
-        { route: '/progreso', label: 'Progreso', icon: 'flag' },
-      ] },
-      { id: 'construir', title: 'Construir', hint: 'Cómo se hace la app: plan, diseño, datos y skills', items: [
-        { route: '/automatizacion', label: 'Automatización', icon: 'bolt' },
-        { route: '/skills', label: 'Skills', icon: 'book' },
-        { route: '/arquitectura', label: 'Arquitectura', icon: 'layers' },
-        { route: '/diseno', label: 'Diseño', icon: 'spark' },
-        { route: '/datos', label: 'Datos y API', icon: 'server' },
-      ] },
-      { id: 'probar', title: 'Probar', hint: 'Ver y tocar el código y la app en marcha', items: [
-        { route: '/ejecutar', label: 'Ejecutar', icon: 'play' },
-        { route: '/archivos', label: 'Archivos', icon: 'files' },
-        { route: '/git', label: 'Git', icon: 'git' },
-      ] },
-      { id: 'calidad', title: 'Calidad y publicación', hint: 'Seguridad, cumplimiento, pase a producción, rendimiento, historial y consumo de IA', items: [
-        { route: '/seguridad', label: 'Seguridad', icon: 'lock' },
-        { route: '/adecuacion', label: 'Adecuación', icon: 'chart' },
-        { route: '/produccion', label: 'Producción', icon: 'rocket' },
-        { route: '/rendimiento', label: 'Rendimiento', icon: 'bolt' },
-        { route: '/despliegue', label: 'Despliegue', icon: 'globe' },
-        { route: '/historial', label: 'Historial', icon: 'history' },
-        { route: '/consumo', label: 'Consumo de IA', icon: 'chart' },
-      ] },
-      { id: 'cuenta', title: 'Conexión', hint: 'Teléfono y ajustes', items: [
-        { route: '/telefono', label: 'Teléfono', icon: 'phone' },
-        { route: '/ajustes', label: 'Ajustes', icon: 'settings' },
-      ] },
-    ] as { id: string; title: string; hint: string; items: { route: string; label: string; icon: string }[] }[]
-  )
-    .map((g) => ({
-      ...g,
-      // En el teléfono solo lo que funciona a distancia; «Panel y despliegue» es solo del teléfono.
-      items: g.items.filter((t) => (this.client.isRelay ? ['/panel', '/inicio', '/nueva', '/propuestas', '/progreso', '/automatizacion', '/produccion', '/rendimiento', '/historial', '/consumo', '/ajustes'].includes(t.route) : t.route !== '/panel')),
-    }))
-    .filter((g) => g.items.length);
+  protected readonly workMode = inject(WorkMode);
+  /**
+   * Menú según lo que estás haciendo. Desarrollo: conversar, construir y probar.
+   * Auditoría: auditoría, pen testing, calidad y publicación, con la app y sus archivos a mano.
+   * En el teléfono solo lo que funciona a distancia.
+   */
+  protected readonly groups = computed(() => {
+    const audit = this.workMode.mode() === 'auditoria';
+    const common = { id: 'proyecto', title: 'Proyecto', hint: 'Historial, consumo, teléfono y ajustes', items: [
+      { route: '/historial', label: 'Historial', icon: 'history' },
+      { route: '/consumo', label: 'Consumo de IA', icon: 'chart' },
+      { route: '/telefono', label: 'Teléfono', icon: 'phone' },
+      { route: '/ajustes', label: 'Ajustes', icon: 'settings' },
+    ] };
+    const list: { id: string; title: string; hint: string; items: { route: string; label: string; icon: string }[] }[] = audit
+      ? [
+          { id: 'dia', title: '', hint: '', items: [
+            { route: '/panel', label: 'Panel y despliegue', icon: 'rocket' },
+            { route: '/auditoria', label: 'Resumen de auditoría', icon: 'shield' },
+            { route: '/nueva', label: 'Conversación y tareas', icon: 'chat' },
+            { route: '/propuestas', label: 'Propuestas', icon: 'inbox' },
+          ] },
+          { id: 'auditar', title: 'Auditoría, calidad y publicación', hint: 'Auditoría del código, pen testing, seguridad, rendimiento y pase a producción', items: [
+            { route: '/adecuacion', label: 'Auditoría del código', icon: 'chart' },
+            { route: '/pentest', label: 'Pen testing', icon: 'lock' },
+            { route: '/seguridad', label: 'Seguridad', icon: 'shield' },
+            { route: '/rendimiento', label: 'Rendimiento', icon: 'bolt' },
+            { route: '/produccion', label: 'Pase a producción', icon: 'rocket' },
+            { route: '/despliegue', label: 'Despliegue', icon: 'globe' },
+          ] },
+          { id: 'revisar', title: 'Revisar la app', hint: 'Correr la app, ver y corregir sus archivos', items: [
+            { route: '/ejecutar', label: 'Ejecutar', icon: 'play' },
+            { route: '/archivos', label: 'Archivos', icon: 'files' },
+            { route: '/git', label: 'Git', icon: 'git' },
+          ] },
+          common,
+        ]
+      : [
+          { id: 'dia', title: '', hint: '', items: [
+            { route: '/panel', label: 'Panel y despliegue', icon: 'rocket' },
+            { route: '/inicio', label: 'Inicio', icon: 'home' },
+            { route: '/nueva', label: 'Conversación y tareas', icon: 'chat' },
+            { route: '/propuestas', label: 'Propuestas', icon: 'inbox' },
+            { route: '/progreso', label: 'Progreso', icon: 'flag' },
+          ] },
+          { id: 'construir', title: 'Construir', hint: 'Cómo se hace la app: plan, diseño, datos y skills', items: [
+            { route: '/automatizacion', label: 'Automatización', icon: 'bolt' },
+            { route: '/skills', label: 'Skills', icon: 'book' },
+            { route: '/arquitectura', label: 'Arquitectura', icon: 'layers' },
+            { route: '/diseno', label: 'Diseño', icon: 'spark' },
+            { route: '/datos', label: 'Datos y API', icon: 'server' },
+          ] },
+          { id: 'probar', title: 'Probar', hint: 'Ver y tocar el código y la app en marcha', items: [
+            { route: '/ejecutar', label: 'Ejecutar', icon: 'play' },
+            { route: '/archivos', label: 'Archivos', icon: 'files' },
+            { route: '/git', label: 'Git', icon: 'git' },
+            { route: '/pentest', label: 'Pen testing', icon: 'lock' },
+          ] },
+          common,
+        ];
+    const remote = ['/panel', '/inicio', '/auditoria', '/nueva', '/propuestas', '/progreso', '/automatizacion', '/produccion', '/rendimiento', '/historial', '/consumo', '/ajustes'];
+    return list
+      .map((g) => ({ ...g, items: g.items.filter((t) => (this.client.isRelay ? remote.includes(t.route) : t.route !== '/panel')) }))
+      .filter((g) => g.items.length);
+  });
+
+  /** Cambia de modo sin cerrar el proyecto y va a la pantalla de entrada del modo. */
+  protected switchMode(m: WorkModeId): void {
+    if (this.workMode.mode() === m) return;
+    this.workMode.set(m);
+    void this.router.navigateByUrl(this.workMode.home(m));
+  }
   /** Grupos plegados (se recuerdan en este equipo). */
   protected readonly folded = signal<Set<string>>(readFolded());
   protected toggleGroup(id: string): void {
@@ -378,7 +424,8 @@ export class App {
         this.work.current.set({});
         const s = this.client.project();
         const url = this.router.url;
-        const target = url.startsWith('/nueva-app') ? '/arquitectura' : s.initialized ? '/adecuacion' : url.startsWith('/bienvenida') ? '/inicio' : url;
+        const home = this.workMode.home();
+        const target = url.startsWith('/nueva-app') ? '/arquitectura' : s.initialized ? (this.workMode.mode() === 'auditoria' ? '/auditoria' : '/adecuacion') : url.startsWith('/bienvenida') ? home : url;
         void this.router.navigateByUrl('/vista-previa', { skipLocationChange: true }).then(() => this.router.navigateByUrl(target));
       });
     });
@@ -390,6 +437,8 @@ export class App {
     return u.startsWith('/bienvenida') || u.startsWith('/nueva-app') || u.startsWith('/chat') || u.startsWith('/vincular') || u.startsWith('/estudio') || u.startsWith('/conversacion') || u.includes('ventana=1');
   });
   protected readonly studio = computed(() => this.url().startsWith('/estudio'));
+  /** En «Conversación y tareas» el chat ya ocupa la página: sin burbuja flotante. */
+  protected readonly onConversation = computed(() => this.url().startsWith('/nueva') && !this.url().startsWith('/nueva-app'));
   /** El editor de archivos ocupa todo el espacio, sin márgenes alrededor. */
   protected readonly flush = computed(() => this.url().startsWith('/archivos') || this.url().startsWith('/git'));
 }

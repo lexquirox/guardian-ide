@@ -80,6 +80,17 @@ export interface StoredChatMessage {
   review?: ChatReview;
   images?: { name: string; mediaType: string; file: string }[];
   context?: ChatContext;
+  /** Mensaje que representa una tarea (Nueva tarea o «Pedir un cambio» en el chat). */
+  task?: ChatTaskInfo;
+}
+
+/** Una tarea dentro de la conversación: lo que se pidió y en qué quedó. */
+export interface ChatTaskInfo {
+  jobId?: string;
+  taskId?: string;
+  title: string;
+  status: 'enviada' | 'propuesta' | 'rechazada' | 'error' | 'aplicada';
+  detail?: string;
 }
 
 export interface ChatSession {
@@ -556,4 +567,50 @@ function feedbackFor(review: ChatReview): string {
 export function extractTask(reply: string): string | undefined {
   const m = /##\s*Encargo para Guardian\s*\n([\s\S]+)/i.exec(reply);
   return m?.[1]?.trim() || undefined;
+}
+
+const TASK_TEXT: Record<ChatTaskInfo['status'], string> = {
+  enviada: 'Encargo enviado a Guardian: la IA prepara el cambio y Guardian lo valida antes de mostrártelo.',
+  propuesta: 'Propuesta lista para revisar: Guardian la validó y espera tu aprobación.',
+  rechazada: 'Guardian rechazó la respuesta de la IA (no cumplía las reglas). Puedes ajustar el encargo y volver a intentarlo.',
+  error: 'La tarea se detuvo antes de terminar.',
+  aplicada: 'Cambio aprobado y aplicado.',
+};
+
+/**
+ * Registra una tarea en la conversación (crea una nueva si no hay): «Nueva tarea» y el chat
+ * son la misma conversación, así la IA y la persona ven en un solo lugar lo que se pidió.
+ */
+export function addChatTask(project: GuardianProject, input: { chatId?: string; task: string; title?: string; jobId?: string }): ChatSession {
+  const task = String(input.task ?? '').trim();
+  if (task.length < 3) throw new Error('La tarea está vacía.');
+  const now = new Date().toISOString();
+  const title = (input.title || firstLine(task)).slice(0, 120);
+  let session: ChatSession;
+  if (input.chatId) session = getChat(project, input.chatId);
+  else session = { id: randomUUID(), title: title.slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
+  const info: ChatTaskInfo = { jobId: input.jobId, title, status: 'enviada' };
+  session.messages.push({ role: 'user', content: redactSecrets(task.slice(0, MAX_TEXT)).text, at: now, task: info });
+  session.messages.push({ role: 'assistant', content: TASK_TEXT.enviada, at: now, task: { ...info } });
+  session.updatedAt = now;
+  mkdirSync(chatDir(project.root), { recursive: true });
+  writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
+  return session;
+}
+
+/** Actualiza en la conversación cómo terminó una tarea (propuesta, rechazada, error…). */
+export function updateChatTask(project: GuardianProject, input: { chatId: string; jobId: string; status: ChatTaskInfo['status']; taskId?: string; detail?: string }): ChatSession {
+  const session = getChat(project, input.chatId);
+  const msg = [...session.messages].reverse().find((m) => m.role === 'assistant' && m.task?.jobId === input.jobId);
+  if (!msg?.task) return session;
+  if (msg.task.status === input.status && msg.task.taskId === input.taskId) return session;
+  msg.task = { ...msg.task, status: input.status, taskId: input.taskId ?? msg.task.taskId, detail: input.detail?.slice(0, 600) };
+  msg.content = `${TASK_TEXT[input.status]}${input.detail ? `\n\n${input.detail.slice(0, 600)}` : ''}`;
+  session.updatedAt = new Date().toISOString();
+  writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
+  return session;
+}
+
+function firstLine(text: string): string {
+  return (text.split('\n').find((l) => l.trim()) ?? text).replace(/^#+\s*/, '').trim();
 }

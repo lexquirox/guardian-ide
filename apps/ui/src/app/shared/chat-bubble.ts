@@ -15,6 +15,9 @@ import { Mascot } from './mascot';
 import { MascotMoodService } from '../core/mascot-mood';
 import { TerminalSession } from '../core/terminal-session';
 import { ProposalCard } from './proposal-card';
+import { Conversations } from '../core/conversations';
+import { TaskRunner } from '../core/task-runner';
+import { RouterLink } from '@angular/router';
 
 interface PendingImage {
   name: string;
@@ -54,7 +57,7 @@ type SpeechCtor = new () => {
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const MAX_IMAGE = 5_000_000;
 const ROUTE_LABEL: Record<string, string> = {
-  inicio: 'Inicio', propuestas: 'Propuestas', nueva: 'Nueva tarea', historial: 'Historial', archivos: 'Archivos',
+  inicio: 'Inicio', propuestas: 'Propuestas', nueva: 'Conversación y tareas', auditoria: 'Auditoría', pentest: 'Pen testing', historial: 'Historial', archivos: 'Archivos',
   adecuacion: 'Adecuación', seguridad: 'Seguridad', ajustes: 'Ajustes', ejecutar: 'Ejecutar', estudio: 'Estudio',
 };
 
@@ -65,7 +68,7 @@ const ROUTE_LABEL: Record<string, string> = {
  */
 @Component({
   selector: 'app-chat-bubble',
-  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus],
+  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class.is-page]': 'page()' },
   template: `
@@ -131,6 +134,28 @@ const ROUTE_LABEL: Record<string, string> = {
             </div>
           }
           @for (m of messages(); track $index) {
+            @if (m.task; as t) {
+              <article class="msg msg--task" [class.msg--me]="m.role === 'user'">
+                @if (m.role === 'user') {
+                  <span class="task-tag"><app-icon name="spark" [size]="11" /> Tarea</span>
+                  <div class="bubble"><p class="text task-text">{{ display(m) }}</p></div>
+                } @else {
+                  <div class="task-card" [class.task-card--ok]="t.status === 'propuesta' || t.status === 'aplicada'" [class.task-card--bad]="t.status === 'rechazada' || t.status === 'error'">
+                    <app-icon [name]="t.status === 'enviada' ? 'spark' : t.status === 'propuesta' || t.status === 'aplicada' ? 'check' : 'alert'" [size]="14" />
+                    <span class="task-card__body">
+                      <strong>{{ TASK_LABEL[t.status] }}</strong>
+                      @if (t.status === 'enviada' && liveJob(t.jobId); as lj) { <span class="muted">{{ lj.status === 'queued' ? 'En cola' + (lj.position ? ' · puesto ' + lj.position : '') : 'La IA trabaja…' }}</span> }
+                      <span class="muted">{{ m.content }}</span>
+                    </span>
+                    <span class="task-card__acts">
+                      @if (t.status === 'enviada' && t.jobId) { <a class="act" [routerLink]="['/nueva']" [queryParams]="{ trabajo: t.jobId }">Ver progreso</a> }
+                      @if (t.status === 'propuesta' && t.taskId) { <a class="act act--primary" [routerLink]="['/propuestas', t.taskId]">Revisar propuesta</a> }
+                      @if ((t.status === 'rechazada' || t.status === 'error') && taskTextBefore($index); as again) { <button type="button" class="act" (click)="retryTask(again)">Ajustar y reintentar</button> }
+                    </span>
+                  </div>
+                }
+              </article>
+            } @else {
             <article class="msg" [class.msg--me]="m.role === 'user'">
               @if (m.role === 'user' && m.context && (m.context.file || m.context.endpoint)) {
                 <span class="msg__ctx">{{ m.context.file }}{{ m.context.line ? ':' + m.context.line : '' }} {{ m.context.endpoint }}</span>
@@ -200,6 +225,7 @@ const ROUTE_LABEL: Record<string, string> = {
                 @if (apply()[msgKey(m)]; as st) { <ng-container [ngTemplateOutlet]="applyTpl" [ngTemplateOutletContext]="{ $implicit: st }" /> }
               }
             </article>
+            }
           }
           @if (busy()) { <div class="typing" aria-label="La IA está respondiendo"><span></span><span></span><span></span></div> }
           @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
@@ -224,6 +250,10 @@ const ROUTE_LABEL: Record<string, string> = {
             </div>
           }
           @if (voiceTip()) { <p class="tip">{{ voiceTip() }}</p> }
+          <div class="modes" role="radiogroup" aria-label="Qué quieres hacer">
+            <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'preguntar'" [attr.aria-checked]="mode() === 'preguntar'" (click)="mode.set('preguntar')" title="Conversa con la IA: no cambia archivos">Preguntar</button>
+            <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'cambio'" [attr.aria-checked]="mode() === 'cambio'" (click)="mode.set('cambio')" title="La IA prepara el cambio y Guardian lo valida antes de mostrártelo">Pedir un cambio</button>
+          </div>
           <div class="input">
             <textarea
               #box
@@ -232,7 +262,7 @@ const ROUTE_LABEL: Record<string, string> = {
               (input)="draft.set($any($event.target).value); grow()"
               (keydown.enter)="onEnter($any($event))"
               (paste)="onPaste($event)"
-              placeholder="Escribe, pega una imagen o dicta…"
+              [placeholder]="mode() === 'cambio' ? 'Describe el cambio que quieres (Guardian lo valida antes de aplicarlo)…' : 'Escribe, pega una imagen o dicta…'"
               aria-label="Mensaje para la IA"
             ></textarea>
             <label class="icon-btn" title="Adjuntar imagen">
@@ -242,7 +272,7 @@ const ROUTE_LABEL: Record<string, string> = {
             <button type="button" class="icon-btn" [class.is-rec]="listening()" (click)="toggleVoice()" [title]="listening() ? 'Detener dictado' : 'Dictar por voz'" [attr.aria-label]="listening() ? 'Detener dictado' : 'Dictar por voz'">
               <app-icon name="mic" [size]="18" />
             </button>
-            <button type="button" class="send" [disabled]="busy() || (!draft().trim() && !pending().length)" (click)="send()" aria-label="Enviar">
+            <button type="button" class="send" [disabled]="busy() || (!draft().trim() && !pending().length) || (mode() === 'cambio' && draft().trim().length < 3)" (click)="send()" [attr.aria-label]="mode() === 'cambio' ? 'Enviar la tarea' : 'Enviar'">
               <app-icon name="up" [size]="18" />
             </button>
           </div>
@@ -376,6 +406,18 @@ const ROUTE_LABEL: Record<string, string> = {
     .tip { margin: 0; color: var(--color-text-muted); font-size: var(--font-xs); }
     .input { display: flex; align-items: flex-end; gap: var(--space-1); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
     .input:focus-within { border-color: var(--color-primary); }
+    .modes { display: inline-flex; gap: 2px; margin-bottom: var(--space-2); padding: 2px; border-radius: var(--radius-full); background: var(--color-surface-alt); }
+    .mode { min-height: 28px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-full); background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+    .mode.is-on { background: var(--color-surface); color: var(--color-text); box-shadow: 0 1px 2px var(--color-shadow-soft); font-weight: 600; }
+    .mode:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+    .task-tag { display: inline-flex; align-items: center; gap: 4px; align-self: flex-end; font-size: var(--font-xs); color: var(--color-primary); font-weight: 600; }
+    .task-text { white-space: pre-wrap; max-height: 9.5em; overflow: hidden; }
+    .task-card { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-alt); font-size: var(--font-sm); }
+    .task-card--ok { border-color: var(--color-success); }
+    .task-card--bad { border-color: var(--color-danger); }
+    .task-card__body { display: grid; gap: 2px; flex: 1; min-width: 0; }
+    .task-card__body .muted { font-size: var(--font-xs); white-space: pre-wrap; }
+    .task-card__acts { display: flex; flex-wrap: wrap; gap: var(--space-1); }
     .input textarea { flex: 1; min-height: 32px; max-height: 160px; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: none; }
     .input textarea:focus-visible { outline: none; }
     .send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 0; border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-primary-contrast); cursor: pointer; }
@@ -407,6 +449,13 @@ export class ChatBubble implements OnDestroy {
   private readonly scroller = viewChild<ElementRef<HTMLDivElement>>('scroller');
   private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
   private readonly headMascot = viewChild<Mascot>('headMascot');
+  private readonly conversations = inject(Conversations);
+  private readonly runner = inject(TaskRunner);
+  /** Preguntar (conversación) o Pedir un cambio (tarea validada por Guardian): todo queda en la misma conversación. */
+  protected readonly mode = signal<'preguntar' | 'cambio'>('preguntar');
+  /** Abrir directamente en modo «Pedir un cambio» (la página Nueva tarea). */
+  readonly startInTaskMode = input(false);
+  protected readonly TASK_LABEL: Record<string, string> = { enviada: 'Encargo enviado', propuesta: 'Propuesta lista', rechazada: 'Rechazada por Guardian', error: 'La tarea se detuvo', aplicada: 'Aplicada' };
 
   /** Modo página: siempre abierto y ocupando la pantalla (PWA del teléfono). */
   readonly page = input(false);
@@ -487,6 +536,25 @@ export class ChatBubble implements OnDestroy {
         this.box()?.nativeElement.focus();
       }, 30);
     });
+    // La conversación actual es compartida con «Nueva tarea»: se carga y se refresca cuando cambia.
+    effect(() => {
+      const id = this.conversations.currentId();
+      this.conversations.version();
+      const visible = this.open() || this.page();
+      untracked(() => {
+        if (!visible || !id) return;
+        if (this.busy() && this.session()?.id === id) return;
+        void this.client
+          .chatGet(id)
+          .then((s) => {
+            if (this.conversations.currentId() === id) this.session.set(s);
+          })
+          .catch(() => this.conversations.select(undefined));
+      });
+    });
+    effect(() => {
+      if (this.startInTaskMode()) untracked(() => this.mode.set('cambio'));
+    });
     // Al cambiar de proyecto, la conversación anterior ya no aplica.
     effect(() => {
       this.client.projectVersion();
@@ -531,6 +599,7 @@ export class ChatBubble implements OnDestroy {
   }
 
   protected newChat(): void {
+    this.conversations.select(undefined);
     this.session.set(undefined);
     this.localImages.set({});
     this.showHistory.set(false);
@@ -540,6 +609,7 @@ export class ChatBubble implements OnDestroy {
   protected async load(id: string): Promise<void> {
     try {
       this.session.set(await this.client.chatGet(id));
+      this.conversations.select(id);
       this.localImages.set({});
       this.showHistory.set(false);
     } catch (e) {
@@ -736,8 +806,49 @@ export class ChatBubble implements OnDestroy {
     if (id) void this.router.navigate(['/propuestas', id]);
   }
 
+  /** «Pedir un cambio»: la tarea va a la cola de la IA y queda registrada en esta conversación. */
+  private async sendTask(): Promise<void> {
+    const text = this.draft().trim();
+    if (this.busy() || text.length < 3) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      if (this.session()?.id) this.conversations.select(this.session()!.id);
+      const ctx = this.withContext() && !this.page() ? this.ctx() : {};
+      const files = await this.filesFor([ctx.file]);
+      await this.runner.start({ task: text, files });
+      this.draft.set('');
+      this.grow();
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Tarea en marcha de un mensaje (para mostrar «en cola» / «la IA trabaja»). */
+  protected liveJob(jobId?: string) {
+    return jobId ? this.runner.jobs().find((j) => j.id === jobId && (j.status === 'running' || j.status === 'queued')) : undefined;
+  }
+
+  /** El encargo original (mensaje anterior) para ajustarlo y reintentar. */
+  protected taskTextBefore(i: number): string | undefined {
+    const prev = this.messages()[i - 1];
+    return prev?.role === 'user' && prev.task ? this.display(prev) : undefined;
+  }
+
+  protected retryTask(text: string): void {
+    this.mode.set('cambio');
+    this.draft.set(text);
+    setTimeout(() => {
+      this.grow();
+      this.box()?.nativeElement.focus();
+    }, 30);
+  }
+
+  /** «Editar como tarea»: se ajusta aquí mismo, en la misma conversación, en modo «Pedir un cambio». */
   protected toTask(task: string): void {
-    void this.router.navigate(['/nueva'], { queryParams: { tarea: task } });
+    this.retryTask(task);
   }
 
   protected async copy(text: string): Promise<void> {
@@ -860,6 +971,7 @@ export class ChatBubble implements OnDestroy {
   }
 
   protected async send(): Promise<void> {
+    if (this.mode() === 'cambio') return this.sendTask();
     const text = this.draft().trim();
     const images = this.pending();
     if (this.busy() || (!text && !images.length)) return;
@@ -895,6 +1007,7 @@ export class ChatBubble implements OnDestroy {
         context,
       });
       this.session.set(r.session);
+      this.conversations.select(r.session.id);
       void this.refreshList();
     } catch (e) {
       this.session.set(prev);

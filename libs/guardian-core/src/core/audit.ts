@@ -50,7 +50,11 @@ export type AuditEventType =
   | 'project.skill-removed'
   | 'git.action'
   | 'api.linked'
-  | 'api.unlinked';
+  | 'api.unlinked'
+  | 'pentest.run'
+  | 'pentest.plan'
+  | 'pentest.step'
+  | 'pentest.host-allowed';
 
 export interface AuditEntry {
   id: string;

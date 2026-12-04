@@ -1,5 +1,6 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import type { TaskJobDto, TaskRequestDto } from '@guardian/contracts';
+import { Conversations } from './conversations';
 import { GuardianClient } from './guardian-client';
 
 /**
@@ -9,6 +10,9 @@ import { GuardianClient } from './guardian-client';
 @Injectable({ providedIn: 'root' })
 export class TaskRunner {
   private readonly client = inject(GuardianClient);
+  private readonly conversations = inject(Conversations);
+  /** Conversación donde quedó registrada cada tarea (para anotar cómo terminó). */
+  private readonly chatOf = new Map<string, string>();
   readonly jobs = signal<TaskJobDto[]>([]);
   /** Tarea que se muestra en Nueva (la última que enviaste o la que abriste). */
   readonly current = signal<string | undefined>(undefined);
@@ -38,13 +42,41 @@ export class TaskRunner {
     return this.tasks.get(id);
   }
 
-  async start(req: TaskRequestDto): Promise<TaskJobDto> {
+  async start(req: TaskRequestDto, title?: string): Promise<TaskJobDto> {
     const job = await this.client.taskStart(req);
     this.tasks.set(job.id, req.task);
     this.jobs.update((list) => [job, ...list.filter((j) => j.id !== job.id)]);
     this.current.set(job.id);
     this.schedule(400);
+    void this.record(job.id, req.task, title);
     return job;
+  }
+
+  /** La tarea queda en la conversación actual (Nueva tarea y chat son la misma conversación). */
+  private async record(jobId: string, task: string, title?: string): Promise<void> {
+    try {
+      const s = await this.client.chatAddTask({ chatId: this.conversations.currentId(), task, title, jobId });
+      this.chatOf.set(jobId, s.id);
+      this.conversations.select(s.id);
+      this.conversations.changed();
+    } catch {
+      /* sin conversación: la tarea sigue igual */
+    }
+  }
+
+  /** Anota en la conversación cómo terminó cada tarea registrada. */
+  private settle(list: TaskJobDto[]): void {
+    for (const j of list) {
+      const chatId = this.chatOf.get(j.id);
+      if (!chatId || isActive(j)) continue;
+      this.chatOf.delete(j.id);
+      const status = j.status === 'error' ? 'error' : j.result?.status === 'pending_approval' ? 'propuesta' : 'rechazada';
+      const detail = j.status === 'error' ? j.error : j.result?.violations?.length ? j.result.violations.slice(0, 3).map((v) => `[${v.code}] ${v.message}`).join('\n') : undefined;
+      void this.client
+        .chatUpdateTask({ chatId, jobId: j.id, status, taskId: j.result?.taskId, detail })
+        .then(() => this.conversations.changed())
+        .catch(() => undefined);
+    }
   }
 
   /** Quita de la cola una tarea que aún no empezó. */
@@ -66,6 +98,7 @@ export class TaskRunner {
     try {
       const list = await this.client.taskJobs();
       this.jobs.set(list);
+      this.settle(list);
       if (list.some(isActive)) this.schedule(1000);
     } catch {
       /* sin conexión: se reintenta en la próxima acción */
@@ -83,6 +116,7 @@ export class TaskRunner {
     if (!active.length) return;
     const fresh = await Promise.all(active.map((j) => this.client.taskJob(j.id).catch(() => j)));
     this.jobs.update((list) => list.map((j) => fresh.find((f) => f.id === j.id) ?? j));
+    this.settle(fresh);
     if (fresh.some(isActive)) this.schedule(1000);
   }
 }
