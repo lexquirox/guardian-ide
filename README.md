@@ -18,7 +18,7 @@ IDE gratuito que pone reglas, revisión y aprobación humana entre la IA y tu c�
 
 [Descargar](https://guardian.info-mat.com) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Empezar](#empezar) · [Contribuir](#contribuir)
 
-<img src="docs/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" />
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-inicio-dark.webp" /><img src="docs/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" /></picture>
 
 </div>
 
@@ -57,12 +57,16 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/app-propuestas.webp" alt="Propuestas: nada toca tu código sin tu aprobación" /><br /><sub><b>Propuestas:</b> nada toca tu código sin tu aprobación.</sub></td>
-    <td width="50%"><img src="docs/img/app-seguridad.webp" alt="Seguridad del desarrollo: controles por proyecto" /><br /><sub><b>Seguridad:</b> controles por proyecto, explicados.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-propuestas-dark.webp" /><img src="docs/img/app-propuestas.webp" alt="Propuestas: nada toca tu código sin tu aprobación" /></picture><br /><sub><b>Propuestas:</b> nada toca tu código sin tu aprobación.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-seguridad-dark.webp" /><img src="docs/img/app-seguridad.webp" alt="Seguridad del desarrollo: controles por proyecto" /></picture><br /><sub><b>Seguridad:</b> controles por proyecto, explicados.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/img/app-produccion.webp" alt="Pase a producción con evidencia" /><br /><sub><b>Producción:</b> solo se publica con todo en verde.</sub></td>
-    <td width="50%"><img src="docs/img/app-rendimiento.webp" alt="Rendimiento medido con benchmarks válidos" /><br /><sub><b>Rendimiento:</b> benchmarks con reglas de validez.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-produccion-dark.webp" /><img src="docs/img/app-produccion.webp" alt="Pase a producción con evidencia" /></picture><br /><sub><b>Producción:</b> solo se publica con todo en verde.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-rendimiento-dark.webp" /><img src="docs/img/app-rendimiento.webp" alt="Rendimiento medido con benchmarks válidos" /></picture><br /><sub><b>Rendimiento:</b> benchmarks con reglas de validez.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-modos-dark.webp" /><img src="docs/img/app-modos.webp" alt="Bienvenida: tus proyectos por etapa y tres formas de empezar: Auditoría, Crear app y Desarrollar" /></picture><br /><sub><b>Modos de trabajo:</b> crear, desarrollar o auditar, cada uno con su menú.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-pentest-dark.webp" /><img src="docs/img/app-pentest.webp" alt="Pen testing: pruebas seguras contra tu propia app y plan de ataque con IA" /></picture><br /><sub><b>Pen testing:</b> ataca tu propia app antes que otros.</sub></td>
   </tr>
 </table>
 
