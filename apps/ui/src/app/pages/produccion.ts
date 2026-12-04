@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import type { ProductionCheckDto, ProductionPolicyDto, ProductionReportDto } from '@guardian/contracts';
+import { CodeChanges } from '../core/code-changes';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 import { LinkedText } from '../shared/config-link';
@@ -179,8 +180,10 @@ export class Produccion {
   constructor() {
     effect(() => {
       this.client.projectVersion();
+      this.client.codeVersion();
       untracked(() => void this.load());
     });
+    inject(CodeChanges).watch(inject(DestroyRef));
   }
 
   protected async load(): Promise<void> {

@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AssessmentDto, PentestReportDto, ProductionReportDto } from '@guardian/contracts';
+import { CodeChanges } from '../core/code-changes';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 import { ReadinessCard } from '../shared/readiness-card';
@@ -115,8 +116,10 @@ export class Auditoria {
   constructor() {
     effect(() => {
       this.client.projectVersion();
+      this.client.codeVersion();
       untracked(() => void this.load());
     });
+    inject(CodeChanges).watch(inject(DestroyRef));
   }
 
   private async load(): Promise<void> {

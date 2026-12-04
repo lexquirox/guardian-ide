@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { diagnoseRun, portArgs, versionConflicts } from '../src/core/index.js';
+import { diagnoseRun, permissionTerminalFixes, portArgs, versionConflicts } from '../src/core/index.js';
 
 test('sin node_modules → instalar dependencias (con permiso)', () => {
   const [i] = diagnoseRun({ log: ['$ npm run start', 'sh: ng: command not found'], running: false, exitCode: 127, script: 'start', hasNodeModules: false });
@@ -74,4 +74,22 @@ test('lanzador de varias partes: cada web con su PORT fijo y sin «cambiar de pu
   const port = r.find((i) => i.id === 'port')!;
   assert.equal(port.fixes[0]!.kind, 'terminal');
   assert.match(port.fixes[0]!.command ?? '', /lsof -nP -iTCP:4200/);
+});
+
+test('permiso denegado al borrar dentro de dist: se ofrece borrar la carpeta generada con sudo', () => {
+  const line = "Error EACCES: permission denied, unlink '/Users/a/Sites/school/api/dist/app.module.d.ts'";
+  const fixes = permissionTerminalFixes(line, 'darwin');
+  assert.equal(fixes[0]?.admin, true);
+  assert.equal(fixes[0]?.command, "sudo chflags -R nouchg '/Users/a/Sites/school/api/dist' && sudo rm -rf '/Users/a/Sites/school/api/dist'");
+  assert.match(fixes[0]?.label ?? '', /dist/);
+  assert.equal(fixes[1]?.command, "ls -leO '/Users/a/Sites/school/api/dist/app.module.d.ts'");
+  const [issue] = diagnoseRun({ log: [line], running: false, exitCode: 1, script: 'start:dev' });
+  assert.equal(issue?.id, 'permissions');
+  assert.match(issue?.fixes[0]?.command ?? '', /rm -rf/);
+});
+
+test('permiso denegado fuera de carpetas generadas: se devuelve la propiedad sin borrar nada', () => {
+  const fixes = permissionTerminalFixes("EACCES: permission denied, unlink '/Users/a/app/src/main.ts'", 'linux');
+  assert.equal(fixes[0]?.command, `sudo chown -R "$(whoami)" '/Users/a/app/src' && chmod -R u+rwX '/Users/a/app/src'`);
+  assert.doesNotMatch(fixes[0]?.command ?? '', /rm /);
 });

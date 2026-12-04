@@ -347,11 +347,15 @@ export class GuardianClient implements GuardianApi {
   reject(taskId: string, note?: string): Promise<unknown> {
     return this.ipc ? this.desktop('reject', taskId, note) : this.http('POST', `/guardian/proposals/${taskId}/reject`, { note });
   }
-  apply(taskId: string, commit: boolean): Promise<unknown> {
-    return this.ipc ? this.desktop('apply', taskId, commit) : this.http('POST', `/guardian/proposals/${taskId}/apply`, { commit });
+  async apply(taskId: string, commit: boolean): Promise<unknown> {
+    const r = await (this.ipc ? this.desktop('apply', taskId, commit) : this.http('POST', `/guardian/proposals/${taskId}/apply`, { commit }));
+    this.codeChanged();
+    return r;
   }
-  rollback(taskId: string, force: boolean): Promise<unknown> {
-    return this.ipc ? this.desktop('rollback', taskId, force) : this.http('POST', `/guardian/proposals/${taskId}/rollback`, { force });
+  async rollback(taskId: string, force: boolean): Promise<unknown> {
+    const r = await (this.ipc ? this.desktop('rollback', taskId, force) : this.http('POST', `/guardian/proposals/${taskId}/rollback`, { force }));
+    this.codeChanged();
+    return r;
   }
   historyReport(): Promise<StrategicSummaryDto> {
     return this.ipc ? this.desktop('historyReport') : this.http('GET', '/guardian/history');
@@ -833,6 +837,16 @@ export class GuardianClient implements GuardianApi {
 
   /** Sube cada vez que cambia el proyecto abierto (desde la app o desde el menú Archivo). */
   readonly projectVersion = signal(0);
+
+  /**
+   * Sube cada vez que cambia el código del proyecto: una propuesta aplicada o revertida (desde
+   * aquí, el chat o una cadena automática; ver CodeChanges). Las pantallas de auditoría la
+   * escuchan para recalcular solas, sin «Analizar de nuevo».
+   */
+  readonly codeVersion = signal(0);
+  codeChanged(): void {
+    this.codeVersion.update((v) => v + 1);
+  }
 
   constructor() {
     if (this.isDesktop) {

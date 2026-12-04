@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { safeResource } from '../core/safe-resource';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import type { AssessmentDto } from '@guardian/contracts';
+import { CodeChanges } from '../core/code-changes';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 
@@ -22,6 +23,9 @@ import { Icon } from '../shared/icon';
         <p class="muted">
           {{ client.project().name ?? 'Proyecto' }}{{ stack() ? ' · ' + stack() : '' }} ·
           Guardian v{{ versions.value()?.current ?? '—' }}
+          @if (auto()) {
+            <span class="auto" role="status">· {{ running() ? 'Actualizando con los cambios aplicados…' : 'Actualizado con los cambios aplicados' }}</span>
+          }
         </p>
       </div>
       <button class="pill" type="button" (click)="run()" [disabled]="running()">
@@ -137,6 +141,7 @@ import { Icon } from '../shared/icon';
     </section>
   `,
   styles: `
+    .auto { color: var(--color-success); }
     :host { display: grid; gap: var(--space-6); max-width: 1180px; margin: 0 auto; }
     .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
     .head h1 { margin-bottom: var(--space-1); }
@@ -237,13 +242,36 @@ export class Adecuacion {
   });
   protected readonly timeline = computed(() => [...(this.versions.value()?.versions ?? [])].reverse().slice(0, 12));
 
+  /** El último análisis lo disparó un cambio aplicado (no el botón). */
+  protected readonly auto = signal(false);
+  private again = false;
+
   constructor() {
     // Al llegar recién preparado, el diagnóstico corre solo.
     if (this.client.project().initialized) void this.run();
+    // Cada propuesta aplicada o revertida (aquí, en el chat o en una cadena) vuelve a analizar.
+    inject(CodeChanges).watch(inject(DestroyRef));
+    let first = true;
+    effect(() => {
+      this.client.codeVersion();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() => {
+        if (this.client.project().initialized) void this.run(true);
+      });
+    });
   }
 
-  async run(): Promise<void> {
+  async run(auto = false): Promise<void> {
+    // Si ya está analizando, se repite al terminar para incluir el cambio más reciente.
+    if (this.running()) {
+      this.again = true;
+      return;
+    }
     this.running.set(true);
+    this.auto.set(auto);
     this.error.set('');
     try {
       this.result.set(await this.client.assessProject());
@@ -251,6 +279,10 @@ export class Adecuacion {
       this.error.set((e as Error).message);
     } finally {
       this.running.set(false);
+    }
+    if (this.again) {
+      this.again = false;
+      void this.run(true);
     }
   }
 

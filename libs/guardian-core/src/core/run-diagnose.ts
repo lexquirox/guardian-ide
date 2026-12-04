@@ -212,7 +212,7 @@ export function diagnoseRun(facts: RunFacts): RunIssue[] {
       title: 'El sistema negó un permiso',
       detail: 'El proceso intentó leer, escribir o abrir algo sin permiso (archivo, carpeta o puerto bajo 1024). Guardian no eleva permisos solo: puedes resolverlo en la terminal, donde revisa el comando y te pide permiso (y tu contraseña de administrador si hace falta).',
       evidence: perm.line,
-      fixes: [permissionTerminalFix(perm.line), ...aiFixes(facts, 'permiso denegado')],
+      fixes: [...permissionTerminalFixes(perm.line), ...aiFixes(facts, 'permiso denegado')],
     });
   }
 
@@ -275,17 +275,63 @@ export function portArgs(command: string | undefined, port: number): { args: str
   return { args: [], env: { PORT: String(port) } };
 }
 
-/** Propone un comando para la terminal según la línea del error (no se ejecuta solo). */
-export function permissionTerminalFix(line: string): RunFix {
+/** Carpetas que la compilación genera y vuelve a crear: borrarlas no pierde nada. */
+const GENERATED_DIR = /^(?:dist|build|out|\.angular|\.next|\.nuxt|\.output|\.svelte-kit|coverage|\.turbo|\.cache)$/;
+
+const shq = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
+
+/**
+ * Comandos para la terminal según la línea del error (nunca se ejecutan solos).
+ *
+ * Un EACCES al borrar o renombrar dentro de una carpeta generada (dist, build, .angular…) casi
+ * siempre es un archivo que quedó de otro usuario (una compilación con sudo o en un contenedor),
+ * bloqueado (chflags uchg) o con una ACL que niega borrar: `chown` solo no lo arregla. Como la
+ * carpeta se regenera al compilar, lo más seguro es borrarla con permiso de administrador.
+ */
+export function permissionTerminalFixes(line: string, platform: NodeJS.Platform = process.platform): RunFix[] {
   if (/[\\/]\.npm\b|_cacache|npm-cache/i.test(line)) {
-    return { kind: 'terminal', label: 'Reparar la caché de npm en la terminal (administrador)', command: 'sudo chown -R "$(whoami)" ~/.npm', admin: true };
+    return [{ kind: 'terminal', label: 'Reparar la caché de npm en la terminal (administrador)', command: 'sudo chown -R "$(whoami)" ~/.npm', admin: true }];
   }
   if (/listen\s+EACCES|bind EACCES|:(?:[1-9]\d{0,2}|10[01]\d|102[0-3])\b/i.test(line) && /listen|bind|port/i.test(line)) {
-    return { kind: 'terminal', label: 'Ver qué usa el puerto en la terminal', command: 'lsof -nP -iTCP -sTCP:LISTEN' };
+    return [{ kind: 'terminal', label: 'Ver qué usa el puerto en la terminal', command: 'lsof -nP -iTCP -sTCP:LISTEN' }];
   }
   const path = /['"]((?:\/|[A-Za-z]:\\)[^'"]+)['"]/.exec(line)?.[1];
-  if (path) return { kind: 'terminal', label: 'Revisar los permisos en la terminal', command: `ls -la '${path.replace(/'/g, '')}'` };
-  return { kind: 'terminal', label: 'Abrir la terminal para resolverlo' };
+  if (!path) return [{ kind: 'terminal', label: 'Abrir la terminal para resolverlo' }];
+  const windows = platform === 'win32';
+  if (windows) return [{ kind: 'terminal', label: 'Revisar los permisos en la terminal', command: `icacls "${path.replace(/"/g, '')}"` }];
+
+  const mac = platform === 'darwin';
+  const parts = path.split('/');
+  const genAt = parts.findIndex((p, i) => i > 0 && GENERATED_DIR.test(p));
+  const fixes: RunFix[] = [];
+  if (genAt > 0) {
+    const dir = parts.slice(0, genAt + 1).join('/');
+    const name = parts[genAt];
+    fixes.push({
+      kind: 'terminal',
+      label: `Borrar la carpeta generada «${name}» (se vuelve a crear al compilar; pide tu contraseña)`,
+      command: mac ? `sudo chflags -R nouchg ${shq(dir)} && sudo rm -rf ${shq(dir)}` : `sudo rm -rf ${shq(dir)}`,
+      admin: true,
+    });
+  } else {
+    // Borrar o renombrar depende de la carpeta que lo contiene; leer o escribir, del propio archivo.
+    const target = /\b(?:unlink|rmdir|rename)\b/i.test(line) && parts.length > 2 ? parts.slice(0, -1).join('/') : path;
+    fixes.push({
+      kind: 'terminal',
+      label: 'Devolverte el permiso sobre estos archivos (pide tu contraseña)',
+      command: mac
+        ? `sudo chflags -R nouchg ${shq(target)} && sudo chmod -RN ${shq(target)} && sudo chown -R "$(whoami)" ${shq(target)} && chmod -R u+rwX ${shq(target)}`
+        : `sudo chown -R "$(whoami)" ${shq(target)} && chmod -R u+rwX ${shq(target)}`,
+      admin: true,
+    });
+  }
+  fixes.push({ kind: 'terminal', label: 'Ver quién es el dueño y los bloqueos', command: mac ? `ls -leO ${shq(path)}` : `ls -la ${shq(path)}` });
+  return fixes;
+}
+
+/** Compatibilidad: la primera solución propuesta. */
+export function permissionTerminalFix(line: string): RunFix {
+  return permissionTerminalFixes(line)[0]!;
 }
 
 /**
