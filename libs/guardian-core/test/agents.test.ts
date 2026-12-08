@@ -217,3 +217,66 @@ test('reutilizar: una tarea ya aplicada y con los archivos iguales no necesita l
   assert.equal(findReusableTask(p.root, 'Crea la utilidad hecho').reusable, false, 'alguien cambió el archivo: hay que rehacerla');
   assert.equal(findReusableTask(p.root, 'Otra tarea distinta').reusable, false);
 });
+
+test('piloto: asignado en automático revisa solo lo que cambió, avisa en la conversación y deja tareas para quien corrige', async () => {
+  const { runAgentTurn, readAutoState, listChains, listChats, getChat, setAgentChat } = await import('../src/core/index.js');
+  const p = project();
+  saveAgent(p.root, { name: 'Revisor de pagos', role: 'seguridad', mode: 'revisa', sides: [], paths: ['src/payments/**'], handoffTo: ['backend'] });
+  saveAgent(p.root, { name: 'Backend de pagos', role: 'backend', mode: 'propone', sides: ['api'], paths: ['src/**'] });
+  setAssigned(p.root, 'revisor-de-pagos', true);
+  setAssigned(p.root, 'backend-de-pagos', true);
+  const calls: LlmRequest[] = [];
+  const provider: LlmProvider = {
+    complete: async (req) => {
+      calls.push(req);
+      req.onUsage?.({ provider: 'anthropic', model: 'm', inputTokens: 10, outputTokens: 10, costUsd: 0.01 });
+      return JSON.stringify({ findings: [{ file: 'src/payments/limits.service.ts', line: 2, severity: 'alta', title: 'Monto sin validar', detail: 'Acepta montos negativos', task: 'Valida que el monto sea positivo' }] });
+    },
+  };
+  const r1 = await runAgentTurn(p, provider, 'revisor-de-pagos');
+  assert.equal(r1.called, true);
+  assert.equal(calls.length, 1);
+  // Aviso en la conversación, firmado por el agente.
+  const chats = listChats(p);
+  assert.equal(chats.length, 1);
+  const msg = getChat(p, chats[0]!.id).messages.at(-1)!;
+  assert.equal(msg.agent?.id, 'revisor-de-pagos');
+  assert.match(msg.content, /Monto sin validar/);
+  assert.match(msg.content, /Backend de pagos/);
+  // La tarea va a una cadena, con el agente que corrige (pasa por la IA, Guardian y tu aprobación).
+  const chain = listChains(p.root).find((c) => c.title === 'Hallazgos de Revisor de pagos')!;
+  assert.ok(chain);
+  assert.match(chain.steps[0]!.task, /guardian:agente backend-de-pagos/);
+  assert.equal(chain.autoApprove ?? false, false, 'nada se aprueba solo');
+  // Nada cambió: no vuelve a llamar a la IA.
+  const r2 = await runAgentTurn(p, provider, 'revisor-de-pagos');
+  assert.equal(r2.called, false);
+  assert.equal(calls.length, 1);
+  assert.equal(readAutoState(p.root)['revisor-de-pagos']!.state, 'al-dia');
+  // Cambia un archivo: revisa solo ese y no repite la tarea del mismo hallazgo.
+  writeFileSync(join(p.root, 'src/payments/nuevo.ts'), 'export const n = 1;\n');
+  const r3 = await runAgentTurn(p, provider, 'revisor-de-pagos', { force: true });
+  assert.equal(r3.called, true);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1]!.messages[0]!.content as string, /nuevo\.ts/);
+  assert.doesNotMatch(calls[1]!.messages[0]!.content as string, /limits\.service\.ts/);
+  assert.equal(listChains(p.root).filter((c) => c.title === 'Hallazgos de Revisor de pagos').length, 1, 'el mismo hallazgo no se vuelve a encargar');
+  void setAgentChat;
+});
+
+test('piloto: sin tope configurado usa uno prudente y avisa al llegar', async () => {
+  const { runAgentTurn, readAutoState, AUTO_DEFAULT_DAILY_USD } = await import('../src/core/index.js');
+  const p = project();
+  saveAgent(p.root, { name: 'Revisor', role: 'seguridad', mode: 'revisa', sides: [], paths: ['src/payments/**'] });
+  setAssigned(p.root, 'revisor', true);
+  recordUsage(p.root, 'x', { provider: 'anthropic', model: 'm', inputTokens: 1, outputTokens: 1, costUsd: AUTO_DEFAULT_DAILY_USD + 0.5 }, { kind: 'automatizacion', agent: 'revisor' });
+  let n = 0;
+  const provider: LlmProvider = { complete: async () => (n++, '{"findings":[]}') };
+  const r = await runAgentTurn(p, provider, 'revisor');
+  assert.equal(n, 0, 'no llama a la IA pasado el tope');
+  assert.equal(r.state, 'tope');
+  assert.equal(readAutoState(p.root)['revisor']!.state, 'tope');
+  // En modo manual no hace nada solo.
+  saveAgent(p.root, { name: 'Revisor', role: 'seguridad', mode: 'revisa', sides: [], paths: ['src/payments/**'], autonomy: 'manual' });
+  assert.equal((await runAgentTurn(p, provider, 'revisor', { force: true })).state, 'manual');
+});

@@ -146,24 +146,22 @@ import {
   type CostSettingsUpdate,
   usageReport,
   AgentError,
+  runAgentReview,
+  startAgentAutopilot,
   addChatAgentNotice,
   agentDraftPrompt,
-  agentReviewPrompt,
   agentSuggestPrompt,
   agentsOverview,
-  agentBudgetBlock,
   findReusableTask,
   getAgent,
   lastAgentReview,
   parseAgentDraft,
   parseAgentSuggestion,
-  parseReviewFindings,
-  planAgentReview,
   recordUsage,
   removeAgent,
   saveAgent,
-  saveAgentReview,
   setAssigned,
+  setAgentChat,
   suggestAgentByRules,
 } from '@guardian/core';
 import type { AgentDto, AgentReviewDto, AgentSuggestionDto, SkillDto, SkillStepDto, ChainActionDto, ChatApplyResultDto, PipelineStatusDto, ChatSendDto, GuardianApi, PendingProposalDto, SecurityOptionsDto, SecurityOptionsUpdateDto, OpenApiDto, TaskProgressDto, TaskRequestDto, WorkspaceApi } from '@guardian/contracts';
@@ -425,10 +423,13 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
 Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que proponga pasa por la revisión de Guardian y por tu aprobación.`
       : `${agent.name} dejó de estar asignado a este proyecto. Sus propuestas y revisiones anteriores se conservan.`;
     try {
-      addChatAgentNotice(this.project, { chatId: input?.chatId, agent, text });
+      const session = addChatAgentNotice(this.project, { chatId: input?.chatId, agent, text: input?.assigned && agent.autonomy !== 'manual' ? `${text}\n\nTrabajo en automático: reviso cuando cambian mis archivos y te aviso aquí. Empiezo ahora.` : text });
+      if (input?.assigned) setAgentChat(this.project.root, agent.id, session.id);
     } catch {
       /* el aviso es informativo: la asignación ya quedó guardada */
     }
+    // Asignado en automático: empieza a trabajar ya (sin esperar la siguiente vuelta).
+    if (input?.assigned && agent.autonomy !== 'manual') this.agentPilot?.kick([agent.id]);
     return agentsOverview(this.project);
   }
 
@@ -484,23 +485,17 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
    * propone cambios), así que puede correr en paralelo con otras revisiones.
    */
   async agentReview(input: { id: string }): Promise<AgentReviewDto> {
-    const plan = this.agentOp(() => planAgentReview(this.project, String(input?.id)));
-    const blocked = agentBudgetBlock(this.project, plan.agent);
-    if (!plan.toReview.length) return saveAgentReview(this.project.root, plan, [], { note: plan.files.length ? 'Sin cambios desde la última revisión: no hizo falta llamar a la IA.' : 'No hay archivos dentro del alcance de este agente.' });
-    if (blocked) throw new Error(blocked);
-    let cost = 0;
-    const prompt = agentReviewPrompt(this.project, plan);
-    const reply = await this.deps.provider.complete({
-      system: prompt.system,
-      messages: [{ role: 'user', content: prompt.user }],
-      onUsage: (u) => {
-        const r = recordUsage(this.project.root, `revision-${plan.agent.id}`, u, { kind: 'directa', title: `Revisión de ${plan.agent.name}`, agent: plan.agent.id }, this.project.config.usage);
-        cost += r.costUsd ?? 0;
-      },
-    });
-    const findings = parseReviewFindings(reply, plan.toReview.map((f) => f.path));
-    const note = plan.deferred.length ? `${plan.deferred.length} archivo(s) quedan para la próxima revisión (límite de tamaño por revisión).` : undefined;
-    return saveAgentReview(this.project.root, plan, findings, { costUsd: Math.round(cost * 10000) / 10000, ...(note ? { note } : {}) });
+    const { fresh: _fresh, ...r } = await this.agentOpAsync(() => runAgentReview(this.project, this.deps.provider, String(input?.id)));
+    return r;
+  }
+
+  private async agentOpAsync<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof AgentError) throw new Error(e.message);
+      throw e;
+    }
   }
 
   async agentLastReview(id: string): Promise<AgentReviewDto | null> {
@@ -738,6 +733,8 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
 
   /** Arranca el programador (escritorio y servidor). Revisa sin IA; la IA solo al completarse un paso. */
   startAutomation(tickMs?: number): void {
+    // Agentes asignados en automático: miran sin IA si cambió el código y solo entonces revisan.
+    if (!this.agentPilot) this.agentPilot = startAgentAutopilot(() => this.project, () => this.deps.provider);
     if (this.automation || this.project.config.automation?.enabled === false) return;
     this.automation = startAutomation(() => this.project, () => this.deps.provider, tickMs);
   }
@@ -745,7 +742,11 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   stopAutomation(): void {
     this.automation?.stop();
     this.automation = undefined;
+    this.agentPilot?.stop();
+    this.agentPilot = undefined;
   }
+
+  private agentPilot?: { kick: (ids?: string[]) => void; stop: () => void };
 
   async automationList() {
     return {

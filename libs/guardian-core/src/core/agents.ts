@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type {
+  AgentAutoDto,
   AgentAvatarDto,
   AgentDto,
   AgentFindingDto,
@@ -235,6 +236,7 @@ export function normalizeAgentInput(raw: unknown): AgentDto {
     handoffTo: list(a.handoffTo, 6, 41).filter((s) => ID_RE.test(s)),
     ...((MODELS as string[]).includes(String(a.model)) ? { model: a.model as AgentModelDto } : {}),
     ...(budget !== undefined ? { dailyBudgetUsd: Math.round(budget * 100) / 100 } : {}),
+    ...(a.autonomy === 'manual' ? { autonomy: 'manual' as const } : {}),
     avatar: agentAvatar(t ? role : 'personalizado', id),
   };
 }
@@ -304,22 +306,52 @@ export function removeAgent(root: string, id: string, opts: { global?: boolean }
 
 // ── Asignación al proyecto ────────────────────────────────────────────────
 
-export function assignedAgents(root: string): string[] {
+interface AssignFile {
+  proyecto?: unknown;
+  /** Conversación donde cada agente avisa lo que hace. */
+  chats?: Record<string, unknown>;
+}
+
+function readAssign(root: string): { ids: string[]; chats: Record<string, string> } {
   try {
-    const raw = parseYaml(readFileSync(join(agentsDir(root), ASSIGN_FILE), 'utf8')) as { proyecto?: unknown };
-    return list(raw?.proyecto, 30, 41).filter((s) => ID_RE.test(s));
+    const raw = parseYaml(readFileSync(join(agentsDir(root), ASSIGN_FILE), 'utf8')) as AssignFile;
+    const chats: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw?.chats ?? {})) if (ID_RE.test(k) && /^[0-9a-f-]{36}$/i.test(String(v))) chats[k] = String(v);
+    return { ids: list(raw?.proyecto, 30, 41).filter((s) => ID_RE.test(s)), chats };
   } catch {
-    return [];
+    return { ids: [], chats: {} };
   }
 }
 
-export function setAssigned(root: string, id: string, assigned: boolean): string[] {
-  const now = assignedAgents(root).filter((x) => x !== id);
-  if (assigned) now.push(id);
+function writeAssign(root: string, data: { ids: string[]; chats: Record<string, string> }): void {
   mkdirSync(agentsDir(root), { recursive: true });
-  writeFileSync(join(agentsDir(root), ASSIGN_FILE), `# Agentes asignados a todo el proyecto (la IA los prefiere al sugerir quién hace cada tarea).\n${stringifyYaml({ proyecto: now })}`);
+  writeFileSync(join(agentsDir(root), ASSIGN_FILE), `# Agentes asignados a todo el proyecto (la IA los prefiere al sugerir quién hace cada tarea).\n${stringifyYaml({ proyecto: data.ids, ...(Object.keys(data.chats).length ? { chats: data.chats } : {}) })}`);
+}
+
+export function assignedAgents(root: string): string[] {
+  return readAssign(root).ids;
+}
+
+export function setAssigned(root: string, id: string, assigned: boolean): string[] {
+  const cur = readAssign(root);
+  const ids = cur.ids.filter((x) => x !== id);
+  if (assigned) ids.push(id);
+  else delete cur.chats[id];
+  writeAssign(root, { ids, chats: cur.chats });
   audit(root, 'project.agent-assigned', id, { assigned });
-  return now;
+  return ids;
+}
+
+/** Conversación donde el agente avisa lo que hace (la de su asignación). */
+export function agentChat(root: string, id: string): string | undefined {
+  return readAssign(root).chats[id];
+}
+
+export function setAgentChat(root: string, id: string, chatId: string): void {
+  const cur = readAssign(root);
+  if (cur.chats[id] === chatId) return;
+  cur.chats[id] = chatId;
+  writeAssign(root, cur);
 }
 
 // ── Alcance ───────────────────────────────────────────────────────────────
@@ -772,7 +804,16 @@ export function planAgentReview(project: GuardianProject, agentId: string, limit
   const changed: InputFile[] = [];
   const deferred: string[] = [];
   let bytes = 0;
-  for (const f of files) {
+  // Lo más reciente primero: lo que se acaba de cambiar se revisa antes que el código viejo.
+  const mtime = (f: string) => {
+    try {
+      return statSync(join(project.root, f)).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const ordered = files.map((f) => ({ f, m: mtime(f) })).sort((a, b) => b.m - a.m).map((x) => x.f);
+  for (const f of ordered) {
     let content: string;
     try {
       content = readFileSync(join(project.root, f), 'utf8');
@@ -909,6 +950,7 @@ export function agentsOverview(project: GuardianProject): AgentsOverviewDto {
       spentTodayUsd: agentSpentSince(root, a.id, since),
       ...(budget !== undefined ? { budgetUsd: budget } : {}),
       ...(review ? { lastReview: { at: review.at, findings: Object.values(review.files).reduce((n, f) => n + f.findings.length, 0) } } : {}),
+      auto: { ...(readAutoState(root)[a.id] ?? { state: 'esperando' as const }), enabled: a.autonomy !== 'manual' && assigned.includes(a.id) },
     };
   });
   const templates: AgentTemplateDto[] = AGENT_TEMPLATES.map(({ keywords: _k, breed: _b, accessory: _x, ...t }) => ({
@@ -918,4 +960,28 @@ export function agentsOverview(project: GuardianProject): AgentsOverviewDto {
     created: agents.some((a) => a.role === t.role),
   }));
   return { agents: status, templates, assigned, ...(fallback !== undefined ? { defaultDailyBudgetUsd: fallback } : {}) };
+}
+
+// ── Estado del modo automático (lo escribe el piloto de agentes) ─────────
+
+const AUTO_FILE = '_estado.json';
+
+export function readAutoState(root: string): Record<string, Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[] }> {
+  try {
+    return JSON.parse(readFileSync(join(agentsDir(root), AUTO_FILE), 'utf8')) as Record<string, Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[] }>;
+  } catch {
+    return {};
+  }
+}
+
+export function writeAutoState(root: string, id: string, patch: Partial<Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[] }>): void {
+  const all = readAutoState(root);
+  all[id] = { ...(all[id] ?? { state: 'esperando' }), ...patch } as Omit<AgentAutoDto, 'enabled'>;
+  mkdirSync(agentsDir(root), { recursive: true });
+  writeFileSync(join(agentsDir(root), AUTO_FILE), JSON.stringify(all, null, 2));
+}
+
+/** Clave de un hallazgo (para no avisar ni crear tareas dos veces por lo mismo). */
+export function findingKey(f: AgentFindingDto): string {
+  return `${f.file ?? ''}|${fold(f.title).replace(/\s+/g, ' ').trim()}`;
 }

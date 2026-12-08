@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import type { AgentDto, AgentFindingDto, AgentModeDto, AgentReviewDto, AgentSideDto, AgentsOverviewDto, AgentStageDto, AgentStatusDto, AgentTemplateDto } from '@guardian/contracts';
 import { Conversations } from '../core/conversations';
@@ -98,6 +98,7 @@ const lines = (t: string) =>
           <label class="field"><span>Tope diario (US$)</span>
             <input type="number" min="0" step="0.5" [value]="d.agent.dailyBudgetUsd ?? ''" [placeholder]="ov()?.defaultDailyBudgetUsd ? 'el de Ajustes: ' + ov()!.defaultDailyBudgetUsd : 'el de Ajustes'" (change)="patch({ dailyBudgetUsd: money(val($event)) })" />
           </label>
+          <label class="check small field--wide"><input type="checkbox" [checked]="d.agent.autonomy !== 'manual'" (change)="patch({ autonomy: checked($event) ? undefined : 'manual' })" /> Trabaja en automático cuando está asignado: revisa cuando cambian sus archivos, avisa en la conversación y deja tareas (que esperan tu aprobación)</label>
           <label class="check small field--wide"><input type="checkbox" [checked]="d.global" [disabled]="!!d.previousId" (change)="setGlobal(checked($event))" /> Guardarlo en mis agentes (para todos mis proyectos)</label>
         </div>
         <div class="row">
@@ -151,6 +152,14 @@ const lines = (t: string) =>
               <p class="muted small">Hoy: US$ {{ a.spentTodayUsd.toFixed(2) }}{{ a.budgetUsd !== undefined ? ' de ' + a.budgetUsd.toFixed(2) : ' (sin tope)' }}
                 @if (a.lastReview) { · Última revisión: {{ a.lastReview.findings }} hallazgo(s) }
               </p>
+              @if (a.auto?.enabled) {
+                <p class="auto small" [class.auto--busy]="a.auto!.state === 'revisando'" [class.auto--warn]="a.auto!.state === 'tope' || a.auto!.state === 'error'" role="status">
+                  <span class="pulse" aria-hidden="true"></span>
+                  <span><strong>En automático</strong> · {{ autoText(a) }}</span>
+                </p>
+              } @else if (a.assigned) {
+                <p class="muted small">Modo manual: trabaja solo cuando se lo pides.</p>
+              }
               <footer class="agent__foot">
                 <button type="button" class="pill" [disabled]="busy() || reviewing() === a.id" (click)="review(a)"><app-icon name="eye" [size]="16" /> {{ reviewing() === a.id ? 'Revisando…' : 'Revisar ahora' }}</button>
                 <button type="button" class="ghost" [disabled]="busy()" (click)="assign(a, !a.assigned)">{{ a.assigned ? 'Quitar del proyecto' : 'Asignar al proyecto' }}</button>
@@ -240,6 +249,13 @@ const lines = (t: string) =>
     .agent__head { display: flex; gap: var(--space-3); align-items: center; }
     .agent__t h4 { margin: 0; font-size: var(--font-base); display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
     .agent__t p, .agent p { margin: 0; }
+    .auto { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-success-soft); color: var(--color-text); }
+    .auto--warn { background: var(--color-warning-soft); }
+    .pulse { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-success); }
+    .auto--warn .pulse { background: var(--color-warning); }
+    .auto--busy .pulse { animation: pulse 1.2s var(--ease-standard) infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(1.6); } }
+    @media (prefers-reduced-motion: reduce) { .auto--busy .pulse { animation: none; } }
     .agent__foot { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-2); }
     .review { border-top: 1px solid var(--color-border); padding-top: var(--space-3); display: grid; gap: var(--space-2); }
     .findings { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
@@ -289,6 +305,11 @@ export class AgentsPanel {
       this.client.projectVersion();
       untracked(() => void this.load());
     });
+    // Mientras haya agentes en automático, se refresca su estado (sin IA: solo lee archivos de Guardian).
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && !this.draft() && this.ov()?.agents.some((a) => a.auto?.enabled)) void this.load();
+    }, 15_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 
   private async load(): Promise<void> {
@@ -328,6 +349,30 @@ export class AgentsPanel {
   protected sideNames(s: AgentSideDto[]): string {
     return s.map((x) => SIDES.find((y) => y.id === x)?.title ?? x).join(', ') || 'solo rutas extra';
   }
+  /** Qué hace ahora el agente en automático, en palabras. */
+  protected autoText(a: AgentStatusDto): string {
+    const au = a.auto;
+    if (!au) return '';
+    const when = (iso?: string) => {
+      if (!iso) return '';
+      const m = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+      return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`;
+    };
+    switch (au.state) {
+      case 'revisando':
+        return 'revisando los archivos que cambiaron…';
+      case 'al-dia':
+        return `al día${au.covered ? ` (${au.covered} archivos revisados)` : ''}; vuelve a mirar cuando cambie algo · ${when(au.at)}`;
+      case 'tope':
+      case 'error':
+        return au.note ?? '';
+      case 'sin-cambios':
+        return 'no hay archivos dentro de su alcance';
+      default:
+        return au.note ? `${au.note} · ${when(au.at)}` : 'empieza en la próxima vuelta (cada minuto mira si cambió algo, sin IA)';
+    }
+  }
+
   protected sev(s: AgentFindingDto['severity']): string {
     return SEVERITY[s];
   }

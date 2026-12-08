@@ -2117,7 +2117,24 @@ export interface AgentDto {
   model?: AgentModelDto;
   /** Tope de gasto diario (USD) de este agente; vacío = el de Ajustes. */
   dailyBudgetUsd?: number;
+  /**
+   * auto (por defecto): asignado al proyecto, revisa solo cuando cambian sus archivos, avisa en la
+   * conversación y deja sus hallazgos como tareas para el rol que propone cambios.
+   * manual: solo cuando lo pides.
+   */
+  autonomy?: 'auto' | 'manual';
   avatar: AgentAvatarDto;
+}
+
+/** Qué hace un agente en automático ahora mismo. */
+export interface AgentAutoDto {
+  enabled: boolean;
+  state: 'esperando' | 'revisando' | 'sin-cambios' | 'al-dia' | 'tope' | 'error';
+  at?: string;
+  nextAt?: string;
+  note?: string;
+  /** Archivos de su alcance que ya revisó al menos una vez. */
+  covered?: number;
 }
 
 export interface AgentStatusDto extends AgentDto {
@@ -2132,6 +2149,7 @@ export interface AgentStatusDto extends AgentDto {
   /** Tope diario que se aplica (el suyo o el de Ajustes). */
   budgetUsd?: number;
   lastReview?: { at: string; findings: number };
+  auto?: AgentAutoDto;
 }
 
 export interface AgentTemplateDto {

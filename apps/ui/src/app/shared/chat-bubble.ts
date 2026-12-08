@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnDestroy, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
@@ -130,6 +130,7 @@ const ROUTE_LABEL: Record<string, string> = {
             @for (a of team(); track a.id) {
               <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id" (click)="teamOpen.set(teamOpen() === a.id ? undefined : a.id)" [attr.aria-expanded]="teamOpen() === a.id">
                 <app-agent-avatar [avatar]="a.avatar" [size]="22" /> {{ a.name }}
+                @if (a.auto?.enabled) { <span class="team__dot" [class.is-busy]="a.auto!.state === 'revisando'" [title]="a.auto!.note ?? 'En automático'" aria-label="En automático"></span> }
               </button>
             }
           </div>
@@ -139,6 +140,7 @@ const ROUTE_LABEL: Record<string, string> = {
               <div>
                 <p><strong>{{ a.name }}</strong> <span class="muted">· {{ AGENT_MODE[a.mode] }}</span></p>
                 <p class="muted">{{ a.mission }}</p>
+                @if (a.auto?.enabled) { <p><strong>En automático</strong> <span class="muted">· {{ a.auto!.note ?? 'mira cada minuto si cambió algo (sin IA) y revisa solo lo que cambió' }}</span></p> }
                 <p class="muted">Alcance: {{ a.scopeFiles }} archivo(s) · Hoy US$ {{ a.spentTodayUsd.toFixed(2) }}{{ a.budgetUsd !== undefined ? ' de ' + a.budgetUsd.toFixed(2) : '' }}{{ a.lastReview ? ' · Última revisión: ' + a.lastReview.findings + ' hallazgo(s)' : '' }}</p>
                 <p class="team__acts">
                   <button type="button" class="act" (click)="askAgent(a)">Pedirle una tarea</button>
@@ -343,6 +345,10 @@ const ROUTE_LABEL: Record<string, string> = {
     .team__label { font-size: var(--font-xs); font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
     .team__chip { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: 2px var(--space-2) 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
     .team__chip.is-on { border-color: var(--color-primary); background: var(--color-primary-soft); }
+    .team__dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-success); }
+    .team__dot.is-busy { animation: team-pulse 1.2s var(--ease-standard) infinite; }
+    @keyframes team-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    @media (prefers-reduced-motion: reduce) { .team__dot.is-busy { animation: none; } }
     .team__card { display: flex; gap: var(--space-3); padding: var(--space-3); border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); font-size: var(--font-sm); }
     .team__card p { margin: 0 0 var(--space-1); }
     .team__acts { display: flex; gap: var(--space-2); flex-wrap: wrap; }
@@ -634,6 +640,12 @@ export class ChatBubble implements OnDestroy {
     effect(() => {
       if (this.startInTaskMode()) untracked(() => this.mode.set('cambio'));
     });
+    // Agentes en automático escriben en la conversación por su cuenta: mientras el chat está a la
+    // vista se vuelve a leer cada 15 s (solo lectura de archivos de Guardian, sin IA).
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible' && (this.open() || this.page()) && this.team().some((a) => a.auto?.enabled) && !this.busy()) this.conversations.changed();
+    }, 15_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(poll));
     // Equipo del proyecto: al cambiar de proyecto o cuando cambia la conversación (un agente se unió).
     effect(() => {
       this.client.projectVersion();

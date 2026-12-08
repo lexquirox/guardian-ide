@@ -3229,5 +3229,16 @@
 "· sugerido": "· suggested",
 "· {0} archivo(s) revisados, {1} sin cambios reutilizados{2}": "· {0} file(s) reviewed, {1} unchanged reused{2}",
 "· Última revisión: {0} hallazgo(s)": "· Last review: {0} finding(s)",
-"— la IA propone el perfil; lo revisas antes de guardarlo.": "— the AI drafts the profile; you review it before saving."
+"— la IA propone el perfil; lo revisas antes de guardarlo.": "— the AI drafts the profile; you review it before saving.",
+"al día": "up to date",
+"Al día: {0} archivo(s) revisados y sin cambios.": "Up to date: {0} file(s) reviewed and unchanged.",
+"empieza en la próxima vuelta (cada minuto mira si cambió algo, sin IA)": "starts on the next round (every minute it checks for changes, without AI)",
+"En automático": "On autopilot",
+"hace un momento": "just now",
+"mira cada minuto si cambió algo (sin IA) y revisa solo lo que cambió": "checks every minute for changes (without AI) and reviews only what changed",
+"Modo manual: trabaja solo cuando se lo pides.": "Manual mode: works only when you ask.",
+"Quedan {0} archivo(s) de mi alcance para las próximas vueltas.": "{0} file(s) in my scope are left for the next rounds.",
+"revisando los archivos que cambiaron…": "reviewing the files that changed…",
+"Revisando los archivos que cambiaron…": "Reviewing the files that changed…",
+"Trabaja en automático cuando está asignado: revisa cuando cambian sus archivos, avisa en la conversación y deja tareas (que esperan tu aprobación)": "Works on autopilot when assigned: reviews when its files change, reports in the conversation and leaves tasks (that wait for your approval)"
 }
