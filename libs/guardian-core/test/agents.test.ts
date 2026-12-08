@@ -280,3 +280,29 @@ test('piloto: sin tope configurado usa uno prudente y avisa al llegar', async ()
   saveAgent(p.root, { name: 'Revisor', role: 'seguridad', mode: 'revisa', sides: [], paths: ['src/payments/**'], autonomy: 'manual' });
   assert.equal((await runAgentTurn(p, provider, 'revisor', { force: true })).state, 'manual');
 });
+
+test('equipo: la propuesta de un agente aparece firmada en la conversación del equipo y cambia al decidirla', async () => {
+  const { announceAgentProposals, pendingDir, pendingPath, listChats, getChat, agentSays, getAgent } = await import('../src/core/index.js');
+  const p = project();
+  saveAgent(p.root, { name: 'QA', role: 'qa-manual', mode: 'revisa', sides: [], paths: ['src/**'], handoffTo: ['fullstack'] });
+  saveAgent(p.root, { name: 'Full', role: 'fullstack', mode: 'propone', sides: [], paths: ['src/**'] });
+  setAssigned(p.root, 'qa', true);
+  setAssigned(p.root, 'full', true);
+  // QA abre la conversación del equipo; Full se une a la misma.
+  const chatId = agentSays(p, getAgent(p.root, 'qa'), 'Me uní al equipo.')!;
+  mkdirSync(pendingDir(p.root), { recursive: true });
+  const rec = { taskId: '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e', createdAt: new Date().toISOString(), task: `# Validar monto\n\nDetalle\n\n<!-- guardian:agente full -->`, proposal: { plan: 'Valida el monto', reasoning: '', businessImpact: '', rulesAffected: [], securityRisks: [], changes: [{ file: 'src/a.ts', action: 'modify' }], tests: [], securityChecklist: [], requiresApproval: true }, approvalLevel: 'normal', uncoveredFiles: [], status: 'pending' };
+  writeFileSync(pendingPath(p.root, '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'), JSON.stringify(rec));
+  assert.equal(announceAgentProposals(p), 1);
+  assert.equal(announceAgentProposals(p), 0, 'no se repite');
+  assert.equal(listChats(p).length, 1, 'todos hablan en una sola conversación');
+  const last = getChat(p, chatId).messages.at(-1)!;
+  assert.equal(last.agent?.id, 'full');
+  assert.equal(last.task?.taskId, '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e');
+  assert.equal(last.task?.status, 'propuesta');
+  assert.equal(last.task?.title, 'Validar monto');
+  // La rechazas: la tarjeta del agente lo refleja.
+  writeFileSync(pendingPath(p.root, '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'), JSON.stringify({ ...rec, status: 'rejected' }));
+  announceAgentProposals(p);
+  assert.equal(getChat(p, chatId).messages.at(-1)!.task?.status, 'rechazada');
+});

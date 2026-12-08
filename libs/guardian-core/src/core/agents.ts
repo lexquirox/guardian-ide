@@ -966,15 +966,15 @@ export function agentsOverview(project: GuardianProject): AgentsOverviewDto {
 
 const AUTO_FILE = '_estado.json';
 
-export function readAutoState(root: string): Record<string, Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[] }> {
+export function readAutoState(root: string): Record<string, Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[]; announced?: Record<string, string> }> {
   try {
-    return JSON.parse(readFileSync(join(agentsDir(root), AUTO_FILE), 'utf8')) as Record<string, Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[] }>;
+    return JSON.parse(readFileSync(join(agentsDir(root), AUTO_FILE), 'utf8')) as Record<string, Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[]; announced?: Record<string, string> }>;
   } catch {
     return {};
   }
 }
 
-export function writeAutoState(root: string, id: string, patch: Partial<Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[] }>): void {
+export function writeAutoState(root: string, id: string, patch: Partial<Omit<AgentAutoDto, 'enabled'> & { stamp?: string; tasked?: string[]; announced?: Record<string, string> }>): void {
   const all = readAutoState(root);
   all[id] = { ...(all[id] ?? { state: 'esperando' }), ...patch } as Omit<AgentAutoDto, 'enabled'>;
   mkdirSync(agentsDir(root), { recursive: true });

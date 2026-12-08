@@ -3240,5 +3240,8 @@
 "Quedan {0} archivo(s) de mi alcance para las próximas vueltas.": "{0} file(s) in my scope are left for the next rounds.",
 "revisando los archivos que cambiaron…": "reviewing the files that changed…",
 "Revisando los archivos que cambiaron…": "Reviewing the files that changed…",
-"Trabaja en automático cuando está asignado: revisa cuando cambian sus archivos, avisa en la conversación y deja tareas (que esperan tu aprobación)": "Works on autopilot when assigned: reviews when its files change, reports in the conversation and leaves tasks (that wait for your approval)"
+"Trabaja en automático cuando está asignado: revisa cuando cambian sus archivos, avisa en la conversación y deja tareas (que esperan tu aprobación)": "Works on autopilot when assigned: reviews when its files change, reports in the conversation and leaves tasks (that wait for your approval)",
+"Pedidas por ti o por Guardian": "Requested by you or by Guardian",
+"De {0}": "From {0}",
+"Equipo del proyecto": "Project team"
 }

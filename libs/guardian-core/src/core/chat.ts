@@ -605,21 +605,52 @@ export function addChatTask(project: GuardianProject, input: { chatId?: string; 
  * Un agente avisa en la conversación del proyecto (al asignarlo, al dejar hallazgos…). Si no hay
  * conversación abierta, se crea una. El texto lo escribe Guardian, no la IA.
  */
-export function addChatAgentNotice(project: GuardianProject, input: { chatId?: string; agent: { id: string; name: string; avatar: AgentAvatarDto }; text: string }): ChatSession {
+export function addChatAgentNotice(project: GuardianProject, input: { chatId?: string; agent: { id: string; name: string; avatar: AgentAvatarDto }; text: string; task?: ChatTaskInfo; title?: string }): ChatSession {
   const text = String(input.text ?? '').trim();
   if (!text) throw new Error('El aviso está vacío.');
   const now = new Date().toISOString();
   let session: ChatSession;
   try {
-    session = input.chatId ? getChat(project, input.chatId) : { id: randomUUID(), title: `Equipo: ${input.agent.name}`.slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
+    session = input.chatId ? getChat(project, input.chatId) : { id: randomUUID(), title: (input.title ?? `Equipo: ${input.agent.name}`).slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
   } catch {
-    session = { id: randomUUID(), title: `Equipo: ${input.agent.name}`.slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
+    session = { id: randomUUID(), title: (input.title ?? `Equipo: ${input.agent.name}`).slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
   }
-  session.messages.push({ role: 'assistant', content: redactSecrets(text.slice(0, MAX_TEXT)).text, at: now, agent: { id: input.agent.id, name: input.agent.name, avatar: input.agent.avatar } });
+  session.messages.push({
+    role: 'assistant',
+    content: redactSecrets(text.slice(0, MAX_TEXT)).text,
+    at: now,
+    agent: { id: input.agent.id, name: input.agent.name, avatar: input.agent.avatar },
+    ...(input.task ? { task: { ...input.task, title: input.task.title.slice(0, 200), detail: input.task.detail?.slice(0, 600) } } : {}),
+  });
   session.updatedAt = now;
   mkdirSync(chatDir(project.root), { recursive: true });
   writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
   return session;
+}
+
+/** Cambia el estado de la tarjeta de una propuesta en la conversación (la aprobaste, la aplicaste…). */
+export function setChatTaskStatus(project: GuardianProject, chatId: string, taskId: string, status: ChatTaskInfo['status'], detail?: string): boolean {
+  let session: ChatSession;
+  try {
+    session = getChat(project, chatId);
+  } catch {
+    return false;
+  }
+  const msg = [...session.messages].reverse().find((m) => m.task?.taskId === taskId);
+  if (!msg?.task || msg.task.status === status) return false;
+  msg.task = { ...msg.task, status, ...(detail ? { detail: detail.slice(0, 600) } : {}) };
+  session.updatedAt = new Date().toISOString();
+  writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
+  return true;
+}
+
+/** ¿Esta conversación ya muestra la tarjeta de esta propuesta? */
+export function chatHasTask(project: GuardianProject, chatId: string, taskId: string): boolean {
+  try {
+    return getChat(project, chatId).messages.some((m) => m.task?.taskId === taskId);
+  } catch {
+    return false;
+  }
 }
 
 /** Actualiza en la conversación cómo terminó una tarea (propuesta, rechazada, error…). */

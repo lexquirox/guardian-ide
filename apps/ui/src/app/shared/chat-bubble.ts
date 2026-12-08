@@ -106,29 +106,11 @@ const ROUTE_LABEL: Record<string, string> = {
 
         <app-attention-alerts (review)="reviewAlert($event)" (more)="toggleProposals()" />
 
-        @if (showProposals()) {
-          <div class="props">
-            <p class="props__title">Propuestas esperando tu decisión</p>
-            @for (p of proposals(); track p.taskId) {
-              <app-proposal-card [proposal]="p" [compact]="true" (decided)="refreshProposals(1500)" />
-            } @empty { <p class="muted pad">No hay propuestas pendientes.</p> }
-          </div>
-        }
-        @if (showHistory()) {
-          <ul class="history" role="list">
-            @for (c of chats(); track c.id) {
-              <li><button type="button" class="history__item" [class.is-active]="c.id === session()?.id" (click)="load(c.id)">
-                <span>{{ c.title }}</span><span class="muted">{{ c.updatedAt | date: 'd MMM, HH:mm' }} · {{ c.messages }} msj.</span>
-              </button></li>
-            } @empty { <li class="muted pad">Todavía no hay conversaciones.</li> }
-          </ul>
-        }
-
         @if (team().length) {
           <div class="team" role="group" aria-label="Agentes asignados a este proyecto">
             <span class="team__label">Equipo</span>
             @for (a of team(); track a.id) {
-              <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id" (click)="teamOpen.set(teamOpen() === a.id ? undefined : a.id)" [attr.aria-expanded]="teamOpen() === a.id">
+              <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id" (click)="openTeam(a.id)" [attr.aria-expanded]="teamOpen() === a.id">
                 <app-agent-avatar [avatar]="a.avatar" [size]="22" /> {{ a.name }}
                 @if (a.auto?.enabled) { <span class="team__dot" [class.is-busy]="a.auto!.state === 'revisando'" [title]="a.auto!.note ?? 'En automático'" aria-label="En automático"></span> }
               </button>
@@ -151,6 +133,33 @@ const ROUTE_LABEL: Record<string, string> = {
           }
         }
 
+        @if (showProposals()) {
+          <div class="props">
+            <p class="props__title">Propuestas esperando tu decisión</p>
+            @for (g of proposalGroups(); track g.key) {
+              <section class="pgroup" [attr.aria-label]="g.label">
+                <header class="pgroup__head">
+                  @if (g.agent; as ag) { <app-agent-avatar [avatar]="ag.avatar" [size]="24" [label]="ag.name" /> } @else { <app-icon name="user" [size]="14" /> }
+                  <strong>{{ g.label }}</strong>
+                  <span class="mini">{{ g.items.length }}</span>
+                </header>
+                @for (p of g.items; track p.taskId) {
+                  <app-proposal-card [proposal]="p" [compact]="true" (decided)="refreshProposals(1500)" />
+                }
+              </section>
+            } @empty { <p class="muted pad">No hay propuestas pendientes.</p> }
+          </div>
+        }
+        @if (showHistory()) {
+          <ul class="history" role="list">
+            @for (c of chats(); track c.id) {
+              <li><button type="button" class="history__item" [class.is-active]="c.id === session()?.id" (click)="load(c.id)">
+                <span>{{ c.title }}</span><span class="muted">{{ c.updatedAt | date: 'd MMM, HH:mm' }} · {{ c.messages }} msj.</span>
+              </button></li>
+            } @empty { <li class="muted pad">Todavía no hay conversaciones.</li> }
+          </ul>
+        }
+
         <div class="messages" #scroller aria-live="polite">
           @if (!messages().length) {
             <div class="hello">
@@ -164,7 +173,9 @@ const ROUTE_LABEL: Record<string, string> = {
           }
           @for (m of messages(); track $index) {
             @if (m.task; as t) {
-              <article class="msg msg--task" [class.msg--me]="m.role === 'user'">
+              @let by = m.role === 'assistant' ? (m.agent ?? agentOfTask($index)) : undefined;
+              <article class="msg msg--task" [class.msg--me]="m.role === 'user'" [class.msg--agent]="by">
+                @if (by) { <span class="agent-tag"><app-agent-avatar [avatar]="by.avatar" [size]="26" [label]="by.name" /> <strong>{{ by.name }}</strong></span> }
                 @if (m.role === 'user') {
                   <span class="task-tag"><app-icon name="spark" [size]="11" /> Tarea</span>
                   <div class="bubble"><p class="text task-text">{{ display(m) }}</p></div>
@@ -174,7 +185,9 @@ const ROUTE_LABEL: Record<string, string> = {
                     <span class="task-card__body">
                       <strong>{{ TASK_LABEL[t.status] }}</strong>
                       @if (t.status === 'enviada' && liveJob(t.jobId); as lj) { <span class="muted">{{ lj.status === 'queued' ? 'En cola' + (lj.position ? ' · puesto ' + lj.position : '') : 'La IA trabaja…' }}</span> }
+                      @if (by && t.title) { <span>{{ t.title }}</span> }
                       <span class="muted">{{ m.content }}</span>
+                      @if (t.detail && t.status !== 'propuesta') { <span class="muted">{{ t.detail }}</span> }
                     </span>
                     <span class="task-card__acts">
                       @if (t.status === 'enviada' && t.jobId) { <a class="act" [routerLink]="['/nueva']" [queryParams]="{ trabajo: t.jobId }">Ver progreso</a> }
@@ -432,7 +445,10 @@ const ROUTE_LABEL: Record<string, string> = {
     .review__state { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-success); font-size: var(--font-xs); font-weight: 600; }
     .review--bad .review__state { color: var(--color-danger); }
     .inline-card { flex-basis: 100%; }
-    .props { flex: none; display: grid; gap: var(--space-2); max-height: 50%; padding: var(--space-3); overflow: auto; border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); }
+    .props { flex: none; display: grid; gap: var(--space-3); max-height: 45%; padding: var(--space-3); overflow: auto; border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); }
+    .pgroup { display: grid; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+    .pgroup__head { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-sm); }
+    .msg--task.msg--agent .agent-tag { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-sm); margin-bottom: var(--space-1); }
     .props__title { margin: 0; color: var(--color-text-muted); font-size: var(--font-xs); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
     .dot-count { position: absolute; top: 2px; right: 2px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--radius-full); background: var(--color-warning); color: var(--color-navy); font-size: var(--font-xs); line-height: 14px; text-align: center; transform: scale(0.8); }
     .applied { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-alt); font-size: var(--font-xs); }
@@ -526,17 +542,47 @@ export class ChatBubble implements OnDestroy {
   /** Agente que hace la tarea en «Pedir un cambio» (sugerido o elegido). */
   protected readonly agentId = signal<string | undefined>(undefined);
   /** Agentes asignados al proyecto (se ven en el escritorio y en el teléfono). */
-  protected readonly team = signal<AgentStatusDto[]>([]);
+  protected readonly agents = signal<AgentStatusDto[]>([]);
+  protected readonly team = computed(() => this.agents().filter((a) => a.assigned));
   protected readonly teamOpen = signal<string | undefined>(undefined);
   protected readonly teamAgent = computed(() => this.team().find((a) => a.id === this.teamOpen()));
   protected readonly AGENT_MODE: Record<AgentStatusDto['mode'], string> = { propone: 'Propone cambios', revisa: 'Revisa', informa: 'Informa' };
   private async loadTeam(): Promise<void> {
     try {
-      this.team.set((await this.client.agentsOverview()).agents.filter((a) => a.assigned));
+      this.agents.set((await this.client.agentsOverview()).agents);
     } catch {
-      this.team.set([]);
+      this.agents.set([]);
     }
   }
+  protected openTeam(id: string): void {
+    const next = this.teamOpen() === id ? undefined : id;
+    this.teamOpen.set(next);
+    if (next) {
+      this.showProposals.set(false);
+      this.showHistory.set(false);
+    }
+  }
+  /** Agente que firma una tarea (por la marca que lleva su texto). */
+  private agentOfText(text?: string): AgentStatusDto | undefined {
+    const id = text ? /<!--\s*guardian:agente\s+([a-z0-9-]+)\s*-->/.exec(text)?.[1] : undefined;
+    return id ? this.agents().find((a) => a.id === id) : undefined;
+  }
+  /** La tarjeta de una tarea pedida a un agente lleva su firma (la marca está en el mensaje anterior). */
+  protected agentOfTask(i: number): AgentStatusDto | undefined {
+    const prev = this.messages()[i - 1];
+    return prev?.role === 'user' && prev.task ? this.agentOfText(prev.content) : undefined;
+  }
+  /** Propuestas agrupadas por quién las hizo: cada agente con las suyas, y aparte las tuyas. */
+  protected readonly proposalGroups = computed(() => {
+    const groups = new Map<string, { key: string; label: string; agent?: AgentStatusDto; items: PendingProposalDto[] }>();
+    for (const p of this.proposals()) {
+      const ag = this.agentOfText(p.task);
+      const key = ag?.id ?? '_';
+      if (!groups.has(key)) groups.set(key, { key, label: ag ? `De ${ag.name}` : 'Pedidas por ti o por Guardian', agent: ag, items: [] });
+      groups.get(key)!.items.push(p);
+    }
+    return [...groups.values()].sort((a, b) => Number(!a.agent) - Number(!b.agent));
+  });
   /** «Pedirle una tarea»: el composer pasa a «Pedir un cambio» con este agente elegido. */
   protected askAgent(a: AgentStatusDto): void {
     this.mode.set('cambio');
@@ -768,6 +814,7 @@ export class ChatBubble implements OnDestroy {
   protected toggleProposals(): void {
     this.showProposals.update((v) => !v);
     this.showHistory.set(false);
+    this.teamOpen.set(undefined);
     if (this.showProposals()) void this.refreshProposals();
   }
 

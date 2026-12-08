@@ -147,6 +147,7 @@ import {
   usageReport,
   AgentError,
   runAgentReview,
+  teamChatId,
   startAgentAutopilot,
   addChatAgentNotice,
   agentDraftPrompt,
@@ -423,7 +424,7 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
 Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que proponga pasa por la revisión de Guardian y por tu aprobación.`
       : `${agent.name} dejó de estar asignado a este proyecto. Sus propuestas y revisiones anteriores se conservan.`;
     try {
-      const session = addChatAgentNotice(this.project, { chatId: input?.chatId, agent, text: input?.assigned && agent.autonomy !== 'manual' ? `${text}\n\nTrabajo en automático: reviso cuando cambian mis archivos y te aviso aquí. Empiezo ahora.` : text });
+      const session = addChatAgentNotice(this.project, { chatId: input?.chatId ?? teamChatId(this.project), title: 'Equipo del proyecto', agent, text: input?.assigned && agent.autonomy !== 'manual' ? `${text}\n\nTrabajo en automático: reviso cuando cambian mis archivos y te aviso aquí. Empiezo ahora.` : text });
       if (input?.assigned) setAgentChat(this.project.root, agent.id, session.id);
     } catch {
       /* el aviso es informativo: la asignación ya quedó guardada */

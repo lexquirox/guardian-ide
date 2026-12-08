@@ -8,6 +8,7 @@ import {
   getAgent,
   lastAgentReview,
   loadAgents,
+  parseAgentMarker,
   parseReviewFindings,
   planAgentReview,
   readAutoState,
@@ -17,9 +18,9 @@ import {
   writeAutoState,
 } from './agents.js';
 import { createChain, listChains } from './automation.js';
-import { addChatAgentNotice } from './chat.js';
+import { addChatAgentNotice, chatHasTask, getChat, setChatTaskStatus, type ChatTaskInfo } from './chat.js';
 import { chooseModel } from './cost-strategy.js';
-import { effectiveConfig, type LlmProvider } from './pipeline.js';
+import { effectiveConfig, listPending, proposalState, type LlmProvider } from './pipeline.js';
 import { sourceStamp } from './tree-cache.js';
 import type { GuardianProject } from './types.js';
 import { recordUsage } from './usage.js';
@@ -117,14 +118,97 @@ export function fixerFor(root: string, agent: AgentDto): AgentDto | undefined {
   return candidates[0];
 }
 
-function notify(project: GuardianProject, agent: AgentDto, text: string): void {
+function chatExists(project: GuardianProject, id?: string): id is string {
+  if (!id) return false;
   try {
-    const chatId = agentChat(project.root, agent.id);
-    const s = addChatAgentNotice(project, { chatId, agent, text });
-    if (s.id !== chatId) setAgentChat(project.root, agent.id, s.id);
+    getChat(project, id);
+    return true;
   } catch {
-    /* el aviso es informativo */
+    return false;
   }
+}
+
+/**
+ * La conversación del equipo: todos los agentes del proyecto hablan en la misma, para que se lea
+ * como una sola historia (quién encontró qué, a quién se lo pasó y qué propuesta dejó).
+ */
+export function teamChatId(project: GuardianProject, prefer?: string): string | undefined {
+  const ids = [...(prefer ? [prefer] : []), ...assignedAgents(project.root)];
+  for (const id of ids) {
+    const c = agentChat(project.root, id);
+    if (chatExists(project, c)) return c;
+  }
+  return undefined;
+}
+
+/** El agente escribe en la conversación del equipo (y queda unido a ella). */
+export function agentSays(project: GuardianProject, agent: AgentDto, text: string, task?: ChatTaskInfo): string | undefined {
+  try {
+    const chatId = teamChatId(project, agent.id);
+    const s = addChatAgentNotice(project, { chatId, agent, text, task, title: 'Equipo del proyecto' });
+    for (const id of new Set([agent.id, ...assignedAgents(project.root)])) if (agentChat(project.root, id) !== s.id) setAgentChat(project.root, id, s.id);
+    return s.id;
+  } catch {
+    return undefined; /* el aviso es informativo */
+  }
+}
+
+const notify = (project: GuardianProject, agent: AgentDto, text: string): void => void agentSays(project, agent, text);
+
+const STATE_TO_TASK: Record<string, ChatTaskInfo['status']> = { applied: 'aplicada', rejected: 'rechazada', 'rolled-back': 'rechazada' };
+const STATE_TEXT: Record<string, string> = { applied: 'La aplicaste.', rejected: 'La rechazaste.', 'rolled-back': 'Se revirtió.' };
+
+const cleanTitle = (task: string): string =>
+  (task.replace(/<!--[\s\S]*?-->/g, '').split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? 'Propuesta').slice(0, 140);
+
+/**
+ * Cada propuesta que hizo un agente aparece en la conversación del equipo, firmada por él y con su
+ * tarjeta («Revisar propuesta»). Cuando la decides, la tarjeta cambia a aplicada o rechazada.
+ * Sin IA: solo lee las propuestas guardadas.
+ */
+export function announceAgentProposals(project: GuardianProject): number {
+  const root = project.root;
+  let posted = 0;
+  const state = readAutoState(root);
+  // Nuevas propuestas de agentes.
+  for (const p of listPending(root)) {
+    const id = parseAgentMarker(p.task);
+    if (!id || state[id]?.announced?.[p.taskId]) continue;
+    let agent: AgentDto;
+    try {
+      agent = getAgent(root, id);
+    } catch {
+      continue;
+    }
+    const chatId = teamChatId(project, id);
+    const announced = { ...(readAutoState(root)[id]?.announced ?? {}), [p.taskId]: 'pending' };
+    // Si ya la muestra la conversación (la pediste tú desde el chat), no se repite.
+    if (!(chatId && chatHasTask(project, chatId, p.taskId))) {
+      const files = p.proposal.changes.length;
+      const title = cleanTitle(p.task);
+      const text = `Preparé esta propuesta: «${title}». ${files} archivo(s)${p.proposal.followUps?.length ? ` y ${p.proposal.followUps.length} paso(s) siguiente(s)` : ''}. Guardian ya la revisó con todos sus controles; ahora decides tú.\n\n${p.proposal.plan.slice(0, 400)}`;
+      if (agentSays(project, agent, text, { taskId: p.taskId, title, status: 'propuesta' })) posted++;
+    }
+    writeAutoState(root, id, { announced: Object.fromEntries(Object.entries(announced).slice(-200)) });
+  }
+  // Las que ya decidiste: la tarjeta del agente refleja cómo terminó.
+  for (const [id, st] of Object.entries(readAutoState(root))) {
+    const announced = st.announced;
+    if (!announced) continue;
+    let changed = false;
+    for (const [taskId, prev] of Object.entries(announced)) {
+      if (prev !== 'pending' && prev !== 'approved') continue;
+      const now = proposalState(root, taskId);
+      if (!now || now === prev) continue;
+      announced[taskId] = now;
+      changed = true;
+      const status = STATE_TO_TASK[now];
+      const chatId = teamChatId(project, id);
+      if (status && chatId) setChatTaskStatus(project, chatId, taskId, status, STATE_TEXT[now]);
+    }
+    if (changed) writeAutoState(root, id, { announced });
+  }
+  return posted;
 }
 
 /** Lo que el agente hace en una vuelta. Devuelve si llamó a la IA. */
@@ -175,6 +259,13 @@ export async function runAgentTurn(project: GuardianProject, provider: LlmProvid
           })),
         });
         for (const f of batch) tasked.add(findingKey(f));
+        if (fixer.id !== agent.id) {
+          agentSays(
+            project,
+            fixer,
+            `Recibí ${batch.length} tarea(s) de ${agent.name}:\n${batch.map((f, i) => `${i + 1}. ${f.title}`).join('\n')}\n\nLas preparo de a una en Automatización. Cada propuesta aparecerá aquí firmada por mí para que la apruebes o la rechaces.`,
+          );
+        }
       } catch {
         chainTitle = undefined;
       }
@@ -218,6 +309,11 @@ export async function runAgentTurn(project: GuardianProject, provider: LlmProvid
 
 /** Una vuelta para todos los agentes asignados en automático cuya hora llegó (o los pedidos). */
 export async function tickAgents(project: GuardianProject, provider: LlmProvider, opts: { force?: string[] } = {}): Promise<number> {
+  try {
+    announceAgentProposals(project);
+  } catch {
+    /* informativo */
+  }
   const ids = assignedAgents(project.root);
   if (!ids.length) return 0;
   const state = readAutoState(project.root);
