@@ -176,7 +176,18 @@ export interface BenchmarkRunDto {
   errors: number;
   errorRate: number;
   byStatus: Record<string, number>;
-  byScenario: { name: string; requests: number; p95Ms: number; errors: number }[];
+  byScenario: { name: string; requests: number; p95Ms: number; errors: number; byStatus?: Record<string, number> }[];
+  minMs?: number;
+}
+
+export interface BenchmarkProbeDto {
+  name: string;
+  method: string;
+  path: string;
+  status: number;
+  ms: number;
+  ok: boolean;
+  note?: string;
 }
 
 export interface BenchmarkResultDto {
@@ -195,13 +206,15 @@ export interface BenchmarkResultDto {
   issues: BenchmarkIssueDto[];
   valid: boolean;
   passed: boolean;
+  preflight?: BenchmarkProbeDto[];
+  networkMode?: 'real' | 'simulada' | 'ninguna';
 }
 
 export interface BenchmarkOverviewDto {
   configured: boolean;
   configError?: string;
   config?: {
-    target: { url: string; environment: string };
+    target: { url: string; environment: string; authEnv?: string };
     network: string | { latencyMs: number; jitterMs: number; lossPct: number };
     users: number;
     durationSeconds: number;
@@ -219,6 +232,11 @@ export interface BenchmarkOverviewDto {
   history: { id: string; at: string; source: 'guardian' | 'k6'; valid: boolean; passed: boolean; summary: BenchmarkRunDto; variancePct: number }[];
   running?: { startedAt: string; progress?: { run: number; of: number; phase: string; elapsedS: number } };
   lastError?: string;
+  /** Última prueba de escenarios (una petición por escenario, sin carga). */
+  probe?: { at: string; url: string; auth: boolean; results: BenchmarkProbeDto[] };
+  /** Sesión de prueba: si hace falta, si está guardada y de dónde sale. */
+  auth?: { env?: string; ready: boolean; source?: 'entorno' | 'llavero'; error?: string };
+  probing?: boolean;
 }
 
 export interface UsageRangeDto {
@@ -1201,6 +1219,9 @@ export interface GuardianApi {
   benchmarkCancel(): Promise<BenchmarkOverviewDto>;
   benchmarkInit(input: { url?: string }): Promise<BenchmarkOverviewDto>;
   benchmarkBaseline(id: string): Promise<BenchmarkOverviewDto>;
+  benchmarkProbe(): Promise<BenchmarkOverviewDto>;
+  benchmarkAuth(input: { value: string }): Promise<BenchmarkOverviewDto>;
+  benchmarkUrl(input: { url: string }): Promise<BenchmarkOverviewDto>;
   benchmarkImportK6(json: string): Promise<BenchmarkResultDto>;
   setCostSettings(update: CostSettingsUpdateDto): Promise<CostSettingsDto>;
   pipelineStatus(): Promise<PipelineStatusDto>;

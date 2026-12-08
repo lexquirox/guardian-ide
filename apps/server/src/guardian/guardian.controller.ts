@@ -53,6 +53,8 @@ const ChatBody = z
   .strict();
 const BenchInitBody = z.object({ url: z.string().max(300).optional() }).strict();
 const BenchBaselineBody = z.object({ id: z.string().uuid() }).strict();
+const BenchAuthBody = z.object({ value: z.string().min(1).max(8000) }).strict();
+const BenchUrlBody = z.object({ url: z.string().min(8).max(500) }).strict();
 const BenchK6Body = z.object({ json: z.string().min(2).max(2_000_000) }).strict();
 
 const money = z.number().min(0).max(100_000).nullable().optional();
@@ -665,6 +667,21 @@ export class GuardianController {
   @Post('benchmark/baseline')
   async benchmarkBaseline(@Body() body: unknown) {
     return this.bad(() => this.guardian.benchmarkBaseline(parse(BenchBaselineBody, body).id));
+  }
+
+  @Post('benchmark/probe')
+  async benchmarkProbe() {
+    return this.bad(() => this.guardian.benchmarkProbe());
+  }
+
+  @Post('benchmark/auth')
+  async benchmarkAuth(@Body() body: unknown) {
+    return this.bad(() => this.guardian.benchmarkAuth(parse(BenchAuthBody, body)));
+  }
+
+  @Post('benchmark/url')
+  async benchmarkUrl(@Body() body: unknown) {
+    return this.bad(() => this.guardian.benchmarkUrl(parse(BenchUrlBody, body)));
   }
 
   @Post('benchmark/k6')

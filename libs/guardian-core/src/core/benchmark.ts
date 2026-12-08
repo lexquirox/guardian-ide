@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, loadavg, platform, totalmem } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
+import { parseVaultRef, readKeychainSecret, writeKeychainSecret } from '../adapters/keychain.js';
 import { AuditLog } from './audit.js';
 import { auditFile } from './config.js';
 import type { GuardianProject } from './types.js';
@@ -104,7 +105,10 @@ export interface BenchmarkIssue {
     | 'rps'
     | 'fuga-memoria'
     | 'retroceso'
-    | 'trafico-unico';
+    | 'trafico-unico'
+    | 'respuestas-error'
+    | 'escenarios-fallidos'
+    | 'red-real';
   /** invalida: la medición no sirve · falla: midió bien y no cumple · aviso: tenlo en cuenta. */
   level: 'invalida' | 'falla' | 'aviso';
   message: string;
@@ -120,7 +124,21 @@ export interface RunMetrics {
   errors: number;
   errorRate: number;
   byStatus: Record<string, number>;
-  byScenario: { name: string; requests: number; p95Ms: number; errors: number }[];
+  byScenario: { name: string; requests: number; p95Ms: number; errors: number; byStatus?: Record<string, number> }[];
+  /** Petición más rápida: piso de red + servidor (con un servidor remoto, casi todo es tu conexión). */
+  minMs?: number;
+}
+
+/** Prueba previa: una petición por escenario antes de cargar (¿responde lo esperado?). */
+export interface ProbeResult {
+  name: string;
+  method: string;
+  path: string;
+  status: number;
+  ms: number;
+  ok: boolean;
+  /** Qué significa ese código y qué hacer. */
+  note?: string;
 }
 
 export interface ResourceSample {
@@ -149,6 +167,10 @@ export interface BenchmarkResult {
   issues: BenchmarkIssue[];
   valid: boolean;
   passed: boolean;
+  /** Prueba previa de cada escenario. */
+  preflight?: ProbeResult[];
+  /** real: servidor remoto (tu conexión es la red) · simulada: local con latencia simulada. */
+  networkMode?: 'real' | 'simulada' | 'ninguna';
 }
 
 export class BenchmarkError extends Error {}
@@ -200,7 +222,11 @@ function isLocal(url: string): boolean {
 
 /** Plantilla de benchmark.yaml a partir de los endpoints que Guardian detectó (solo lecturas activas). */
 export function benchmarkTemplate(endpoints: { method: string; path: string; protected?: boolean }[], url = 'http://localhost:3000'): string {
-  const reads = endpoints.filter((e) => e.method === 'GET' && !e.path.includes(':')).slice(0, 6);
+  // Primero las lecturas públicas: las protegidas necesitan una sesión de prueba (target.authEnv).
+  const reads = endpoints
+    .filter((e) => e.method === 'GET' && !e.path.includes(':'))
+    .sort((a, b) => Number(!!a.protected) - Number(!!b.protected))
+    .slice(0, 6);
   const writes = endpoints.filter((e) => ['POST', 'PUT', 'PATCH'].includes(e.method)).slice(0, 3);
   const lines = [
     '# Benchmark del proyecto: Guardian lo corre, valida que la medición sea confiable y lo usa en el pase a producción.',
@@ -208,7 +234,7 @@ export function benchmarkTemplate(endpoints: { method: string; path: string; pro
     'target:',
     `  url: ${url}`,
     `  environment: ${isLocal(url) ? 'local' : 'staging'}`,
-    '  # authEnv: GUARDIAN_SECRET_BENCH_TOKEN   # cabecera Authorization desde el vault (guardian run), nunca el valor aquí',
+    `  # authEnv: ${BENCH_AUTH_ENV}   # sesión de prueba: guárdala en Rendimiento → Sesión de prueba (va al llavero, nunca aquí)`,
     '# Red simulada: ninguna | wifi | 4g | 3g  (o { latencyMs, jitterMs, lossPct })',
     'network: 4g',
     'users: 50',
@@ -305,7 +331,7 @@ async function oneRun(cfg: BenchmarkConfig, net: NetworkProfile, headers: Record
   const measureFrom = start + cfg.warmupSeconds * 1000;
   const end = measureFrom + cfg.durationSeconds * 1000;
   const lat: number[] = [];
-  const perScenario = new Map<string, { lat: number[]; errors: number }>();
+  const perScenario = new Map<string, { lat: number[]; errors: number; byStatus: Record<string, number> }>();
   const byStatus: Record<string, number> = {};
   let errors = 0;
 
@@ -333,8 +359,10 @@ async function oneRun(cfg: BenchmarkConfig, net: NetworkProfile, headers: Record
       const ok = s.expect?.length ? s.expect.includes(status) : status >= 200 && status < 400;
       lat.push(ms);
       byStatus[status ? String(status) : 'sin-respuesta'] = (byStatus[status ? String(status) : 'sin-respuesta'] ?? 0) + 1;
-      const g = perScenario.get(s.name) ?? { lat: [], errors: 0 };
+      const g = perScenario.get(s.name) ?? { lat: [], errors: 0, byStatus: {} };
       g.lat.push(ms);
+      const code = status ? String(status) : 'sin-respuesta';
+      g.byStatus[code] = (g.byStatus[code] ?? 0) + 1;
       if (!ok) {
         errors++;
         g.errors++;
@@ -379,7 +407,8 @@ async function oneRun(cfg: BenchmarkConfig, net: NetworkProfile, headers: Record
     errors,
     errorRate: lat.length ? Math.round((errors / lat.length) * 10000) / 10000 : 1,
     byStatus,
-    byScenario: [...perScenario.entries()].map(([name, g]) => ({ name, requests: g.lat.length, p95Ms: pct(g.lat.sort((a, b) => a - b), 95), errors: g.errors })),
+    byScenario: [...perScenario.entries()].map(([name, g]) => ({ name, requests: g.lat.length, p95Ms: pct(g.lat.sort((a, b) => a - b), 95), errors: g.errors, byStatus: g.byStatus })),
+    minMs: sorted.length ? Math.round(sorted[0]! * 10) / 10 : undefined,
   };
 }
 
@@ -430,6 +459,17 @@ export function judgeBenchmark(r: Omit<BenchmarkResult, 'issues' | 'valid' | 'pa
     issues.push({ code: 'entorno-distinto', level: 'aviso', message: `Staging (${ep.staging.cpus ?? '?'} CPU, ${ep.staging.memGb ?? '?'} GB) no es igual a producción (${ep.production.cpus ?? '?'} CPU, ${ep.production.memGb ?? '?'} GB): escala los resultados en proporción.` });
   }
   if (r.source === 'guardian' && cfg.scenarios.length < 2) issues.push({ code: 'trafico-unico', level: 'aviso', message: 'Un solo escenario: combina lecturas, escrituras, búsquedas y login en las proporciones reales.' });
+  // Con la mayoría de respuestas en error se midió lo rápido que el servidor dice «no»: no vale.
+  if (s.requests && s.errorRate >= 0.5) {
+    const codes = Object.entries(s.byStatus)
+      .filter(([c]) => c === 'sin-respuesta' || Number(c) >= 400)
+      .sort((a, b) => b[1] - a[1])
+      .map(([c, n]) => `${c === 'sin-respuesta' ? 'sin respuesta' : c} ×${n}`)
+      .join(', ');
+    const top = Object.entries(s.byStatus).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const note = top ? statusNote(top === 'sin-respuesta' ? 0 : Number(top), r.target.url) : undefined;
+    issues.push({ code: 'respuestas-error', level: 'invalida', message: `${(s.errorRate * 100).toFixed(0)} % de las respuestas fueron errores (${codes || 'sin detalle'}): se midió lo rápido que el servidor responde «no», no tu app.${note ? ` ${note}` : ''}` });
+  }
   // Cumplimiento
   if (s.p95Ms > t.p95Ms) issues.push({ code: 'p95', level: 'falla', message: `p95 ${s.p95Ms} ms (máximo ${t.p95Ms} ms).` });
   if (s.p99Ms > t.p99Ms) issues.push({ code: 'p99', level: 'falla', message: `p99 ${s.p99Ms} ms (máximo ${t.p99Ms} ms).` });
@@ -462,19 +502,166 @@ function environmentInfo(net: NetworkProfile & { name: string }) {
   };
 }
 
+// ── Autenticación del benchmark (desde el entorno o el llavero; nunca en archivos) ──
+
+/** Variable por defecto con la que Guardian guarda la sesión de prueba. */
+export const BENCH_AUTH_ENV = 'GUARDIAN_BENCH_AUTH';
+const secretsMapFile = (root: string) => join(root, '.guardian', 'secrets.map');
+
+/** «Bearer x», «Basic x», un token suelto (→ Bearer) o «Cabecera: valor» (Cookie, X-Api-Key…). */
+export function authHeaders(value: string): Record<string, string> {
+  const v = value.trim();
+  const m = /^([A-Za-z][A-Za-z0-9-]*):\s*(.+)$/s.exec(v);
+  if (m && !/^(Bearer|Basic)$/i.test(m[1]!)) return { [m[1]!.toLowerCase()]: m[2]!.trim() };
+  return { authorization: /^(Bearer|Basic) /i.test(v) ? v : `Bearer ${v}` };
+}
+
+/** Valor de la sesión: del entorno (guardian run) o de .guardian/secrets.map → llavero. */
+export async function resolveBenchAuth(project: GuardianProject, name: string, env: Record<string, string | undefined> = process.env): Promise<{ value?: string; source?: 'entorno' | 'llavero'; error?: string }> {
+  if (env[name]) return { value: env[name], source: 'entorno' };
+  const map = secretsMapFile(project.root);
+  const ref = existsSync(map) ? new RegExp(`^\\s*${name.replace(/[^A-Za-z0-9_]/g, '')}\\s*=\\s*(\\S+)`, 'm').exec(readFileSync(map, 'utf8'))?.[1] : undefined;
+  if (!ref) return { error: `No hay sesión de prueba (${name}). Guárdala en Rendimiento → Sesión de prueba.` };
+  try {
+    return { value: await readKeychainSecret(project.config.provider.keychainService, parseVaultRef(ref)), source: 'llavero' };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/**
+ * Guarda la sesión de prueba (token, cookie o cabecera) en el llavero, la referencia en
+ * .guardian/secrets.map y activa target.authEnv en benchmark.yaml. El valor nunca va a archivos.
+ */
+export async function setBenchAuth(project: GuardianProject, value: string): Promise<void> {
+  const v = value.trim();
+  if (!v || v.length > 8000 || /[\r\n]/.test(v)) throw new BenchmarkError('La sesión de prueba debe ser una sola línea (token, «Cookie: …» o «Cabecera: valor»).');
+  const root = project.root;
+  const slug = basename(root).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'proyecto';
+  const account = `${slug}/benchmark/auth`;
+  await writeKeychainSecret(project.config.provider.keychainService, account, v);
+  const map = secretsMapFile(root);
+  const cur = existsSync(map) ? readFileSync(map, 'utf8') : '';
+  const line = `${BENCH_AUTH_ENV}=vault://${account}`;
+  const next = new RegExp(`^\\s*${BENCH_AUTH_ENV}\\s*=.*$`, 'm').test(cur) ? cur.replace(new RegExp(`^\\s*${BENCH_AUTH_ENV}\\s*=.*$`, 'm'), line) : `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${line}\n`;
+  writeFileSync(map, next, { mode: 0o600 });
+  const file = benchmarkConfigFile(root);
+  if (existsSync(file)) {
+    const y = readFileSync(file, 'utf8');
+    let out: string;
+    if (/^\s*#?\s*authEnv:.*$/m.test(y)) out = y.replace(/^(\s*)#?\s*authEnv:.*$/m, `$1authEnv: ${BENCH_AUTH_ENV}`);
+    else out = y.replace(/^target:\s*\n/m, `target:\n  authEnv: ${BENCH_AUTH_ENV}\n`);
+    writeFileSync(file, out);
+  }
+  new AuditLog(auditFile(root)).append('benchmark.auth', 'benchmark', { secret: `vault://${account}` });
+}
+
+/** Qué significa un código de respuesta en un benchmark y qué hacer. */
+export function statusNote(status: number, url: string): string | undefined {
+  if (status === 0) return `No responde ${url}: revisa la URL, el DNS y que el servidor esté encendido.`;
+  if (status === 401 || status === 403) return 'Pide sesión: guarda una sesión de prueba (token o cookie de un usuario de staging) o mide rutas públicas.';
+  if (status === 404) return 'No existe en esa URL: revisa la URL base (¿le falta /api?) y la ruta.';
+  if (status === 405) return 'El método no está permitido en esa ruta.';
+  if (status === 429) return 'El servidor limita las peticiones (rate-limit): en staging súbelo o desactívalo para medir.';
+  if (status >= 500) return 'Error del servidor: revisa sus registros; con errores la medición no sirve.';
+  if (status >= 400) return 'Petición rechazada: revisa el body y los parámetros del escenario.';
+  return undefined;
+}
+
+/** Una petición por escenario, sin carga: confirma que cada uno responde lo esperado. */
+export async function probeScenarios(cfg: BenchmarkConfig, headers: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<ProbeResult[]> {
+  const out: ProbeResult[] = [];
+  for (const s of cfg.scenarios) {
+    let t = 0;
+    let status = 0;
+    // Un error 5xx o un corte puede ser pasajero: hasta 3 intentos antes de darlo por malo.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      t = performance.now();
+      try {
+        const res = await fetchImpl(cfg.target.url + s.path, {
+          method: s.method,
+          headers: s.body !== undefined ? { ...headers, 'content-type': 'application/json' } : headers,
+          body: s.body !== undefined ? JSON.stringify(s.body) : undefined,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(15_000),
+        });
+        await res.arrayBuffer();
+        status = res.status;
+      } catch {
+        status = 0;
+      }
+      if (status && status < 500) break;
+    }
+    const ok = s.expect?.length ? s.expect.includes(status) : status >= 200 && status < 400;
+    out.push({ name: s.name, method: s.method, path: s.path, status, ms: Math.round((performance.now() - t) * 10) / 10, ok, ...(ok ? {} : { note: statusNote(status, cfg.target.url) }) });
+  }
+  // Pista: todo 404 y existe bajo /api → la URL base está mal.
+  if (out.length && out.every((p) => p.status === 404) && !/\/api\/?$/.test(cfg.target.url)) {
+    const s = cfg.scenarios[0]!;
+    try {
+      const r = await fetchImpl(`${cfg.target.url}/api${s.path}`, { method: s.method, headers, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+      await r.arrayBuffer();
+      if (r.status !== 404) for (const p of out) p.note = `Tus rutas viven bajo /api (${cfg.target.url}/api${s.path} → ${r.status}): cambia target.url a ${cfg.target.url}/api.`;
+    } catch {
+      /* solo era una pista */
+    }
+  }
+  return out;
+}
+
+/** Cabeceras del benchmark (con la sesión de prueba si está configurada). */
+async function benchHeaders(project: GuardianProject, cfg: BenchmarkConfig, hooks: BenchmarkHooks): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'user-agent': 'guardian-benchmark', ...(hooks.headers ?? {}) };
+  if (cfg.target.authEnv) {
+    const a = await resolveBenchAuth(project, cfg.target.authEnv, hooks.env ?? process.env);
+    if (!a.value) throw new BenchmarkError(a.error ?? `Falta ${cfg.target.authEnv}.`);
+    Object.assign(headers, authHeaders(a.value));
+  }
+  return headers;
+}
+
+/** Prueba rápida de los escenarios (sin carga), para comprobar antes de medir. */
+export async function probeBenchmark(project: GuardianProject, hooks: BenchmarkHooks = {}): Promise<{ at: string; url: string; auth: boolean; results: ProbeResult[] }> {
+  const cfg = readBenchmarkConfig(project.root);
+  if (!cfg) throw new BenchmarkError('El proyecto no tiene .guardian/benchmark.yaml. Créalo desde Rendimiento.');
+  const headers = await benchHeaders(project, cfg, hooks);
+  const results = await probeScenarios(cfg, headers, hooks.fetchImpl);
+  const probe = { at: new Date().toISOString(), url: cfg.target.url, auth: !!cfg.target.authEnv, results };
+  mkdirSync(dir(project.root), { recursive: true });
+  writeFileSync(join(dir(project.root), 'probe.json'), JSON.stringify(probe, null, 2));
+  return probe;
+}
+
+export function lastProbe(root: string): { at: string; url: string; auth: boolean; results: ProbeResult[] } | undefined {
+  try {
+    return JSON.parse(readFileSync(join(dir(root), 'probe.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Corre el benchmark según .guardian/benchmark.yaml (o la config dada), lo juzga y lo guarda. */
 export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHooks = {}, override?: BenchmarkConfig): Promise<BenchmarkResult> {
   const cfg = override ?? readBenchmarkConfig(project.root);
   if (!cfg) throw new BenchmarkError('El proyecto no tiene .guardian/benchmark.yaml. Créalo desde Rendimiento.');
   if (cfg.target.environment === 'produccion') throw new BenchmarkError('No se corre carga contra producción: el rate-limit y los usuarios reales falsean el resultado (y los afectas). Usa staging.');
-  const net = typeof cfg.network === 'string' ? { ...NETWORKS[cfg.network], name: cfg.network } : { ...cfg.network, name: 'propia' };
-  const env = hooks.env ?? process.env;
-  const headers: Record<string, string> = { 'user-agent': 'guardian-benchmark', ...(hooks.headers ?? {}) };
-  if (cfg.target.authEnv) {
-    const v = env[cfg.target.authEnv];
-    if (!v) throw new BenchmarkError(`Falta ${cfg.target.authEnv} (ejecuta con «guardian run» para que el vault la inyecte).`);
-    headers.authorization = /^(Bearer|Basic) /i.test(v) ? v : `Bearer ${v}`;
+  // Con un servidor remoto la red es la real (tu conexión): simular otra encima la contaría dos veces.
+  const remote = !isLocal(cfg.target.url);
+  const simulated = typeof cfg.network === 'string' ? { ...NETWORKS[cfg.network], name: cfg.network } : { ...cfg.network, name: 'propia' };
+  const net = remote ? { ...NETWORKS.ninguna, name: 'real' } : simulated;
+  const networkMode: BenchmarkResult['networkMode'] = remote ? 'real' : net.latencyMs || net.jitterMs || net.lossPct ? 'simulada' : 'ninguna';
+  const headers = await benchHeaders(project, cfg, hooks);
+  // Prueba previa: si ningún escenario responde bien, medir no sirve (serían errores rápidos).
+  const preflight = await probeScenarios(cfg, headers, hooks.fetchImpl);
+  mkdirSync(dir(project.root), { recursive: true });
+  writeFileSync(join(dir(project.root), 'probe.json'), JSON.stringify({ at: new Date().toISOString(), url: cfg.target.url, auth: !!cfg.target.authEnv, results: preflight }, null, 2));
+  const working = cfg.scenarios.filter((s) => preflight.find((p) => p.name === s.name)?.ok);
+  if (!working.length) {
+    const codes = [...new Set(preflight.map((p) => (p.status ? String(p.status) : 'sin respuesta')))].join(', ');
+    throw new BenchmarkError(`No se midió: ningún escenario respondió bien en la prueba previa (${codes}). ${preflight.find((p) => p.note)?.note ?? ''} Mira «Prueba de escenarios».`.trim());
   }
+  const failing = cfg.scenarios.filter((s) => !working.includes(s));
+  const loadCfg: BenchmarkConfig = failing.length ? { ...cfg, scenarios: working } : cfg;
   const environment = environmentInfo(net);
   const t0 = Date.now();
   const samples: ResourceSample[] = [];
@@ -485,7 +672,7 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
       hooks.onProgress?.({ run: i + 1, of: cfg.runs, phase: 'pausa', elapsedS: 0 });
       await sleep(2000);
     }
-    runs.push(await oneRun(cfg, net, headers, i, hooks, samples, t0));
+    runs.push(await oneRun(loadCfg, net, headers, i, hooks, samples, t0));
   }
   if (!runs.length) throw new BenchmarkError('Benchmark cancelado.');
   const p95s = runs.map((r) => r.p95Ms);
@@ -494,7 +681,7 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
   // Corrida representativa: la del p95 mediano.
   const mid = median(p95s);
   const rep = runs.find((r) => r.p95Ms === mid) ?? runs[0]!;
-  const summary: RunMetrics = { ...rep, rps: median(runs.map((r) => r.rps)), p99Ms: median(runs.map((r) => r.p99Ms)), p50Ms: median(runs.map((r) => r.p50Ms)), p95Ms: Math.round(mid * 10) / 10 };
+  const summary: RunMetrics = { ...rep, minMs: Math.min(...runs.map((r) => r.minMs ?? Infinity)) === Infinity ? undefined : Math.min(...runs.map((r) => r.minMs ?? Infinity)), rps: median(runs.map((r) => r.rps)), p99Ms: median(runs.map((r) => r.p99Ms)), p50Ms: median(runs.map((r) => r.p50Ms)), p95Ms: Math.round(mid * 10) / 10 };
   // Memoria: solo las muestras de la fase medida de cada corrida (sin calentamiento) — aproximación: tras el primer calentamiento.
   const measured = samples.filter((x) => x.t >= cfg.warmupSeconds);
   const memoryGrowthPct = memoryGrowth(measured);
@@ -511,10 +698,20 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
       variancePct: mean ? Math.round((sd / mean) * 1000) / 10 : 0,
       resources: samples,
       memoryGrowthPct,
+      preflight,
+      networkMode,
     },
-    cfg,
+    loadCfg,
     readBaseline(project.root),
   );
+  if (failing.length)
+    result.issues.unshift({
+      code: 'escenarios-fallidos',
+      level: 'aviso',
+      message: `No se midieron ${failing.length} escenario(s) que fallaron en la prueba previa: ${failing.map((s) => `${s.name} (${preflight.find((p) => p.name === s.name)?.status || 'sin respuesta'})`).join(', ')}. El tráfico medido no es la mezcla completa.`,
+    });
+  if (remote && typeof cfg.network === 'string' && cfg.network !== 'ninguna')
+    result.issues.push({ code: 'red-real', level: 'aviso', message: `El servidor es remoto: se midió con tu conexión real (la red «${cfg.network}» solo se simula contra localhost). La petición más rápida tardó ${summary.minMs ?? '?'} ms: ese piso es tu red, no el servidor.` });
   saveResult(project.root, result);
   return result;
 }
@@ -661,6 +858,18 @@ export function initBenchmark(root: string, endpoints: { method: string; path: s
   writeFileSync(file, benchmarkTemplate(endpoints, url || undefined));
   new AuditLog(auditFile(root)).append('benchmark.configured', 'benchmark', { file: '.guardian/benchmark.yaml' });
   return readBenchmarkConfig(root)!;
+}
+
+/** Cambia la URL del benchmark (p. ej. añadir /api) sin tocar el resto del archivo. */
+export function setBenchmarkUrl(root: string, url: string): void {
+  const u = url.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/[^\s]+$/.test(u)) throw new BenchmarkError('La URL debe empezar por http:// o https://.');
+  const file = benchmarkConfigFile(root);
+  if (!existsSync(file)) throw new BenchmarkError('El proyecto no tiene .guardian/benchmark.yaml.');
+  const y = readFileSync(file, 'utf8');
+  if (!/^\s+url:.*$/m.test(y)) throw new BenchmarkError('benchmark.yaml no tiene target.url.');
+  writeFileSync(file, y.replace(/^(\s+)url:.*$/m, `$1url: ${u}`));
+  new AuditLog(auditFile(root)).append('benchmark.configured', 'benchmark', { url: u });
 }
 
 /** Para el pase a producción: estado del último resultado. */

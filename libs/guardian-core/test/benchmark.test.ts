@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
+  authHeaders,
   benchmarkGate,
+  lastProbe,
   benchmarkOverview,
   benchmarkTemplate,
   checkProduction,
@@ -196,4 +198,40 @@ test('k6: importa el resumen (--summary-export) y lo juzga igual', () => {
   assert.ok(r.issues.some((i) => i.code === 'pocas-corridas' && i.level === 'aviso'), 'en k6 es aviso, no invalida');
   assert.equal(benchmarkGate(p.root).status, 'fail');
   assert.throws(() => importK6Summary(p, '{"metrics":{}}'), /k6/);
+});
+
+test('benchmark: prueba previa; si todo responde 401 no mide (no son tiempos reales) y dice qué hacer', async () => {
+  const p = project();
+  const fake = (async (u: string) => new Response('no', { status: new URL(u).pathname === '/a' ? 401 : 401 })) as typeof fetch;
+  await assert.rejects(runBenchmark(p, { fetchImpl: fake }, cfg()), /No se midió.*401.*sesión/s);
+  const probe = lastProbe(p.root)!;
+  assert.equal(probe.results.length, 2);
+  assert.ok(probe.results.every((x) => !x.ok && x.status === 401 && /sesión de prueba/.test(x.note ?? '')));
+});
+
+test('benchmark: un escenario que falla en la prueba previa no se carga y queda avisado', async () => {
+  failRate = 0;
+  const p = project();
+  const r = await runBenchmark(p, {}, cfg({ runs: 1, scenarios: [{ name: 'ok', weight: 1, method: 'GET', path: '/a' }, { name: 'roto', weight: 1, method: 'GET', path: '/b', expect: [201] }] }));
+  assert.deepEqual(r.summary.byScenario.map((s) => s.name), ['ok']);
+  assert.ok(r.issues.some((i) => i.code === 'escenarios-fallidos' && i.message.includes('roto')));
+  assert.equal(r.preflight?.find((x) => x.name === 'roto')?.ok, false);
+  assert.ok(r.summary.byScenario[0]!.byStatus?.['200']);
+});
+
+test('juicio: con la mayoría de respuestas en error la medición no vale (aunque sea rápida)', () => {
+  const run: RunMetrics = { requests: 100, rps: 500, p50Ms: 5, p95Ms: 8, p99Ms: 9, maxMs: 10, errors: 100, errorRate: 1, byStatus: { '401': 100 }, byScenario: [] };
+  const r = judgeBenchmark(
+    { id: 'x', at: new Date().toISOString(), source: 'guardian', target: { url: 'https://api.x.com', environment: 'staging' }, environment: { platform: 'darwin', cpus: 8, cpuModel: 'm', memGb: 16, node: 'v22', loadBefore: 0.1, network: { name: 'real', latencyMs: 0, jitterMs: 0, lossPct: 0 } }, config: { users: 1, durationSeconds: 1, warmupSeconds: 1, runs: 3, thresholds: DEFAULT_BENCHMARK.thresholds, regressionPct: 15, maxVariancePct: 10 }, runs: [run, run, run], summary: run, variancePct: 0, resources: [] },
+    { ...DEFAULT_BENCHMARK, scenarios: [{ name: 'a', weight: 1, method: 'GET', path: '/a' }, { name: 'b', weight: 1, method: 'GET', path: '/b' }], dataset: { records: 1e5 } },
+  );
+  assert.equal(r.valid, false);
+  assert.ok(r.issues.some((i) => i.code === 'respuestas-error' && /401 ×100/.test(i.message)));
+});
+
+test('sesión de prueba: token, cookie o cualquier cabecera', () => {
+  assert.deepEqual(authHeaders('abc'), { authorization: 'Bearer abc' });
+  assert.deepEqual(authHeaders('Basic dXM='), { authorization: 'Basic dXM=' });
+  assert.deepEqual(authHeaders('Cookie: sid=1; x=2'), { cookie: 'sid=1; x=2' });
+  assert.deepEqual(authHeaders('X-Api-Key: k'), { 'x-api-key': 'k' });
 });

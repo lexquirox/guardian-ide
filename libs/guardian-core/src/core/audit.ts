@@ -26,6 +26,7 @@ export type AuditEventType =
   | 'benchmark.run'
   | 'benchmark.baseline'
   | 'benchmark.configured'
+  | 'benchmark.auth'
   | 'file.saved'
   | 'file.renamed'
   | 'file.trashed'

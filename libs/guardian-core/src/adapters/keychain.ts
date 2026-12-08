@@ -30,3 +30,16 @@ export function parseVaultRef(ref: string): string {
   if (!m?.[1]) throw new Error(`Referencia inválida: ${ref} (formato: vault://proyecto/entorno/nombre)`);
   return m[1];
 }
+
+/**
+ * Guarda (o reemplaza) un secreto en el Keychain de macOS. El valor va por argumento a «security»
+ * (sin shell); no se escribe en archivos ni en el historial.
+ */
+export async function writeKeychainSecret(service: string, account: string, value: string): Promise<void> {
+  if (process.platform !== 'darwin') throw new Error('Por ahora Guardian solo guarda secretos en el Keychain de macOS.');
+  try {
+    await execFileAsync('security', ['add-generic-password', '-U', '-s', service, '-a', account, '-w', value]);
+  } catch (e) {
+    throw new Error(`No se pudo guardar en el Keychain: ${(e as Error).message.split('\n')[0]}`);
+  }
+}

@@ -30,6 +30,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
             <app-icon name="file" [size]="16" /> Importar k6
             <input type="file" accept="application/json,.json" (change)="importK6($event)" [disabled]="busy()" />
           </label>
+          <button class="btn" type="button" (click)="probe()" [disabled]="busy() || !!data.value()?.running" title="Una petición por escenario, sin carga: comprueba en segundos que cada uno responde bien."><app-icon name="test" [size]="16" /> {{ data.value()?.probing ? 'Probando…' : 'Probar escenarios' }}</button>
           @if (data.value()?.running) {
             <button class="btn" type="button" (click)="cancel()" [disabled]="busy()"><app-icon name="stop" [size]="16" /> Detener</button>
           } @else {
@@ -70,7 +71,8 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
         <section class="card cfg" aria-label="Configuración">
           <div class="chips">
             <span class="chip" [class.chip--warn]="c.target.environment === 'local'">{{ c.target.url }} · {{ c.target.environment }}</span>
-            <span class="chip">Red {{ network(c.network) }}</span>
+            <span class="chip" [title]="isRemote(c.target.url) ? 'Servidor remoto: se mide con tu conexión real; la red simulada solo aplica contra localhost.' : ''">Red {{ isRemote(c.target.url) ? 'real (tu conexión)' : network(c.network) }}</span>
+            <span class="chip" [class.chip--warn]="!!c.target.authEnv && !o.auth?.ready">{{ c.target.authEnv ? (o.auth?.ready ? 'con sesión de prueba' : 'sesión de prueba sin guardar') : 'sin sesión (solo rutas públicas)' }}</span>
             <span class="chip">{{ c.users }} usuarios</span>
             <span class="chip">{{ c.warmupSeconds }} s calentamiento + {{ c.durationSeconds }} s</span>
             <span class="chip">{{ c.runs }} corridas (variación ≤ {{ c.maxVariancePct }} %)</span>
@@ -86,6 +88,50 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
               }
             </ul>
           </details>
+        </section>
+      }
+
+      @if (o.config; as c) {
+        <section class="card probe" aria-labelledby="probe-title">
+          <header class="probe__head">
+            <h2 id="probe-title">Antes de medir: ¿cada escenario responde bien?</h2>
+            @if (o.probe; as pr) { <span class="small muted">Probado {{ pr.at | date: 'short' }}{{ pr.auth ? ' · con sesión' : ' · sin sesión' }}</span> }
+          </header>
+          <p class="small muted">Guardian hace una petición por escenario antes de cargar. Si responden con error (401, 404…), medir solo diría lo rápido que el servidor dice «no»: esos escenarios no se miden.</p>
+          @if (o.probe; as pr) {
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th scope="col">Escenario</th><th scope="col" class="n">Respuesta</th><th scope="col" class="n">Tiempo</th><th scope="col">Qué significa</th></tr></thead>
+                <tbody>
+                  @for (x of pr.results; track x.name) {
+                    <tr>
+                      <td class="mono ellipsis">{{ x.method }} {{ x.path }}</td>
+                      <td class="n"><span [class]="'tag tag--' + (x.ok ? 'ok' : 'bad')">{{ x.status || 'sin respuesta' }}</span></td>
+                      <td class="n">{{ d(x.ms) }} ms</td>
+                      <td class="small">{{ x.ok ? 'Responde bien' : x.note }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          } @else {
+            <p class="small">Aún no se probó. Pulsa «Probar escenarios» (tarda unos segundos).</p>
+          }
+          <div class="probe__forms">
+            <form class="row" (submit)="$event.preventDefault(); saveUrl()">
+              <label class="field grow"><span>URL base de la API</span>
+                <input type="url" [value]="urlEdit() ?? c.target.url" (input)="urlEdit.set($any($event.target).value)" />
+              </label>
+              <button class="btn" type="submit" [disabled]="busy() || !urlEdit() || urlEdit() === c.target.url">Guardar URL</button>
+            </form>
+            <form class="row" (submit)="$event.preventDefault(); saveAuth()">
+              <label class="field grow"><span>Sesión de prueba {{ o.auth?.ready ? '· guardada en el ' + (o.auth?.source === 'entorno' ? 'entorno' : 'llavero') : '' }}</span>
+                <input type="password" autocomplete="off" [value]="authValue()" (input)="authValue.set($any($event.target).value)" placeholder="Token de un usuario de staging, «Cookie: sid=…» o «X-Api-Key: …»" />
+              </label>
+              <button class="btn" type="submit" [disabled]="busy() || !authValue().trim()">Guardar en el llavero</button>
+            </form>
+            <p class="small muted">Para medir rutas protegidas, inicia sesión en staging con un usuario de prueba y copia su token o cookie. Se guarda cifrado en el llavero; en el proyecto solo queda el nombre ({{ c.target.authEnv || 'GUARDIAN_BENCH_AUTH' }}).@if (o.auth?.error && !o.auth?.ready) { <span class="warn-text"> {{ o.auth?.error }}</span> }</p>
+          </div>
         </section>
       }
 
@@ -145,10 +191,10 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
               <div class="table-wrap">
                 <table>
                   <caption>Por escenario</caption>
-                  <thead><tr><th scope="col">Escenario</th><th scope="col" class="n">Peticiones</th><th scope="col" class="n">p95</th><th scope="col" class="n">Errores</th></tr></thead>
+                  <thead><tr><th scope="col">Escenario</th><th scope="col" class="n">Peticiones</th><th scope="col" class="n">p95</th><th scope="col" class="n">Errores</th><th scope="col">Respuestas</th></tr></thead>
                   <tbody>
                     @for (s of r.summary.byScenario; track s.name) {
-                      <tr><td class="ellipsis">{{ s.name }}</td><td class="n">{{ num(s.requests) }}</td><td class="n">{{ d(s.p95Ms) }} ms</td><td class="n">{{ s.errors }}</td></tr>
+                      <tr><td class="ellipsis">{{ s.name }}</td><td class="n">{{ num(s.requests) }}</td><td class="n">{{ d(s.p95Ms) }} ms</td><td class="n">{{ s.errors }}</td><td class="small nowrap">{{ codes(s.byStatus) }}</td></tr>
                     }
                   </tbody>
                 </table>
@@ -165,6 +211,9 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
             <p class="small muted">Para vigilar CPU y memoria del servidor (fugas), indica su proceso en <app-config-link path="benchmark.yaml" key="resources.pid" label="resources.pid de benchmark.yaml" />.</p>
           }
 
+          @if (r.networkMode === 'real') {
+            <p class="small muted">Red real: se midió desde tu computadora por internet. La petición más rápida tardó {{ r.summary.minMs !== undefined ? d(r.summary.minMs) + ' ms' : '?' }}: ese piso es tu conexión; lo que pase de ahí es el servidor. Para aislar al servidor, mide desde una máquina en la misma red que staging (k6) y súbelo con «Importar k6».</p>
+          }
           <p class="small muted">Generador: {{ r.environment.cpus }} núcleos ({{ r.environment.cpuModel }}), {{ r.environment.memGb }} GB, Node {{ r.environment.node }} · carga al empezar {{ r.environment.loadBefore }} por núcleo.</p>
         </section>
       } @else if (o.config && !o.running) {
@@ -229,6 +278,11 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
     .mix li > :not(.bar) { position: relative; }
 
     .running { display: grid; gap: var(--space-2); }
+    .probe { display: grid; gap: var(--space-3); }
+    .probe p { margin: 0; }
+    .probe__head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+    .probe__forms { display: grid; gap: var(--space-3); }
+    .warn-text { color: var(--color-warning); }
     .meter { height: 8px; border-radius: var(--radius-full); background: var(--color-surface-alt); overflow: hidden; }
     .meter__fill { display: block; height: 100%; background: var(--color-primary); transition: width var(--dur-base) var(--ease-standard); }
 
@@ -285,6 +339,8 @@ export class Rendimiento {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly url = signal('');
+  protected readonly urlEdit = signal<string | undefined>(undefined);
+  protected readonly authValue = signal('');
 
   constructor() {
     // Mientras mide, se consulta el avance cada 2 s.
@@ -322,6 +378,42 @@ export class Rendimiento {
   protected init() {
     return this.act(() => this.client.benchmarkInit({ url: this.url() || undefined }));
   }
+  protected probe() {
+    return this.act(() => this.client.benchmarkProbe());
+  }
+  protected saveUrl() {
+    const u = this.urlEdit();
+    if (!u) return;
+    return this.act(async () => {
+      await this.client.benchmarkUrl({ url: u });
+      this.urlEdit.set(undefined);
+      await this.client.benchmarkProbe();
+    });
+  }
+  protected saveAuth() {
+    const v = this.authValue().trim();
+    if (!v) return;
+    return this.act(async () => {
+      await this.client.benchmarkAuth({ value: v });
+      this.authValue.set('');
+      await this.client.benchmarkProbe();
+    });
+  }
+  protected isRemote(url: string): boolean {
+    try {
+      const h = new URL(url).hostname;
+      return !(h === 'localhost' || h === '::1' || h === '[::1]' || h.startsWith('127.') || h.endsWith('.localhost'));
+    } catch {
+      return false;
+    }
+  }
+  protected codes(by?: Record<string, number>): string {
+    if (!by) return '';
+    return Object.entries(by)
+      .sort((a, b) => b[1] - a[1])
+      .map(([c, n]) => `${c === 'sin-respuesta' ? 'sin resp.' : c} ×${this.num(n)}`)
+      .join(' · ');
+  }
   protected baseline(id: string) {
     return this.act(() => this.client.benchmarkBaseline(id));
   }
@@ -339,7 +431,9 @@ export class Rendimiento {
     return r.passed ? 'ok' : r.valid ? 'bad' : 'warn';
   }
   protected verdictText(r: BenchmarkResultDto): string {
-    return r.passed ? 'Medición confiable y aprobada' : r.valid ? 'Medición confiable, pero no cumple' : 'Medición no confiable: repítela';
+    if (r.passed) return 'Medición confiable y aprobada';
+    if (r.valid) return 'Medición confiable, pero no cumple';
+    return r.issues.some((i) => i.code === 'respuestas-error') ? 'Medición no válida: las respuestas fueron errores' : 'Medición no confiable: repítela';
   }
   protected level(l: BenchmarkIssueDto['level']): string {
     return LEVEL[l];

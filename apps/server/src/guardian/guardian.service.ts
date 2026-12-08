@@ -70,6 +70,11 @@ import {
   initBenchmark,
   projectSnapshot,
   runBenchmark,
+  probeBenchmark,
+  lastProbe,
+  resolveBenchAuth,
+  setBenchAuth,
+  setBenchmarkUrl,
   setBaseline,
   type BenchmarkResult,
   PRODUCTION_CHECKS,
@@ -1105,11 +1110,49 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   private benchError?: string;
 
   async benchmark() {
+    const o = benchmarkOverview(this.project.root);
+    const env = o.config?.target.authEnv;
+    let auth: { env?: string; ready: boolean; source?: 'entorno' | 'llavero'; error?: string } | undefined;
+    if (env) {
+      const a = await resolveBenchAuth(this.project, env).catch((e: Error) => ({ error: e.message }) as { value?: string; source?: 'entorno' | 'llavero'; error?: string });
+      auth = { env, ready: !!a.value, source: a.source, error: a.error };
+    }
     return {
-      ...benchmarkOverview(this.project.root),
+      ...o,
       running: this.bench ? { startedAt: this.bench.startedAt, progress: this.bench.progress } : undefined,
       lastError: this.benchError,
+      probe: lastProbe(this.project.root),
+      auth,
+      probing: this.probing,
     };
+  }
+
+  private probing = false;
+
+  /** Una petición por escenario, sin carga: ¿responde lo esperado? (rápido, antes de medir). */
+  async benchmarkProbe() {
+    if (this.probing) return this.benchmark();
+    this.probing = true;
+    try {
+      await probeBenchmark(this.project);
+      this.benchError = undefined;
+    } catch (e) {
+      this.benchError = (e as Error).message;
+    } finally {
+      this.probing = false;
+    }
+    return this.benchmark();
+  }
+
+  /** Sesión de prueba (token, cookie o cabecera) al llavero; benchmark.yaml solo guarda el nombre. */
+  async benchmarkAuth(input: { value: string }) {
+    await setBenchAuth(this.project, String(input?.value ?? ''));
+    return this.benchmark();
+  }
+
+  async benchmarkUrl(input: { url: string }) {
+    setBenchmarkUrl(this.project.root, String(input?.url ?? ''));
+    return this.benchmark();
   }
 
   /** Empieza a medir en segundo plano; la página consulta benchmark() para ver el avance. */

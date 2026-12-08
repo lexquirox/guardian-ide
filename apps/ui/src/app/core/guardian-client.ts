@@ -449,6 +449,18 @@ export class GuardianClient implements GuardianApi {
     return this.ipc ? this.desktop('benchmarkBaseline', id) : this.http('POST', '/guardian/benchmark/baseline', { id });
   }
 
+  benchmarkProbe(): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkProbe') : this.http('POST', '/guardian/benchmark/probe', {});
+  }
+
+  benchmarkAuth(input: { value: string }): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkAuth', input) : this.http('POST', '/guardian/benchmark/auth', input);
+  }
+
+  benchmarkUrl(input: { url: string }): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkUrl', input) : this.http('POST', '/guardian/benchmark/url', input);
+  }
+
   benchmarkImportK6(json: string): Promise<BenchmarkResultDto> {
     return this.ipc ? this.desktop('benchmarkImportK6', json) : this.http('POST', '/guardian/benchmark/k6', { json });
   }

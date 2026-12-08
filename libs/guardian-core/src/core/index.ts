@@ -51,7 +51,7 @@ export * from './architecture.js';
 export * from './data-model.js';
 export * from './sql-schema.js';
 export * from './db-health.js';
-export { parseVaultRef, readKeychainSecret } from '../adapters/keychain.js';
+export { parseVaultRef, readKeychainSecret, writeKeychainSecret } from '../adapters/keychain.js';
 export * from './openapi.js';
 export * from './security-audit.js';
 export * from './deploy.js';
