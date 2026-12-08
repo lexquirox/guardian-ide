@@ -16,7 +16,7 @@ IDE gratuito que pone reglas, revisión y aprobación humana entre la IA y tu c�
 ![Plataformas](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux%20·%20Android-gray)
 ![Estado](https://img.shields.io/badge/estado-beta-orange)
 
-[Descargar](https://guardian.info-mat.com) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Empezar](#empezar) · [Contribuir](#contribuir)
+[Descargar](https://guardian.info-mat.com) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Agentes](#agentes-por-rol-el-equipo-del-proyecto) · [Empezar](#empezar) · [Contribuir](#contribuir)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-inicio-dark.webp" /><img src="docs/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" /></picture>
 
@@ -39,7 +39,7 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 ```
 
 1. **Conecta tu IA.** Usa la sesión que ya tienes (Claude Code) o tu proveedor (Anthropic, compatibles con OpenAI). Tus claves viven en el llavero del sistema, nunca en `.env`.
-2. **Trabaja como siempre.** Pide tareas, conversa en el chat o automatiza cadenas de pasos.
+2. **Trabaja como siempre.** Pide tareas, conversa en el chat, automatiza cadenas de pasos o asigna **agentes por rol** que revisan solos lo que cambia.
 3. **Decide.** Cada cambio llega como **propuesta** con sus archivos, los controles que pasó y los que no. Apruebas, rechazas o pides una corrección.
 
 ## Qué revisa Guardian
@@ -52,7 +52,8 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 | 🔑 **Secretos** | Keychain, `safeStorage` o referencias `vault://`. Si la IA intenta escribir un secreto en el código, la propuesta se rechaza. |
 | ⚡ **Rendimiento** | Benchmarks que no se dejan engañar: p95, p99, fugas de memoria y regresiones contra tu línea base, con reglas de validez. |
 | 🚀 **Producción** | Pase a producción con evidencia: no se publica hasta que todo está en verde. |
-| 💸 **Costo de IA** | Estrategias de modelo (calidad, equilibrado, ahorro) y presupuestos por tarea y por día. |
+| 🤖 **Agentes** | 18 roles de un equipo de software (producto, diseño, arquitectura, frontend, backend, QA, seguridad, DevOps, datos y ML). Cada agente trabaja solo dentro de su alcance y Guardian rechaza lo que se salga. |
+| 💸 **Costo de IA** | Estrategias de modelo (calidad, equilibrado, ahorro) y presupuestos por tarea, por día y por agente. |
 | 📜 **Auditoría** | Cada propuesta, aprobación, rechazo y comando queda registrado. |
 
 <table>
@@ -67,6 +68,14 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
   <tr>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-modos-dark.webp" /><img src="docs/img/app-modos.webp" alt="Bienvenida: tus proyectos por etapa y tres formas de empezar: Auditoría, Crear app y Desarrollar" /></picture><br /><sub><b>Modos de trabajo:</b> crear, desarrollar o auditar, cada uno con su menú.</sub></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-pentest-dark.webp" /><img src="docs/img/app-pentest.webp" alt="Pen testing: pruebas seguras contra tu propia app y plan de ataque con IA" /></picture><br /><sub><b>Pen testing:</b> ataca tu propia app antes que otros.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-agentes-dark.webp" /><img src="docs/img/app-agentes.webp" alt="Agentes por rol: tus agentes con su alcance, su tope diario y las plantillas de rol por etapa" /></picture><br /><sub><b>Agentes:</b> un equipo por rol, cada uno dentro de su alcance.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-conversacion-dark.webp" /><img src="docs/img/app-conversacion.webp" alt="Conversación y tareas: preguntas, encargos y propuestas en un solo lugar" /></picture><br /><sub><b>Conversación:</b> tareas y propuestas en el mismo hilo.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-automatizacion-dark.webp" /><img src="docs/img/app-automatizacion.webp" alt="Automatización: cadenas de pasos que esperan tu aprobación en cada uno" /></picture><br /><sub><b>Automatización:</b> cadenas que avanzan solas y esperan tu aprobación.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-diseno-dark.webp" /><img src="docs/img/app-diseno.webp" alt="Diseño: tokens, tema y pantallas del proyecto" /></picture><br /><sub><b>Diseño:</b> tokens y tema aplicados a cada cambio.</sub></td>
   </tr>
 </table>
 
@@ -419,6 +428,26 @@ Pruebas que lo verifican: `libs/guardian-core/test/reglas-proceso.test.ts`.
 - Pantalla **Automatización**: pasos con su estado, comprobaciones, "Revisar" la propuesta del paso, Comprobar ahora, Pausar/Reanudar, Saltar paso, intervalo (1 min a 24 h), Cancelar y bitácora. Todo queda en la auditoría (`automation.*`).
 - Configuración en `.guardian/guardian.config.yaml` → `automation` (`enabled`, `autoCreate`, `everyMinutes`, `maxAiCallsPerHour`, `maxSteps`). El programador corre en el proceso de Guardian del escritorio y en el servidor.
 - API: `GET/POST /guardian/automation`, `GET/PUT /guardian/automation/:id`.
+
+## Agentes por rol: el equipo del proyecto
+
+En **Skills → Agentes** armas el equipo: 18 plantillas por etapa (definición y diseño, construcción, calidad y seguridad, operación, datos y crecimiento), o un agente propio creado con IA. Viven en el proyecto (`.guardian/agents/`) o globales (`~/.guardian/agents`), y cada uno tiene su perrito.
+
+- **Alcance impuesto.** Cada agente declara qué partes toca (lados de la arquitectura y rutas). Guardian rechaza la propuesta que se salga (`agente:fuera-de-alcance`) y la revisa con los mismos controles de siempre.
+- **Modos.** *Propone cambios* (pasa por la IA, Guardian y tu aprobación), *Revisa* (solo lectura, deja hallazgos) o *Informa*. Un agente que revisa **entrega** sus hallazgos al que corrige (por ejemplo QA → Full-Stack).
+- **Sugerencia por tarea.** Al pedir un cambio, Guardian sugiere el agente por reglas (palabras y archivos) y solo consulta a la IA si hay dudas.
+- **Reutiliza lo hecho.** Una tarea ya aplicada con los archivos iguales no vuelve a la IA; una revisión solo envía los archivos que cambiaron.
+- **Tope diario por agente** (US$), además del de Ajustes → Consumo de IA. Al llegar, el agente se detiene hasta el día siguiente y lo avisa.
+
+**En automático.** Un agente asignado al proyecto trabaja solo (se puede pasar a modo manual):
+
+1. Cada minuto mira, **sin IA**, si cambió el código. Si nada cambió, no hace nada.
+2. Si cambió, revisa solo esos archivos (lo más reciente primero, en tandas) y deja sus hallazgos.
+3. Los hallazgos importantes se vuelven pasos de una cadena de **Automatización** para el agente que corrige. Cada paso va por la IA, Guardian lo revisa y **espera tu aprobación**: nada se aplica solo, y el mismo hallazgo no se encarga dos veces.
+
+**Una sola conversación del equipo.** Todos los agentes asignados hablan en «Equipo del proyecto», firmados con su nombre y su perrito: quién encontró qué, a quién se lo pasó y cada propuesta lista con su tarjeta (**Revisar propuesta**), que cambia a *Aplicada* o *Rechazada* cuando decides. La bandeja de propuestas del chat se agrupa por agente, y la franja **Equipo** muestra quién está en automático. También se ve desde el teléfono.
+
+Pruebas: `libs/guardian-core/test/agents.test.ts`.
 
 ## Menú móvil
 
