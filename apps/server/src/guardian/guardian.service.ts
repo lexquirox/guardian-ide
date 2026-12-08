@@ -145,8 +145,28 @@ import {
   updateCostSettings,
   type CostSettingsUpdate,
   usageReport,
+  AgentError,
+  addChatAgentNotice,
+  agentDraftPrompt,
+  agentReviewPrompt,
+  agentSuggestPrompt,
+  agentsOverview,
+  agentBudgetBlock,
+  findReusableTask,
+  getAgent,
+  lastAgentReview,
+  parseAgentDraft,
+  parseAgentSuggestion,
+  parseReviewFindings,
+  planAgentReview,
+  recordUsage,
+  removeAgent,
+  saveAgent,
+  saveAgentReview,
+  setAssigned,
+  suggestAgentByRules,
 } from '@guardian/core';
-import type { SkillDto, SkillStepDto, ChainActionDto, ChatApplyResultDto, PipelineStatusDto, ChatSendDto, GuardianApi, PendingProposalDto, SecurityOptionsDto, SecurityOptionsUpdateDto, OpenApiDto, TaskProgressDto, TaskRequestDto, WorkspaceApi } from '@guardian/contracts';
+import type { AgentDto, AgentReviewDto, AgentSuggestionDto, SkillDto, SkillStepDto, ChainActionDto, ChatApplyResultDto, PipelineStatusDto, ChatSendDto, GuardianApi, PendingProposalDto, SecurityOptionsDto, SecurityOptionsUpdateDto, OpenApiDto, TaskProgressDto, TaskRequestDto, WorkspaceApi } from '@guardian/contracts';
 import type { Database } from '@guardian/db';
 
 export const GUARDIAN_DEPS = Symbol('GUARDIAN_DEPS');
@@ -368,6 +388,137 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
       this.deps.provider.complete({ system: prompt.system, messages: [{ role: 'user', content: prompt.user }] }),
     );
     return this.skillOp(() => parseSkillDraft(reply));
+  }
+
+  // ── Agentes por rol ──
+
+  private agentOp<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (e) {
+      if (e instanceof AgentError) throw new Error(e.message);
+      throw e;
+    }
+  }
+
+  async agentsOverview() {
+    return agentsOverview(this.project);
+  }
+
+  async agentSave(input: { agent: Partial<AgentDto> & { role: string }; global?: boolean; previousId?: string }) {
+    this.agentOp(() => saveAgent(this.project.root, input?.agent, { global: !!input?.global, previousId: input?.previousId }));
+    return agentsOverview(this.project);
+  }
+
+  async agentRemove(input: { id: string; global?: boolean }) {
+    this.agentOp(() => removeAgent(this.project.root, String(input?.id), { global: !!input?.global }));
+    return agentsOverview(this.project);
+  }
+
+  /** Asignar un agente a todo el proyecto: queda en .guardian/agents y se anuncia en la conversación. */
+  async agentAssign(input: { id: string; assigned: boolean; chatId?: string }) {
+    const agent = this.agentOp(() => getAgent(this.project.root, String(input?.id)));
+    setAssigned(this.project.root, agent.id, !!input?.assigned);
+    const text = input?.assigned
+      ? `Me uní a este proyecto como ${agent.name}. ${agent.mission}
+
+Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que proponga pasa por la revisión de Guardian y por tu aprobación.`
+      : `${agent.name} dejó de estar asignado a este proyecto. Sus propuestas y revisiones anteriores se conservan.`;
+    try {
+      addChatAgentNotice(this.project, { chatId: input?.chatId, agent, text });
+    } catch {
+      /* el aviso es informativo: la asignación ya quedó guardada */
+    }
+    return agentsOverview(this.project);
+  }
+
+  /** Sugerencias por tarea ya resueltas por la IA (no se repite la llamada para la misma tarea). */
+  private readonly suggestCache = new Map<string, AgentSuggestionDto>();
+
+  /**
+   * Quién debería hacer la tarea: un agente asignado o las reglas (sin IA). Solo si las reglas
+   * dudan se le pregunta a la IA, con una llamada corta y solo entre agentes y roles que existen.
+   */
+  async agentSuggest(input: { task: string; files?: string[]; ai?: boolean }): Promise<AgentSuggestionDto> {
+    const task = String(input?.task ?? '').trim();
+    if (task.length < 5) throw new Error('Describe la tarea para sugerir quién la hace.');
+    const files = Array.isArray(input?.files) ? input.files.map(String).slice(0, 40) : [];
+    const { ranked: _r, ...rules } = suggestAgentByRules(this.project.root, task, files);
+    // ai:false = solo reglas (la vista previa mientras escribes no gasta IA).
+    if (rules.source === 'asignado' || rules.confidence >= 0.5 || input?.ai === false) return rules;
+    const key = `${this.project.root}\0${task}`;
+    const cached = this.suggestCache.get(key);
+    if (cached) return cached;
+    try {
+      const prompt = agentSuggestPrompt(this.project.root, task);
+      const reply = await this.deps.provider.complete({
+        system: prompt.system,
+        messages: [{ role: 'user', content: prompt.user }],
+        onUsage: (u) => recordUsage(this.project.root, 'agente-sugerencia', u, { kind: 'directa', title: 'Sugerir agente' }, this.project.config.usage),
+      });
+      const ai = parseAgentSuggestion(this.project.root, reply);
+      if (!ai) return rules;
+      const agents = (await this.agentsOverview()).agents;
+      const existing = ai.agentId ? agents.find((a) => a.id === ai.agentId) : agents.find((a) => a.role === ai.role);
+      const out: AgentSuggestionDto = {
+        ...(existing ? { agentId: existing.id } : {}),
+        role: ai.role,
+        name: existing?.name ?? rules.alternatives.find((x) => x.role === ai.role)?.name ?? ai.role,
+        reason: ai.reason,
+        source: 'ia',
+        confidence: 0.6,
+        needsCreate: !existing,
+        alternatives: [{ ...(rules.agentId ? { agentId: rules.agentId } : {}), role: rules.role, name: rules.name }, ...rules.alternatives].filter((x) => x.role !== ai.role).slice(0, 3),
+      };
+      if (this.suggestCache.size > 200) this.suggestCache.clear();
+      this.suggestCache.set(key, out);
+      return out;
+    } catch {
+      return rules;
+    }
+  }
+
+  /**
+   * Revisión de solo lectura de un agente: solo los archivos de su alcance que cambiaron desde
+   * su última revisión van a la IA; el resto se reutiliza. No pasa por el carril de la IA (no
+   * propone cambios), así que puede correr en paralelo con otras revisiones.
+   */
+  async agentReview(input: { id: string }): Promise<AgentReviewDto> {
+    const plan = this.agentOp(() => planAgentReview(this.project, String(input?.id)));
+    const blocked = agentBudgetBlock(this.project, plan.agent);
+    if (!plan.toReview.length) return saveAgentReview(this.project.root, plan, [], { note: plan.files.length ? 'Sin cambios desde la última revisión: no hizo falta llamar a la IA.' : 'No hay archivos dentro del alcance de este agente.' });
+    if (blocked) throw new Error(blocked);
+    let cost = 0;
+    const prompt = agentReviewPrompt(this.project, plan);
+    const reply = await this.deps.provider.complete({
+      system: prompt.system,
+      messages: [{ role: 'user', content: prompt.user }],
+      onUsage: (u) => {
+        const r = recordUsage(this.project.root, `revision-${plan.agent.id}`, u, { kind: 'directa', title: `Revisión de ${plan.agent.name}`, agent: plan.agent.id }, this.project.config.usage);
+        cost += r.costUsd ?? 0;
+      },
+    });
+    const findings = parseReviewFindings(reply, plan.toReview.map((f) => f.path));
+    const note = plan.deferred.length ? `${plan.deferred.length} archivo(s) quedan para la próxima revisión (límite de tamaño por revisión).` : undefined;
+    return saveAgentReview(this.project.root, plan, findings, { costUsd: Math.round(cost * 10000) / 10000, ...(note ? { note } : {}) });
+  }
+
+  async agentLastReview(id: string): Promise<AgentReviewDto | null> {
+    return lastAgentReview(this.project.root, String(id));
+  }
+
+  async agentDraft(description: string): Promise<AgentDto> {
+    const text = String(description ?? '').trim();
+    if (text.length < 10) throw new Error('Describe el rol del agente con al menos una frase.');
+    const prompt = agentDraftPrompt(text);
+    const reply = await runInLane({ title: `Agente nuevo: ${text.slice(0, 60)}`, source: 'directa' }, () =>
+      this.deps.provider.complete({ system: prompt.system, messages: [{ role: 'user', content: prompt.user }] }),
+    );
+    return this.agentOp(() => parseAgentDraft(reply));
+  }
+
+  async agentReuse(task: string) {
+    return findReusableTask(this.project.root, String(task ?? ''));
   }
 
   async designOverview() {

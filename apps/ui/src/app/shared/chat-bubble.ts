@@ -16,7 +16,9 @@ import { MascotMoodService } from '../core/mascot-mood';
 import { TerminalSession } from '../core/terminal-session';
 import { ProposalCard } from './proposal-card';
 import { Conversations } from '../core/conversations';
-import { TaskRunner } from '../core/task-runner';
+import { TaskAlreadyDone, TaskRunner } from '../core/task-runner';
+import { AgentAvatar } from './agent-avatar';
+import { AgentPick, withAgent } from './agent-pick';
 import { RouterLink } from '@angular/router';
 
 interface PendingImage {
@@ -68,7 +70,7 @@ const ROUTE_LABEL: Record<string, string> = {
  */
 @Component({
   selector: 'app-chat-bubble',
-  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus, RouterLink],
+  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus, RouterLink, AgentAvatar, AgentPick],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class.is-page]': 'page()' },
   template: `
@@ -154,6 +156,11 @@ const ROUTE_LABEL: Record<string, string> = {
                     </span>
                   </div>
                 }
+              </article>
+            } @else if (m.agent; as ag) {
+              <article class="msg msg--agent">
+                <span class="agent-tag"><app-agent-avatar [avatar]="ag.avatar" [size]="26" [label]="ag.name" /> <strong>{{ ag.name }}</strong></span>
+                <div class="bubble"><p class="text">{{ m.content }}</p></div>
               </article>
             } @else {
             <article class="msg" [class.msg--me]="m.role === 'user'">
@@ -254,6 +261,15 @@ const ROUTE_LABEL: Record<string, string> = {
             <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'preguntar'" [attr.aria-checked]="mode() === 'preguntar'" (click)="mode.set('preguntar')" title="Conversa con la IA: no cambia archivos">Preguntar</button>
             <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'cambio'" [attr.aria-checked]="mode() === 'cambio'" (click)="mode.set('cambio')" title="La IA prepara el cambio y Guardian lo valida antes de mostrártelo">Pedir un cambio</button>
           </div>
+          @if (mode() === 'cambio') {
+            <app-agent-pick class="agent-pick" [task]="draft()" [(selected)]="agentId" />
+          }
+          @if (doneBefore(); as d) {
+            <p class="tip" role="status">Esta tarea ya se aplicó ({{ d.at?.slice(0, 10) }}) y sus archivos no cambiaron: no hace falta volver a llamar a la IA.
+              <a class="act" [routerLink]="['/propuestas', d.taskId]">Ver la propuesta</a>
+              <button type="button" class="act" (click)="sendAnyway()">Enviar igual</button>
+            </p>
+          }
           <div class="input">
             <textarea
               #box
@@ -298,6 +314,8 @@ const ROUTE_LABEL: Record<string, string> = {
     </ng-template>
   `,
   styles: `
+    .agent-pick { display: block; padding: 0 var(--space-2) var(--space-2); }
+    .msg--agent .agent-tag { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-sm); margin-bottom: var(--space-1); }
     :host { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: 40; }
     .fab {
       display: grid; place-items: center; width: 64px; height: 64px; padding: 0;
@@ -467,6 +485,10 @@ export class ChatBubble implements OnDestroy {
   protected readonly session = signal<ChatSessionDto | undefined>(undefined);
   protected readonly chats = signal<ChatListItemDto[]>([]);
   protected readonly draft = signal('');
+  /** Agente que hace la tarea en «Pedir un cambio» (sugerido o elegido). */
+  protected readonly agentId = signal<string | undefined>(undefined);
+  /** La tarea ya se aplicó y sus archivos siguen igual (para no gastar IA de nuevo). */
+  protected readonly doneBefore = signal<{ taskId?: string; at?: string } | undefined>(undefined);
   protected readonly pending = signal<PendingImage[]>([]);
   /** Miniaturas de imágenes enviadas en esta sesión de la app (por índice de mensaje). */
   protected readonly localImages = signal<Record<number, string[]>>({});
@@ -529,7 +551,13 @@ export class ChatBubble implements OnDestroy {
       if (!req) return;
       queueMicrotask(() => this.work.ask.set(undefined));
       this.open.set(true);
-      this.draft.set(req.text);
+      // Una tarea que llega con su agente (p. ej. un hallazgo convertido en tarea): se preselecciona.
+      const mark = /<!--\s*guardian:agente\s+([a-z0-9-]+)\s*-->/.exec(req.text);
+      if (mark) {
+        this.mode.set('cambio');
+        this.agentId.set(mark[1]);
+      }
+      this.draft.set(req.text.replace(/\s*<!--\s*guardian:agente\s+[a-z0-9-]+\s*-->/g, ''));
       void this.refreshList();
       setTimeout(() => {
         this.grow();
@@ -623,7 +651,8 @@ export class ChatBubble implements OnDestroy {
 
   /** El mensaje del usuario se guarda con el bloque <contexto>; en pantalla se muestra limpio. */
   protected display(m: ChatMessageDto): string {
-    return m.role === 'user' ? m.content.replace(/^<contexto>[\s\S]*?<\/contexto>\s*/, '') : m.content;
+    const text = m.role === 'user' ? m.content.replace(/^<contexto>[\s\S]*?<\/contexto>\s*/, '') : m.content;
+    return text.replace(/\s*<!--\s*guardian:[^>]*-->/g, '');
   }
 
   protected parts(text: string): Part[] {
@@ -806,6 +835,14 @@ export class ChatBubble implements OnDestroy {
     if (id) void this.router.navigate(['/propuestas', id]);
   }
 
+  private forceNext = false;
+  /** La persona decide repetir una tarea ya hecha (p. ej. quiere otra versión). */
+  protected sendAnyway(): void {
+    this.forceNext = true;
+    this.doneBefore.set(undefined);
+    void this.sendTask();
+  }
+
   /** «Pedir un cambio»: la tarea va a la cola de la IA y queda registrada en esta conversación. */
   private async sendTask(): Promise<void> {
     const text = this.draft().trim();
@@ -816,11 +853,15 @@ export class ChatBubble implements OnDestroy {
       if (this.session()?.id) this.conversations.select(this.session()!.id);
       const ctx = this.withContext() && !this.page() ? this.ctx() : {};
       const files = await this.filesFor([ctx.file]);
-      await this.runner.start({ task: text, files });
+      await this.runner.start({ task: withAgent(text, this.agentId()), files }, undefined, { force: this.forceNext });
+      this.forceNext = false;
+      this.doneBefore.set(undefined);
       this.draft.set('');
+      this.agentId.set(undefined);
       this.grow();
     } catch (e) {
-      this.error.set((e as Error).message);
+      if (e instanceof TaskAlreadyDone) this.doneBefore.set({ taskId: e.reuse.taskId, at: e.reuse.at });
+      else this.error.set((e as Error).message);
     } finally {
       this.busy.set(false);
     }

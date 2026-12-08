@@ -42,6 +42,8 @@ export interface UsageConfig {
   dailyBudgetUsd?: number;
   /** Tope por tarea en USD: Guardian deja de reintentar cuando una tarea lo alcanza. */
   taskBudgetUsd?: number;
+  /** Tope diario en USD por agente (cada agente puede tener uno propio más bajo). */
+  agentDailyBudgetUsd?: number;
   /** Tarifas propias por modelo (USD por millón de tokens); tienen prioridad sobre la tabla de Guardian. */
   prices?: Record<string, { input: number; output: number; cacheRead?: number; cacheWrite?: number }>;
 }

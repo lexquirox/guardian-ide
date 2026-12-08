@@ -53,6 +53,7 @@ const ConfigSchema = z.object({
       monthlyBudgetUsd: z.number().nonnegative().optional(),
       dailyBudgetUsd: z.number().nonnegative().optional(),
       taskBudgetUsd: z.number().nonnegative().optional(),
+      agentDailyBudgetUsd: z.number().nonnegative().optional(),
       prices: z
         .record(z.string(), z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), cacheRead: z.number().nonnegative().optional(), cacheWrite: z.number().nonnegative().optional() }))
         .default({}),

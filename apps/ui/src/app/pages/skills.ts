@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { resourceError, safeResource } from '../core/safe-resource';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import type { SkillDto, SkillStatusDto, SkillStepStatusDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 import { SkillEditor, type SkillEditorResult } from '../shared/skill-editor';
+import { AgentsPanel } from '../shared/agents-panel';
 
 interface EditorState {
   mode: 'skill' | 'step';
@@ -23,9 +24,16 @@ const STATUS: Record<SkillStepStatusDto['status'], string> = { hecho: 'Hecho', '
  */
 @Component({
   selector: 'app-skills',
-  imports: [Icon, SkillEditor],
+  imports: [Icon, SkillEditor, AgentsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <nav class="tabs" role="tablist" aria-label="Skills y agentes">
+      <button type="button" role="tab" class="tab" [class.tab--on]="tab() === 'skills'" [attr.aria-selected]="tab() === 'skills'" (click)="setTab('skills')"><app-icon name="layers" [size]="16" /> Skills</button>
+      <button type="button" role="tab" class="tab" [class.tab--on]="tab() === 'agentes'" [attr.aria-selected]="tab() === 'agentes'" (click)="setTab('agentes')"><app-icon name="user" [size]="16" /> Agentes</button>
+    </nav>
+    @if (tab() === 'agentes') {
+      <app-agents-panel />
+    } @else {
     <header class="head">
       <div>
         <h1>Skills</h1>
@@ -149,8 +157,12 @@ const STATUS: Record<SkillStepStatusDto['status'], string> = { hecho: 'Hecho', '
     @if (editor(); as ed) {
       <app-skill-editor [skill]="ed.skill" [mode]="ed.mode" [stepId]="ed.stepId" [heading]="ed.heading" [busy]="busy()" [error]="editorError()" (saved)="saveEditor(ed, $event)" (closed)="editor.set(undefined)" />
     }
+    }
   `,
   styles: `
+    .tabs { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); border-bottom: 1px solid var(--color-border); }
+    .tab { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--color-text-muted); font: inherit; font-weight: 600; cursor: pointer; }
+    .tab--on { color: var(--color-text); border-bottom-color: var(--color-primary); }
     :host { display: grid; gap: var(--space-6); max-width: 1180px; margin: 0 auto; }
     .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
     .head h1 { margin-bottom: var(--space-1); }
@@ -211,6 +223,13 @@ const STATUS: Record<SkillStepStatusDto['status'], string> = { hecho: 'Hecho', '
 export class Skills {
   protected readonly client = inject(GuardianClient);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  /** Pestaña: skills o agentes (?tab=agentes abre los agentes directamente). */
+  protected readonly tab = signal<'skills' | 'agentes'>(this.route.snapshot.queryParamMap.get('tab') === 'agentes' ? 'agentes' : 'skills');
+  protected setTab(t: 'skills' | 'agentes'): void {
+    this.tab.set(t);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { tab: t === 'agentes' ? 'agentes' : null, crear: null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
   protected readonly overview = safeResource({ params: () => this.client.projectVersion(), loader: () => this.client.skillsOverview() });
   protected readonly ov = computed(() => this.overview.value());
   protected readonly errorText = resourceError;

@@ -23,6 +23,7 @@ export function costSettings(project: GuardianProject, provider?: LlmProvider): 
     maxRetries: c.pipeline.maxRetries,
     dailyBudgetUsd: c.usage?.dailyBudgetUsd,
     taskBudgetUsd: c.usage?.taskBudgetUsd,
+    agentDailyBudgetUsd: c.usage?.agentDailyBudgetUsd,
     monthlyBudgetUsd: c.usage?.monthlyBudgetUsd,
   };
 }
@@ -61,6 +62,7 @@ export function updateCostSettings(project: GuardianProject, update: CostSetting
   }
   money(update.dailyBudgetUsd, ['usage', 'dailyBudgetUsd']);
   money(update.taskBudgetUsd, ['usage', 'taskBudgetUsd']);
+  money(update.agentDailyBudgetUsd, ['usage', 'agentDailyBudgetUsd']);
   money(update.monthlyBudgetUsd, ['usage', 'monthlyBudgetUsd']);
 
   const before = readFileSync(file, 'utf8');

@@ -11,6 +11,7 @@ import { referencedFiles } from './workspace.js';
 import { checkProposal, projectReader, type ApprovalLevel, type Proposal } from './proposal.js';
 import { checkBrokenImports, checkImportTargets } from './import-check.js';
 import { checkSkillProposal, resolveSkillStep, skillPromptBlock, stepScope } from './skills.js';
+import { agentBudgetBlock, agentPromptBlock, agentScope, checkAgentProposal, parseAgentMarker, resolveAgent } from './agents.js';
 import { componentsForTask, designPromptBlock, detectComponents, referencesFor } from './design.js';
 import { productionPromptBlock } from './production.js';
 import { compilePromptBlock } from './verify.js';
@@ -210,6 +211,9 @@ export async function runTask(project: GuardianProject, provider: LlmProvider, t
   // Paso de un skill: la IA recibe solo su especificación y sus archivos (contexto acotado).
   const skillStep = resolveSkillStep(project.root, task);
   if (skillStep) system += `\n\n${skillPromptBlock(skillStep.skill, skillStep.step, stepScope(skillStep.cfg, skillStep.step))}`;
+  // Agente por rol: su misión, su alcance y sus controles extra (Guardian impone el alcance al revisar).
+  const agent = resolveAgent(project.root, task);
+  if (agent) system += `\n\n${agentPromptBlock(agent, agentScope(project.root, agent))}`;
   const messages: ChatMessage[] = [{ role: 'user', content: buildUserMessage(ctx.task, ctx.files) }];
 
   // Diseño: referencias de los componentes mencionados en la tarea o presentes en el contexto.
@@ -251,7 +255,7 @@ export async function runTask(project: GuardianProject, provider: LlmProvider, t
   let lastViolations: Violation[] = [];
   // Consumo: cada intento queda en la auditoría con sus tokens y su costo.
   const lane = currentLane();
-  const usageMeta = { kind: (lane?.source ?? 'externa') as UsageKind, title: lane?.title ?? task.split('\n')[0]!.slice(0, 120), ref: lane?.ref };
+  const usageMeta = { kind: (lane?.source ?? 'externa') as UsageKind, title: lane?.title ?? task.split('\n')[0]!.slice(0, 120), ref: lane?.ref, ...(agent ? { agent: agent.id } : {}) };
   const spent: UsageSummary = emptySummary();
 
   // Estrategia de costo: sesión reanudable para reintentar sin reenviar todo, respuesta anterior
@@ -261,6 +265,12 @@ export async function runTask(project: GuardianProject, provider: LlmProvider, t
   const taskBudget = project.config.usage?.taskBudgetUsd;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Tope diario del agente: no se llama a la IA si ya lo alcanzó (ni en el primer intento).
+    const agentBlocked = agent ? agentBudgetBlock(project, agent) : undefined;
+    if (agentBlocked) {
+      lastViolations = [...lastViolations, { code: 'presupuesto-agente', message: agentBlocked }];
+      break;
+    }
     if (attempt > 1 && taskBudget && spent.costUsd >= taskBudget) {
       lastViolations = [
         ...lastViolations,
@@ -384,6 +394,7 @@ export function validateProposalText(project: GuardianProject, raw: string, task
   if (check.proposal) check.violations.push(...checkBrokenImports(project.root, check.proposal.changes), ...checkImportTargets(project.root, check.proposal.changes));
   const skill = opts.skillStep ?? !!resolveSkillStep(project.root, task);
   if (check.proposal && skill) check.violations.push(...checkSkillProposal(project.root, task, check.proposal.changes));
+  if (check.proposal && parseAgentMarker(task)) check.violations.push(...checkAgentProposal(project.root, task, check.proposal.changes));
   return check;
 }
 
@@ -508,6 +519,9 @@ export function taskBrief(project: GuardianProject, task: string, files: InputFi
   if (langBlock) system += `\n\n${langBlock}`;
   const skillStep = resolveSkillStep(project.root, task);
   if (skillStep) system += `\n\n${skillPromptBlock(skillStep.skill, skillStep.step, stepScope(skillStep.cfg, skillStep.step))}`;
+  // Agente por rol: su misión, su alcance y sus controles extra (Guardian impone el alcance al revisar).
+  const agent = resolveAgent(project.root, task);
+  if (agent) system += `\n\n${agentPromptBlock(agent, agentScope(project.root, agent))}`;
   if (project.design) {
     const design = project.design;
     const kinds = [...componentsForTask(ctx.task, design), ...ctx.files.flatMap((f) => detectComponents(f.path, f.content, design))];

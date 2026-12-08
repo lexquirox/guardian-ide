@@ -1,5 +1,10 @@
 import { Injectable, computed, signal } from '@angular/core';
 import type {
+  AgentDto,
+  AgentReuseDto,
+  AgentReviewDto,
+  AgentSuggestionDto,
+  AgentsOverviewDto,
   ChatApplyResultDto,
   CompileStatusDto,
   DeployLayoutDto,
@@ -587,6 +592,33 @@ export class GuardianClient implements GuardianApi {
   }
   skillDraft(description: string): Promise<SkillDto> {
     return this.ipc ? this.desktop('skillDraft', description) : this.http('POST', '/guardian/skill/draft', { description });
+  }
+  agentsOverview(): Promise<AgentsOverviewDto> {
+    return this.ipc ? this.desktop('agentsOverview') : this.http('GET', '/guardian/agents');
+  }
+  agentSave(input: { agent: Partial<AgentDto> & { role: string }; global?: boolean; previousId?: string }): Promise<AgentsOverviewDto> {
+    return this.ipc ? this.desktop('agentSave', input) : this.http('POST', '/guardian/agents/save', input);
+  }
+  agentRemove(input: { id: string; global?: boolean }): Promise<AgentsOverviewDto> {
+    return this.ipc ? this.desktop('agentRemove', input) : this.http('POST', '/guardian/agents/remove', input);
+  }
+  agentAssign(input: { id: string; assigned: boolean; chatId?: string }): Promise<AgentsOverviewDto> {
+    return this.ipc ? this.desktop('agentAssign', input) : this.http('POST', '/guardian/agents/assign', input);
+  }
+  agentSuggest(input: { task: string; files?: string[]; ai?: boolean }): Promise<AgentSuggestionDto> {
+    return this.ipc ? this.desktop('agentSuggest', input) : this.http('POST', '/guardian/agents/suggest', input);
+  }
+  agentReview(input: { id: string }): Promise<AgentReviewDto> {
+    return this.ipc ? this.desktop('agentReview', input) : this.http('POST', '/guardian/agents/review', input);
+  }
+  agentLastReview(id: string): Promise<AgentReviewDto | null> {
+    return this.ipc ? this.desktop('agentLastReview', id) : this.http('GET', `/guardian/agents/review/${encodeURIComponent(id)}`);
+  }
+  agentDraft(description: string): Promise<AgentDto> {
+    return this.ipc ? this.desktop('agentDraft', description) : this.http('POST', '/guardian/agents/draft', { description });
+  }
+  agentReuse(task: string): Promise<AgentReuseDto> {
+    return this.ipc ? this.desktop('agentReuse', task) : this.http('POST', '/guardian/agents/reuse', { task });
   }
   automationUpdate(input: { id: string; action: ChainActionDto; everyMinutes?: number }): Promise<ChainDto> {
     const { id, ...body } = input;

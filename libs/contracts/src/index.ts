@@ -120,6 +120,8 @@ export interface CostSettingsDto {
   maxRetries: number;
   dailyBudgetUsd?: number;
   taskBudgetUsd?: number;
+  /** Tope diario por agente (cada agente puede tener uno propio más bajo). */
+  agentDailyBudgetUsd?: number;
   monthlyBudgetUsd?: number;
 }
 
@@ -130,6 +132,7 @@ export interface CostSettingsUpdateDto {
   thinkingTokens?: number | null;
   dailyBudgetUsd?: number | null;
   taskBudgetUsd?: number | null;
+  agentDailyBudgetUsd?: number | null;
   monthlyBudgetUsd?: number | null;
   maxRetries?: number;
 }
@@ -1229,6 +1232,20 @@ export interface GuardianApi {
   skillImport(input: { yaml: string; global?: boolean }): Promise<SkillsOverviewDto>;
   /** La IA propone un skill a partir de una descripción; no se guarda hasta que lo revises. */
   skillDraft(description: string): Promise<SkillDto>;
+  agentsOverview(): Promise<AgentsOverviewDto>;
+  agentSave(input: { agent: Partial<AgentDto> & { role: string }; global?: boolean; previousId?: string }): Promise<AgentsOverviewDto>;
+  agentRemove(input: { id: string; global?: boolean }): Promise<AgentsOverviewDto>;
+  /** Asigna (o quita) un agente a todo el proyecto y lo anuncia en la conversación. */
+  agentAssign(input: { id: string; assigned: boolean; chatId?: string }): Promise<AgentsOverviewDto>;
+  /** Qué agente debería hacer una tarea: el asignado, las reglas o, si dudan, la IA. */
+  agentSuggest(input: { task: string; files?: string[]; ai?: boolean }): Promise<AgentSuggestionDto>;
+  /** Revisión de solo lectura: hallazgos; reutiliza lo que no cambió desde la última vez. */
+  agentReview(input: { id: string }): Promise<AgentReviewDto>;
+  agentLastReview(id: string): Promise<AgentReviewDto | null>;
+  /** La IA propone el perfil de un agente a partir de una descripción; no se guarda hasta que lo revises. */
+  agentDraft(description: string): Promise<AgentDto>;
+  /** ¿Esta tarea ya se hizo y sus archivos siguen igual? */
+  agentReuse(task: string): Promise<AgentReuseDto>;
   automationUpdate(input: { id: string; action: ChainActionDto; everyMinutes?: number }): Promise<ChainDto>;
   progressAdd(input: { title: string; detail?: string }): Promise<ProgressReportDto>;
   progressUpdate(input: { id: string; status?: ProgressStatusDto; note?: string }): Promise<ProgressReportDto>;
@@ -1362,6 +1379,8 @@ export interface ChatMessageDto {
   context?: ChatContextDto;
   /** Mensaje que representa una tarea (Nueva tarea o «Pedir un cambio» en el chat). */
   task?: ChatTaskInfoDto;
+  /** Aviso de un agente (se unió a la conversación, dejó hallazgos…). */
+  agent?: { id: string; name: string; avatar: AgentAvatarDto };
 }
 export interface PentestFindingDto {
   id: string;
@@ -2046,4 +2065,137 @@ export interface SkillStatusDto {
 export interface SkillsOverviewDto {
   facciones: { id: string; title: string; web?: string }[];
   skills: SkillStatusDto[];
+}
+
+// ── Agentes por rol ──────────────────────────────────────────────────────
+/**
+ * Un agente es un perfil de rol (Backend, QA, Seguridad…) encima de los skills: misión, alcance,
+ * controles extra y presupuesto. No aprueba, no aplica ni despliega: lo que propone pasa por la
+ * misma revisión de Guardian que cualquier otra respuesta de la IA.
+ */
+export type AgentStageDto = 'definicion' | 'construccion' | 'validacion' | 'escala';
+/** propone: entrega cambios (propuestas). revisa: deja hallazgos que se vuelven tareas. informa: solo resúmenes. */
+export type AgentModeDto = 'propone' | 'revisa' | 'informa';
+export type AgentSideDto = 'web' | 'api' | 'movil' | 'datos' | 'pruebas' | 'infra' | 'diseno' | 'docs';
+export type AgentModelDto = 'calidad' | 'equilibrado' | 'ahorro';
+
+/** El perrito de cada agente: distinto al de Guardian y derivado de su rol. */
+export interface AgentAvatarDto {
+  breed: 'labrador' | 'pastor' | 'beagle' | 'husky' | 'corgi' | 'dalmata' | 'caniche' | 'boxer';
+  /** Índice de la paleta de pelaje (0–5). */
+  coat: number;
+  accessory: 'gafas' | 'casco' | 'lupa' | 'escudo' | 'lapiz' | 'grafica' | 'llave' | 'auriculares' | 'portapapeles' | 'megafono' | 'chip' | 'pincel' | 'ninguno';
+}
+
+export interface AgentDto {
+  id: string;
+  name: string;
+  /** Plantilla de rol de la que viene (p. ej. «backend») o «personalizado». */
+  role: string;
+  mission: string;
+  stage: AgentStageDto;
+  mode: AgentModeDto;
+  sides: AgentSideDto[];
+  /** Rutas extra que puede tocar (globs relativos a la raíz). */
+  paths: string[];
+  /** Skills que puede seguir. */
+  skills: string[];
+  /** Controles que debe cumplir además de los del proyecto. */
+  controls: string[];
+  /** Comprobaciones que cierran su trabajo. */
+  doneWhen: string[];
+  /** Agentes o roles que reciben el trabajo al terminar. */
+  handoffTo: string[];
+  model?: AgentModelDto;
+  /** Tope de gasto diario (USD) de este agente; vacío = el de Ajustes. */
+  dailyBudgetUsd?: number;
+  avatar: AgentAvatarDto;
+}
+
+export interface AgentStatusDto extends AgentDto {
+  origin: 'proyecto' | 'global';
+  global: boolean;
+  /** Asignado a todo el proyecto. */
+  assigned: boolean;
+  /** Archivos (globs) que puede tocar en este proyecto. */
+  scope: string[];
+  scopeFiles: number;
+  spentTodayUsd: number;
+  /** Tope diario que se aplica (el suyo o el de Ajustes). */
+  budgetUsd?: number;
+  lastReview?: { at: string; findings: number };
+}
+
+export interface AgentTemplateDto {
+  role: string;
+  name: string;
+  stage: AgentStageDto;
+  mode: AgentModeDto;
+  mission: string;
+  sides: AgentSideDto[];
+  controls: string[];
+  doneWhen: string[];
+  handoffTo: string[];
+  avatar: AgentAvatarDto;
+  fit: 'alto' | 'medio' | 'bajo';
+  /** Encaja con lo que tiene el proyecto abierto (p. ej. sin lado móvil, Mobile no se recomienda). */
+  recommended: boolean;
+  /** Ya hay un agente creado con este rol. */
+  created: boolean;
+}
+
+export interface AgentsOverviewDto {
+  agents: AgentStatusDto[];
+  templates: AgentTemplateDto[];
+  /** Ids de los agentes asignados a todo el proyecto. */
+  assigned: string[];
+  /** Tope diario por agente de Ajustes → Consumo de IA. */
+  defaultDailyBudgetUsd?: number;
+}
+
+export interface AgentSuggestionDto {
+  /** Agente existente sugerido (vacío si hay que crearlo desde la plantilla). */
+  agentId?: string;
+  role: string;
+  name: string;
+  reason: string;
+  /** asignado: lo asignaste al proyecto · reglas: archivos y palabras de la tarea · ia: lo eligió la IA. */
+  source: 'asignado' | 'reglas' | 'ia';
+  confidence: number;
+  needsCreate: boolean;
+  alternatives: { agentId?: string; role: string; name: string }[];
+}
+
+export interface AgentFindingDto {
+  file?: string;
+  line?: number;
+  severity: 'alta' | 'media' | 'baja';
+  title: string;
+  detail: string;
+  /** Encargo listo para crear una tarea con el rol que corresponde. */
+  task?: string;
+}
+
+export interface AgentReviewDto {
+  agentId: string;
+  at: string;
+  /** Archivos dentro de su alcance. */
+  files: number;
+  /** Enviados a la IA en esta revisión (cambiaron o son nuevos). */
+  reviewed: number;
+  /** Reutilizados sin llamar a la IA (sin cambios desde la última revisión). */
+  reused: number;
+  /** Quedan para la próxima revisión (límite de tamaño por revisión). */
+  deferred: number;
+  findings: AgentFindingDto[];
+  costUsd?: number;
+  note?: string;
+}
+
+/** Si una tarea ya se hizo y sus archivos no cambiaron, no hace falta volver a llamar a la IA. */
+export interface AgentReuseDto {
+  reusable: boolean;
+  taskId?: string;
+  at?: string;
+  files?: string[];
 }

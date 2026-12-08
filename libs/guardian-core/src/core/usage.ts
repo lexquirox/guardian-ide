@@ -45,6 +45,8 @@ export interface UsageRecord extends Required<Omit<LlmCallUsage, 'model' | 'cost
   title?: string;
   /** Cadena de automatización o conversación a la que pertenece. */
   ref?: string;
+  /** Agente que hizo la llamada (para su tope diario). */
+  agent?: string;
   attempt?: number;
   ms?: number;
   /** null = no hay tarifa conocida para ese modelo (ej. un modelo local o uno sin precio configurado). */
@@ -113,12 +115,13 @@ export function priceCall(u: LlmCallUsage, cfg?: UsageConfig): Pick<UsageRecord,
 }
 
 /** Guarda una llamada en la auditoría. `taskId` agrupa: id de la tarea o de la conversación. */
-export function recordUsage(root: string, taskId: string, u: LlmCallUsage, meta: { kind: UsageKind; title?: string; ref?: string; attempt?: number; ms?: number }, cfg?: UsageConfig): UsageRecord {
+export function recordUsage(root: string, taskId: string, u: LlmCallUsage, meta: { kind: UsageKind; title?: string; ref?: string; agent?: string; attempt?: number; ms?: number }, cfg?: UsageConfig): UsageRecord {
   const rec: UsageRecord = {
     kind: meta.kind,
     // El título es texto del usuario o de la IA: sin secretos, como el resto de la auditoría.
     ...(meta.title ? { title: redactSecrets(meta.title).text.slice(0, 160) } : {}),
     ...(meta.ref ? { ref: meta.ref } : {}),
+    ...(meta.agent ? { agent: meta.agent } : {}),
     ...(meta.attempt ? { attempt: meta.attempt } : {}),
     ...(meta.ms !== undefined ? { ms: meta.ms } : {}),
     provider: u.provider,
@@ -319,6 +322,7 @@ export interface CostSettingsUpdate {
   thinkingTokens?: number | null;
   dailyBudgetUsd?: number | null;
   taskBudgetUsd?: number | null;
+  agentDailyBudgetUsd?: number | null;
   monthlyBudgetUsd?: number | null;
   maxRetries?: number;
 }
@@ -335,6 +339,7 @@ export interface CostSettings {
   maxRetries: number;
   dailyBudgetUsd?: number;
   taskBudgetUsd?: number;
+  agentDailyBudgetUsd?: number;
   monthlyBudgetUsd?: number;
 }
 

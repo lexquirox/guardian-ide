@@ -63,6 +63,7 @@ const CostBody = z
     thinkingTokens: z.number().int().min(0).max(64000).nullable().optional(),
     dailyBudgetUsd: money,
     taskBudgetUsd: money,
+    agentDailyBudgetUsd: money,
     monthlyBudgetUsd: money,
     maxRetries: z.number().int().min(0).max(5).optional(),
   })
@@ -165,6 +166,12 @@ const SkillStepMoveBody = SkillStepRefBody.extend({ delta: z.union([z.literal(-1
 const SkillShareBody = z.object({ id: SkillId, global: z.boolean() }).strict();
 const SkillImportBody = z.object({ yaml: z.string().min(1).max(400_000), global: z.boolean().optional() }).strict();
 const SkillDraftBody = z.object({ description: z.string().min(10).max(4000) }).strict();
+const AGENT_ID = z.string().regex(/^[a-z][a-z0-9-]{1,40}$/);
+const AgentSaveBody = z.object({ agent: z.record(z.string(), z.unknown()).and(z.object({ role: z.string().min(2).max(40) })), global: z.boolean().optional(), previousId: AGENT_ID.optional() }).strict();
+const AgentRefBody = z.object({ id: AGENT_ID, global: z.boolean().optional() }).strict();
+const AgentAssignBody = z.object({ id: AGENT_ID, assigned: z.boolean(), chatId: z.string().uuid().optional() }).strict();
+const AgentSuggestBody = z.object({ task: z.string().min(5).max(20_000), files: z.array(z.string().max(400)).max(40).optional(), ai: z.boolean().optional() }).strict();
+const AgentTaskBody = z.object({ task: z.string().min(3).max(20_000) }).strict();
 
 function parse<S extends ZodTypeAny>(schema: S, value: unknown): z.infer<S> {
   const r = schema.safeParse(value ?? {});
@@ -389,6 +396,62 @@ export class GuardianController {
   @HttpCode(200)
   async skillDraft(@Body() body: unknown) {
     return this.bad(() => this.guardian.skillDraft(parse(SkillDraftBody, body).description));
+  }
+
+  @Get('agents')
+  agentsOverview() {
+    return this.bad(() => this.guardian.agentsOverview());
+  }
+
+  @Post('agents/save')
+  @HttpCode(200)
+  async agentSave(@Body() body: unknown) {
+    const b = parse(AgentSaveBody, body);
+    return this.bad(() => this.guardian.agentSave({ ...b, agent: b.agent as { role: string } }));
+  }
+
+  @Post('agents/remove')
+  @HttpCode(200)
+  async agentRemove(@Body() body: unknown) {
+    return this.bad(() => this.guardian.agentRemove(parse(AgentRefBody, body)));
+  }
+
+  @Post('agents/assign')
+  @HttpCode(200)
+  async agentAssign(@Body() body: unknown) {
+    return this.bad(() => this.guardian.agentAssign(parse(AgentAssignBody, body)));
+  }
+
+  @Post('agents/suggest')
+  @HttpCode(200)
+  async agentSuggest(@Body() body: unknown) {
+    return this.bad(() => this.guardian.agentSuggest(parse(AgentSuggestBody, body)));
+  }
+
+  @Throttle(SENSITIVE)
+  @Post('agents/review')
+  @HttpCode(200)
+  async agentReview(@Body() body: unknown) {
+    return this.bad(() => this.guardian.agentReview(parse(AgentRefBody, body)));
+  }
+
+  @Get('agents/review/:id')
+  async agentLastReview(@Param('id') id: string) {
+    if (!/^[a-z][a-z0-9-]{1,40}$/.test(id)) throw new BadRequestException({ error: 'Agente inválido.' });
+    return this.bad(() => this.guardian.agentLastReview(id));
+  }
+
+  @Throttle(SENSITIVE)
+  @Post('agents/draft')
+  @HttpCode(200)
+  async agentDraft(@Body() body: unknown) {
+    return this.bad(() => this.guardian.agentDraft(parse(SkillDraftBody, body).description));
+  }
+
+  @Post('agents/reuse')
+  @HttpCode(200)
+  async agentReuse(@Body() body: unknown) {
+    return this.bad(() => this.guardian.agentReuse(parse(AgentTaskBody, body).task));
   }
 
   @Delete('skills/:id')

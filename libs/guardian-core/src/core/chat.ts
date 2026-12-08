@@ -1,3 +1,4 @@
+import type { AgentAvatarDto } from '@guardian/contracts';
 import { languagePromptBlock } from './language.js';
 import { buildProgress } from './build-progress.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -82,6 +83,8 @@ export interface StoredChatMessage {
   context?: ChatContext;
   /** Mensaje que representa una tarea (Nueva tarea o «Pedir un cambio» en el chat). */
   task?: ChatTaskInfo;
+  /** Aviso de un agente (se unió a la conversación, dejó hallazgos…). */
+  agent?: { id: string; name: string; avatar: AgentAvatarDto };
 }
 
 /** Una tarea dentro de la conversación: lo que se pidió y en qué quedó. */
@@ -592,6 +595,27 @@ export function addChatTask(project: GuardianProject, input: { chatId?: string; 
   const info: ChatTaskInfo = { jobId: input.jobId, title, status: 'enviada' };
   session.messages.push({ role: 'user', content: redactSecrets(task.slice(0, MAX_TEXT)).text, at: now, task: info });
   session.messages.push({ role: 'assistant', content: TASK_TEXT.enviada, at: now, task: { ...info } });
+  session.updatedAt = now;
+  mkdirSync(chatDir(project.root), { recursive: true });
+  writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
+  return session;
+}
+
+/**
+ * Un agente avisa en la conversación del proyecto (al asignarlo, al dejar hallazgos…). Si no hay
+ * conversación abierta, se crea una. El texto lo escribe Guardian, no la IA.
+ */
+export function addChatAgentNotice(project: GuardianProject, input: { chatId?: string; agent: { id: string; name: string; avatar: AgentAvatarDto }; text: string }): ChatSession {
+  const text = String(input.text ?? '').trim();
+  if (!text) throw new Error('El aviso está vacío.');
+  const now = new Date().toISOString();
+  let session: ChatSession;
+  try {
+    session = input.chatId ? getChat(project, input.chatId) : { id: randomUUID(), title: `Equipo: ${input.agent.name}`.slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
+  } catch {
+    session = { id: randomUUID(), title: `Equipo: ${input.agent.name}`.slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
+  }
+  session.messages.push({ role: 'assistant', content: redactSecrets(text.slice(0, MAX_TEXT)).text, at: now, agent: { id: input.agent.id, name: input.agent.name, avatar: input.agent.avatar } });
   session.updatedAt = now;
   mkdirSync(chatDir(project.root), { recursive: true });
   writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));

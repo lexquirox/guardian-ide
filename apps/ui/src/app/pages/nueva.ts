@@ -10,6 +10,7 @@ import { ConfigLink } from '../shared/config-link';
 import { Mascot } from '../shared/mascot';
 import { TaskProgress } from '../shared/task-progress';
 import { TaskRunner } from '../core/task-runner';
+import { AgentPick, withAgent } from '../shared/agent-pick';
 import { ChatBubble } from '../shared/chat-bubble';
 import { WorkContext } from '../core/work-context';
 
@@ -28,7 +29,7 @@ const MAX_FILE_BYTES = 400_000;
  */
 @Component({
   selector: 'app-nueva',
-  imports: [FormsModule, Icon, Mascot, TaskProgress, ConfigLink, ChatBubble],
+  imports: [FormsModule, Icon, Mascot, TaskProgress, ConfigLink, ChatBubble, AgentPick],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="head">
@@ -86,6 +87,7 @@ const MAX_FILE_BYTES = 400_000;
           aria-label="Tarea para la IA"
         ></textarea>
       </div>
+      <div class="composer__chips"><app-agent-pick [task]="task()" [(selected)]="agentId" /></div>
 
       @if (fileName()) {
         <div class="composer__chips">
@@ -364,6 +366,8 @@ export class Nueva {
   /** Entidad concreta del negocio (reemplaza {recurso} en la plantilla). */
   protected readonly recurso = signal('');
   protected readonly task = signal('');
+  /** Agente que hace la tarea (sugerido o elegido). */
+  protected readonly agentId = signal<string | undefined>(undefined);
   protected readonly edited = signal(false);
   protected readonly fileName = signal('');
   private readonly fileContent = signal('');
@@ -496,7 +500,7 @@ export class Nueva {
       let task = this.task();
       if (this.produccion() && !this.template() && !task.includes('Pase a producción')) task = `${task.trim()}\n\n${productionSection()}`;
       // En segundo plano: si cambias de sección, la tarea sigue y su progreso se ve aquí.
-      await this.runner.start({ task, files });
+      await this.runner.start({ task: withAgent(task, this.agentId()), files });
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {

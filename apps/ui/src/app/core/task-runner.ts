@@ -1,7 +1,14 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import type { TaskJobDto, TaskRequestDto } from '@guardian/contracts';
+import type { AgentReuseDto, TaskJobDto, TaskRequestDto } from '@guardian/contracts';
 import { Conversations } from './conversations';
 import { GuardianClient } from './guardian-client';
+
+/** La misma tarea ya se aplicó y sus archivos no cambiaron: no hace falta llamar a la IA otra vez. */
+export class TaskAlreadyDone extends Error {
+  constructor(readonly reuse: AgentReuseDto) {
+    super('Esta tarea ya se aplicó y sus archivos no cambiaron.');
+  }
+}
 
 /**
  * Tareas de la IA en segundo plano. Vive fuera de las pantallas: si cambias de
@@ -42,7 +49,12 @@ export class TaskRunner {
     return this.tasks.get(id);
   }
 
-  async start(req: TaskRequestDto, title?: string): Promise<TaskJobDto> {
+  async start(req: TaskRequestDto, title?: string, opts: { force?: boolean } = {}): Promise<TaskJobDto> {
+    // Reutilizar trabajo hecho: si la tarea ya se aplicó y nada cambió, se avisa antes de gastar IA.
+    if (!opts.force) {
+      const reuse = await this.client.agentReuse(req.task).catch(() => undefined);
+      if (reuse?.reusable) throw new TaskAlreadyDone(reuse);
+    }
     const job = await this.client.taskStart(req);
     this.tasks.set(job.id, req.task);
     this.jobs.update((list) => [job, ...list.filter((j) => j.id !== job.id)]);

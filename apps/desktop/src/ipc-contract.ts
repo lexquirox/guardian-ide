@@ -103,6 +103,15 @@ export const ALLOWED_METHODS = [
   'skillExport',
   'skillImport',
   'skillDraft',
+  'agentsOverview',
+  'agentSave',
+  'agentRemove',
+  'agentAssign',
+  'agentSuggest',
+  'agentReview',
+  'agentLastReview',
+  'agentDraft',
+  'agentReuse',
 ] as const;
 
 /** Editores externos que se pueden abrir desde el explorador. */

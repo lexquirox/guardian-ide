@@ -158,6 +158,10 @@ const REJECTION: Record<string, string> = {
             <input type="number" min="0" step="0.5" [value]="f.taskBudgetUsd ?? ''" placeholder="sin tope" (change)="patch({ taskBudgetUsd: money($any($event.target).value) })" />
           </label>
           <label class="field">
+            <span>Tope diario por agente (US$)</span>
+            <input type="number" min="0" step="0.5" [value]="f.agentDailyBudgetUsd ?? ''" placeholder="sin tope" (change)="patch({ agentDailyBudgetUsd: money($any($event.target).value) })" />
+          </label>
+          <label class="field">
             <span>Presupuesto mensual (aviso, US$)</span>
             <input type="number" min="0" step="1" [value]="f.monthlyBudgetUsd ?? ''" placeholder="sin presupuesto" (change)="patch({ monthlyBudgetUsd: money($any($event.target).value) })" />
           </label>
