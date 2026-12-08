@@ -150,3 +150,25 @@ test('AWS SigV4 coincide con el ejemplo de la documentación de AWS', () => {
   assert.match(awsFormBody(p), /^Action=RunInstances&ImageId=ami-123&InstanceType=t3\.small/);
   assert.deepEqual(parseEc2Instances('<instancesSet><item><instanceId>i-1</instanceId><instanceState><code>16</code><name>running</name></instanceState><ipAddress>1.2.3.4</ipAddress></item></instancesSet>'), [{ id: 'i-1', state: 'running', ip: '1.2.3.4' }]);
 });
+
+test('verificación: compara el nginx del servidor con el destino (dominios, carpeta y puerto) y muestra lo que se usa', async () => {
+  const { deployConfigView, nginxSiteIssues, publicHealthUrl, nginxSitePath } = await import('../src/core/deploy.js');
+  const root = project();
+  const layout = deployLayout(root);
+  const t = { id: 'x', ...validateTarget({ name: 'Producción', kind: 'vps', host: 'web', user: 'deploy', webs: [{ path: 'apps/web-cliente', domain: 'app.ejemplo.com' }], api: { path: 'apps/api', port: 3000, healthPath: '/api/health', instances: 1, migrate: false } } as Partial<DeployTargetDto>, layout) } as DeployTargetDto;
+  // El sitio que instala la preparación corresponde, aunque certbot le agregue HTTPS.
+  const conf = nginxSite(t).replace('listen 80;', 'listen 443 ssl; # managed by Certbot\n    listen 80;');
+  assert.deepEqual(nginxSiteIssues(conf, t), []);
+  // Cambiaste el dominio o el puerto después de preparar: se detecta.
+  const moved = { ...t, webs: [{ path: 'apps/web-cliente', domain: 'nuevo.ejemplo.com' }], api: { ...t.api!, port: 4000 } };
+  const issues = nginxSiteIssues(conf, moved);
+  assert.ok(issues.some((i) => i.includes('nuevo.ejemplo.com')));
+  assert.ok(issues.some((i) => i.includes('app.ejemplo.com')));
+  assert.ok(issues.some((i) => i.includes('4000')));
+  assert.equal(publicHealthUrl(t), 'https://app.ejemplo.com/api/health');
+  assert.equal(publicHealthUrl({ ...t, api: { ...t.api!, healthPath: '/health' } }), undefined);
+  const view = deployConfigView(t, layout);
+  assert.ok(view.paths.some((p) => p.value.includes('https://app.ejemplo.com/')));
+  assert.ok(view.files.some((f) => f.where.startsWith(nginxSitePath(t)) && f.content.includes('server_name app.ejemplo.com')));
+  assert.ok(view.files.some((f) => f.name.startsWith('ecosystem')));
+});

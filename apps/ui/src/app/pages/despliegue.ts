@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import type { DeployKindDto, DeployLayoutDto, DeployPlanDto, DeployRunDto, DeployTargetDto, ProductionReportDto } from '@guardian/contracts';
+import type { DeployConfigDto, DeployKindDto, DeployLayoutDto, DeployPlanDto, DeployRunDto, DeployTargetDto, ProductionReportDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 
@@ -13,7 +13,7 @@ const KINDS: { id: DeployKindDto; title: string; icon: string; text: string }[] 
   { id: 'static', title: 'Hosting (SFTP/FTPS)', icon: 'folder', text: 'Solo la web (PWA) a un hosting compartido. La API necesita un servidor.' },
 ];
 const KIND_LABEL: Record<DeployKindDto, string> = { vps: 'Servidor SSH', agent: 'Agente', cloud: 'Nube', static: 'Hosting' };
-const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Despliegue', rollback: 'Reversión', test: 'Prueba de conexión', 'create-server': 'Creación del servidor' };
+const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Despliegue', rollback: 'Reversión', test: 'Verificación', 'create-server': 'Creación del servidor', rehearsal: 'Ensayo (sin subir)' };
 const STATUS_LABEL: Record<DeployRunDto['status'], string> = { running: 'En curso', ok: 'Correcto', failed: 'Falló', cancelled: 'Cancelado' };
 
 interface Draft extends Partial<DeployTargetDto> {
@@ -57,6 +57,15 @@ export class Despliegue {
   protected readonly busy = signal(false);
   protected readonly now = signal(Date.now());
   protected readonly showScript = signal(false);
+  /** Lo que Guardian usa de verdad con el destino (resuelto). */
+  protected readonly config = signal<DeployConfigDto | undefined>(undefined);
+  protected readonly openFile = signal<string | undefined>(undefined);
+  /** Última verificación, ensayo y despliegue del destino: los tres pasos para confiar en él. */
+  protected readonly progress = computed(() => {
+    const id = this.selectedId();
+    const last = (a: DeployRunDto['action']) => this.runs().find((r) => r.targetId === id && r.action === a && r.status !== 'running');
+    return { test: last('test'), rehearsal: last('rehearsal'), deploy: last('deploy') };
+  });
 
   /** La ejecución que se muestra: la en curso o la última del destino elegido. */
   protected readonly shown = computed(() => {
@@ -127,9 +136,12 @@ export class Despliegue {
     const t = this.selected();
     this.plan.set(undefined);
     this.script.set(undefined);
+    this.config.set(undefined);
+    this.openFile.set(undefined);
     this.showScript.set(false);
     if (!t) return;
     this.plan.set(await this.client.deploy.plan(t.id));
+    this.config.set(await this.client.deploy.config(t.id));
     if (t.kind !== 'static') this.script.set(await this.client.deploy.setupScript(t.id));
   }
 
@@ -208,7 +220,7 @@ export class Despliegue {
 
   // ── Acciones ────────────────────────────────────────────────────────────
 
-  protected async act(kind: 'test' | 'run' | 'rollback' | 'createServer', t: DeployTargetDto): Promise<void> {
+  protected async act(kind: 'test' | 'rehearse' | 'run' | 'rollback' | 'createServer', t: DeployTargetDto): Promise<void> {
     this.info.set('');
     await this.guard(async () => {
       const run = await this.client.deploy[kind](t.id);
@@ -269,7 +281,20 @@ export class Despliegue {
   }
 
   protected stepIcon(s: DeployRunDto['steps'][number]['status']): string {
-    return s === 'ok' ? 'check' : s === 'failed' ? 'alert' : s === 'running' ? 'refresh' : s === 'skipped' ? 'chevron' : 'clock';
+    return s === 'ok' ? 'check' : s === 'failed' || s === 'warn' ? 'alert' : s === 'running' ? 'refresh' : s === 'skipped' ? 'chevron' : 'clock';
+  }
+
+  protected ago(iso?: string): string {
+    if (!iso) return '';
+    const m = Math.round((this.now() - Date.parse(iso)) / 60_000);
+    return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`;
+  }
+
+  /** Resumen de una verificación: cuántas en verde, en aviso y con problema. */
+  protected tally(r?: DeployRunDto): string {
+    if (!r) return '';
+    const n = (s: string) => r.steps.filter((x) => x.status === s).length;
+    return `${n('ok')} en verde${n('warn') ? ` · ${n('warn')} aviso(s)` : ''}${n('failed') ? ` · ${n('failed')} con problema` : ''}`;
   }
 
   protected secretLabel(d: Draft): string {

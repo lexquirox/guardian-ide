@@ -219,8 +219,9 @@
               @if (t.kind === 'cloud' && !t.cloud?.serverId) {
                 <button type="button" class="btn btn-primary" [disabled]="busy() || running() || !t.hasCloudToken" (click)="act('createServer', t)"><app-icon name="globe" [size]="14" /> Crear servidor</button>
               } @else {
+                <button type="button" class="btn" [disabled]="busy() || running()" (click)="act('test', t)" title="Comprueba credenciales, conexión, servidor, nginx, DNS, HTTPS y el sitio. No cambia nada."><app-icon name="shield" [size]="14" /> Verificar todo</button>
+                <button type="button" class="btn" [disabled]="busy() || running()" (click)="act('rehearse', t)" title="Compila y arma el paquete como en un despliegue real, sin conectarse ni subir nada."><app-icon name="test" [size]="14" /> Ensayar (sin subir)</button>
                 <button type="button" class="btn btn-primary" [disabled]="busy() || running()" (click)="act('run', t)"><app-icon name="rocket" [size]="14" /> Desplegar</button>
-                <button type="button" class="btn" [disabled]="busy() || running()" (click)="act('test', t)"><app-icon name="refresh" [size]="14" /> Probar conexión</button>
                 @if (t.kind !== 'static') {
                   <button type="button" class="btn" [disabled]="busy() || running()" (click)="act('rollback', t)"><app-icon name="back" [size]="14" /> Revertir</button>
                 }
@@ -243,6 +244,34 @@
             }
           </article>
 
+          <!-- Cómo saber que funciona -->
+          @if (!(t.kind === 'cloud' && !t.cloud?.serverId)) {
+            @let pg = progress();
+            <ol class="trust card" aria-label="Cómo comprobar este destino">
+              <li [class]="'trust__step is-' + (pg.test?.status ?? 'none')">
+                <span class="trust__n">1</span>
+                <span><strong>Verificar</strong>
+                  <span class="muted small">Usa tus datos guardados para conectarse y revisar el servidor, nginx, DNS, HTTPS y el sitio. No cambia nada.</span>
+                  @if (pg.test; as r) { <span class="small">{{ statusLabel[r.status] }} {{ ago(r.endedAt ?? r.startedAt) }} · {{ tally(r) }}</span> } @else { <span class="small">Aún no lo verificas.</span> }
+                </span>
+              </li>
+              <li [class]="'trust__step is-' + (pg.rehearsal?.status ?? 'none')">
+                <span class="trust__n">2</span>
+                <span><strong>Ensayar</strong>
+                  <span class="muted small">Compila y arma el paquete exactamente como al desplegar, y te muestra qué se subiría. No se conecta.</span>
+                  @if (pg.rehearsal; as r) { <span class="small">{{ statusLabel[r.status] }} {{ ago(r.endedAt ?? r.startedAt) }}{{ r.steps.at(-1)?.detail ? ' · ' + r.steps.at(-1)?.detail : '' }}</span> } @else { <span class="small">Aún no lo ensayas.</span> }
+                </span>
+              </li>
+              <li [class]="'trust__step is-' + (pg.deploy?.status ?? 'none')">
+                <span class="trust__n">3</span>
+                <span><strong>Desplegar</strong>
+                  <span class="muted small">Sube y activa; si la API no responde, vuelve sola a la versión anterior. Después, verifica otra vez.</span>
+                  @if (pg.deploy; as r) { <span class="small">{{ statusLabel[r.status] }} {{ ago(r.endedAt ?? r.startedAt) }}{{ r.release ? ' · versión ' + r.release : '' }}</span> } @else { <span class="small">Aún no despliegas.</span> }
+                </span>
+              </li>
+            </ol>
+          }
+
           <!-- Ejecución en vivo -->
           @if (shown(); as r) {
             <article class="card run" [class]="'card run run--' + r.status" aria-live="polite">
@@ -262,6 +291,7 @@
                       @if (s.status === 'running') { <span class="muted small">en curso · {{ elapsed(s.startedAt) }}</span> }
                       @else if (s.startedAt && s.endedAt) { <span class="muted small">{{ elapsed(s.startedAt, s.endedAt) }}</span> }
                       @if (s.detail) { <span class="small rstep__detail">{{ s.detail }}</span> }
+                      @if (s.hint && (s.status === 'failed' || s.status === 'warn')) { <span class="small rstep__hint"><strong>Qué hacer:</strong> {{ s.hint }}</span> }
                     </span>
                   </li>
                 }
@@ -272,6 +302,37 @@
                 <summary>Bitácora ({{ r.log.length }} líneas)</summary>
                 <pre>{{ r.log.join('\n') }}</pre>
               </details>
+            </article>
+          }
+
+          <!-- Lo que Guardian usa de verdad -->
+          @if (config(); as c) {
+            <article class="card cfg">
+              <h3><app-icon name="eye" [size]="16" /> Lo que Guardian usa con este destino</h3>
+              <p class="muted small">Así quedan tus datos resueltos: esto es exactamente lo que usan «Verificar», «Ensayar» y «Desplegar». Guardado en <code>{{ c.storedIn }}</code> (fuera del proyecto).</p>
+              <dl class="kv">
+                @for (r of c.connection; track r.label) {
+                  <dt>{{ r.label }}</dt><dd>{{ r.value }} @if (r.warn) { <span class="kv__warn"><app-icon name="alert" [size]="12" /> {{ r.warn }}</span> }</dd>
+                }
+                @for (sec of c.secrets; track sec.name) {
+                  <dt>{{ sec.label }}</dt>
+                  <dd [class.kv__bad]="sec.needed && !sec.present">
+                    {{ sec.present ? 'En el llavero' : sec.needed ? 'Falta: Editar y pegarla' : 'No guardada (no hace falta)' }}
+                    <span class="muted small">· {{ sec.name }}</span>
+                  </dd>
+                }
+                @for (p of c.paths; track p.label) { <dt>{{ p.label }}</dt><dd>{{ p.value }}</dd> }
+              </dl>
+              <h4 class="cfg__files">Archivos que genera con estos datos</h4>
+              <ul class="files">
+                @for (f of c.files; track f.name) {
+                  <li>
+                    <button type="button" class="link" (click)="openFile.set(openFile() === f.name ? undefined : f.name)" [attr.aria-expanded]="openFile() === f.name">{{ f.name }}</button>
+                    <span class="muted small">{{ f.where }}</span>
+                    @if (openFile() === f.name) { <pre class="script">{{ f.content }}</pre> }
+                  </li>
+                }
+              </ul>
             </article>
           }
 
@@ -302,7 +363,7 @@
                   @if (t.kind === 'agent') {
                     <li>Al terminar, el script muestra la <strong>llave del agente</strong>: pégala en el destino (Editar). Queda cifrada en el llavero.</li>
                   } @else {
-                    <li>Pulsa «Probar conexión». La primera vez Guardian guarda la huella del servidor.</li>
+                    <li>Pulsa «Verificar todo»: usa tus datos para conectarse y te dice qué falta. La primera vez guarda la huella del servidor.</li>
                   }
                   @if (t.api) { <li>Escribe las variables de producción de la API en <code>{{ t.appDir }}/shared/api.env</code> en el servidor (permisos 600).</li> }
                 </ol>

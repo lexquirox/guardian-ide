@@ -177,12 +177,12 @@ function get(id: string): Stored {
   return c;
 }
 
-/** ~/.ssh/config mínimo: HostName, User, Port, IdentityFile del alias. */
-export function sshAlias(alias: string): { host?: string; user?: string; port?: number; identity?: string } {
+/** ~/.ssh/config mínimo: HostName, User, Port, IdentityFile y ProxyJump del alias. */
+export function sshAlias(alias: string): { host?: string; user?: string; port?: number; identity?: string; proxyJump?: string } {
   try {
     const txt = readFileSync(join(homedir(), '.ssh', 'config'), 'utf8');
     let match = false;
-    const out: { host?: string; user?: string; port?: number; identity?: string } = {};
+    const out: { host?: string; user?: string; port?: number; identity?: string; proxyJump?: string } = {};
     for (const raw of txt.split('\n')) {
       const line = raw.trim();
       const m = /^(\w+)\s+(.+)$/.exec(line);
@@ -199,6 +199,7 @@ export function sshAlias(alias: string): { host?: string; user?: string; port?: 
       if (key === 'user') out.user = val;
       if (key === 'port') out.port = Number(val);
       if (key === 'identityfile') out.identity = val.replace(/^~/, homedir());
+      if (key === 'proxyjump' && val.toLowerCase() !== 'none') out.proxyJump = val;
     }
     return match ? out : {};
   } catch {

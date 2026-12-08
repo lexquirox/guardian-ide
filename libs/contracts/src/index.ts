@@ -790,7 +790,8 @@ export interface DeployTargetDto {
   lastRun?: { id: string; status: DeployRunStatusDto; action: DeployActionDto; at: string; release?: string };
 }
 export type DeployRunStatusDto = 'running' | 'ok' | 'failed' | 'cancelled';
-export type DeployActionDto = 'deploy' | 'rollback' | 'test' | 'create-server';
+/** test = verificación completa (no cambia nada); rehearsal = ensayo: compila y empaqueta sin subir. */
+export type DeployActionDto = 'deploy' | 'rollback' | 'test' | 'create-server' | 'rehearsal';
 export interface DeployPlanStepDto {
   id: string;
   title: string;
@@ -813,10 +814,23 @@ export interface DeployRunDto {
   startedAt: string;
   endedAt?: string;
   release?: string;
-  steps: { id: string; title: string; status: 'pending' | 'running' | 'ok' | 'failed' | 'skipped'; startedAt?: string; endedAt?: string; detail?: string }[];
+  steps: { id: string; title: string; status: 'pending' | 'running' | 'ok' | 'warn' | 'failed' | 'skipped'; startedAt?: string; endedAt?: string; detail?: string; /** Qué hacer si falló o quedó en aviso. */ hint?: string }[];
   log: string[];
   error?: string;
   url?: string;
+}
+/** Lo que Guardian usa de verdad con este destino (para comprobar que tus datos se aplican). */
+export interface DeployConfigDto {
+  /** Dónde está guardado el destino (fuera del repositorio). */
+  storedIn: string;
+  /** Datos sensibles: en el llavero del sistema, con su nombre. */
+  secrets: { label: string; name: string; present: boolean; needed: boolean }[];
+  /** Cómo se conecta (resuelto: alias de ~/.ssh/config, llave que se usará…). */
+  connection: { label: string; value: string; warn?: string }[];
+  /** Carpetas y direcciones en el servidor. */
+  paths: { label: string; value: string }[];
+  /** Archivos que Guardian genera y sube con estos datos. */
+  files: { name: string; where: string; content: string }[];
 }
 export interface DeployLayoutDto {
   webs: { path: string; name: string; output: string }[];

@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DeployLayoutDto, DeployPlanDto, DeployPlanStepDto, DeployTargetDto } from '@guardian/contracts';
+import type { DeployConfigDto, DeployLayoutDto, DeployPlanDto, DeployPlanStepDto, DeployTargetDto } from '@guardian/contracts';
 import { readArchitecture } from './architecture.js';
 
 /**
@@ -914,4 +914,58 @@ export function parseEc2Instances(xml: string): { id: string; state?: string; ip
     state: /<instanceState>[\s\S]*?<name>([^<]+)<\/name>/.exec(c)?.[1],
     ip: /<ipAddress>([^<]+)<\/ipAddress>/.exec(c)?.[1],
   }));
+}
+
+// ── Lo que Guardian usa de verdad (para verificarlo) ────────────────────────
+
+/** Archivo del sitio de nginx que instala el script de preparación. */
+export const nginxSitePath = (t: Pick<DeployTargetDto, 'name'>) => `/etc/nginx/sites-available/${slugOf(t.name)}.conf`;
+
+/** URL pública de la salud de la API (nginx publica /api/ sin quitar el prefijo), si la hay. */
+export function publicHealthUrl(t: DeployTargetDto): string | undefined {
+  if (!t.api || !t.webs[0]) return undefined;
+  return t.api.healthPath.startsWith('/api/') ? `https://${t.webs[0].domain}${t.api.healthPath}` : undefined;
+}
+
+/** Carpetas, direcciones y archivos que salen de los datos del destino. */
+export function deployConfigView(t: DeployTargetDto, layout: DeployLayoutDto): Pick<DeployConfigDto, 'paths' | 'files'> {
+  const paths: DeployConfigDto['paths'] = [];
+  const files: DeployConfigDto['files'] = [];
+  if (t.kind === 'static') {
+    const web = layout.webs.find((w) => w.path === t.staticWeb);
+    paths.push({ label: 'Se compila', value: web ? `${web.path} → ${web.output}` : '(elige la web)' });
+    paths.push({ label: 'Se sube a', value: `${t.protocol === 'ftps' ? 'ftps' : 'sftp'}://${t.user}@${t.host}:${t.port ?? (t.protocol === 'ftps' ? 21 : 22)}${t.remoteDir}` });
+    if (t.webs[0]?.domain) paths.push({ label: 'Se comprueba', value: `https://${t.webs[0].domain}/` });
+    files.push({ name: '.htaccess', where: `${t.remoteDir}/.htaccess`, content: HTACCESS });
+    return { paths, files };
+  }
+  const app = t.appDir!;
+  paths.push({ label: 'Carpeta de la app', value: app });
+  paths.push({ label: 'Versiones', value: `${app}/releases/<versión> (se conservan 5)` });
+  paths.push({ label: 'Versión activa', value: `${app}/current → releases/<versión>` });
+  for (const w of t.webs) paths.push({ label: `Web ${w.path}`, value: `https://${w.domain}/ → ${app}/current/web/${slugOf(w.path.split('/').pop() ?? 'web')}` });
+  if (t.api) {
+    paths.push({ label: 'API', value: `PM2 «${slugOf(t.name)}-api» en 127.0.0.1:${t.api.port}, ${t.api.instances} instancia(s); publicada en /api/ de cada dominio` });
+    paths.push({ label: 'Salud de la API', value: `http://127.0.0.1:${t.api.port}${t.api.healthPath}${publicHealthUrl(t) ? ` · ${publicHealthUrl(t)}` : ''}` });
+    paths.push({ label: 'Variables de producción', value: `${app}/shared/api.env (600; las escribes tú en el servidor)` });
+  }
+  if (t.kind === 'agent') paths.push({ label: 'Agente', value: `${t.agentUrl} → 127.0.0.1:${AGENT_PORT}` });
+  files.push({ name: `${slugOf(t.name)}.conf (nginx)`, where: `${nginxSitePath(t)} · lo instala el script de preparación; cambiar dominios o puerto exige volver a ejecutarlo`, content: nginxSite(t) });
+  files.push({ name: 'guardian-activate.sh', where: `${app}/shared/ · se sube en cada despliegue`, content: activateScript(t, layout.workspaces) });
+  if (t.api) files.push({ name: 'ecosystem.config.cjs (PM2)', where: `${app}/shared/ · se sube en cada despliegue`, content: ecosystemConfig(t, layout.workspaces) });
+  return { paths, files };
+}
+
+/**
+ * ¿El nginx del servidor corresponde a este destino? Compara lo esencial (dominios, carpeta y
+ * puerto de la API), no el texto: certbot lo modifica al poner HTTPS.
+ */
+export function nginxSiteIssues(conf: string, t: DeployTargetDto): string[] {
+  const issues: string[] = [];
+  const names = new Set([...conf.matchAll(/server_name\s+([^;]+);/g)].flatMap((m) => m[1]!.trim().split(/\s+/)));
+  for (const w of t.webs) if (!names.has(w.domain)) issues.push(`nginx no tiene el dominio ${w.domain}.`);
+  for (const n of names) if (n !== '_' && !t.webs.some((w) => w.domain === n)) issues.push(`nginx publica ${n}, que ya no está en el destino.`);
+  if (t.webs.length && !conf.includes(`${t.appDir}/current/web/`)) issues.push(`nginx no sirve desde ${t.appDir}/current/web/.`);
+  if (t.api && !conf.includes(`proxy_pass http://127.0.0.1:${t.api.port}`)) issues.push(`nginx no envía /api/ al puerto ${t.api.port}.`);
+  return issues;
 }

@@ -19,7 +19,7 @@ import {
 import { APP_ORIGIN, isAllowedMethod, isExternalEditor, isPlainJson, isSafeRelPath, safePreviewUrl, type ExternalEditor, type HostRequest, type HostResponse } from './ipc-contract.js';
 import { deleteSecret, getSecret, setSecret } from './secret-store.js';
 import { startCrashTrail, trail } from './crash-trail.js';
-import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deploySummary, deployTest, initDeploy, lastPublished } from './deploy.js';
+import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deploySummary, deployTest, deployRehearse, deployConfig, initDeploy, lastPublished } from './deploy.js';
 import { closeAllDb, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, initDbAdmin } from './db-admin.js';
 import { RemoteLink, type RemoteSettings } from './remote.js';
 import { audit as runAudit, createRunner, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript, type Runner, type RunState } from './runner.js';
@@ -1068,6 +1068,8 @@ const deployHandlers: Record<string, (...a: unknown[]) => Promise<unknown> | unk
   plan: (id) => deployPlanFor(String(id)),
   setupScript: (id) => deploySetupScript(String(id)),
   test: (id) => deployTest(String(id)),
+  rehearse: (id) => deployRehearse(String(id)),
+  config: (id) => deployConfig(String(id)),
   run: (id) => deployRun(String(id)),
   rollback: (id) => deployRollback(String(id)),
   createServer: (id) => deployCreateServer(String(id)),

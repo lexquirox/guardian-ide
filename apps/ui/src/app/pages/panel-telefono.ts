@@ -13,7 +13,7 @@ function message(e: unknown): string {
 }
 
 const RUN_LABEL: Record<DeployRunDto['status'], string> = { running: 'En curso', ok: 'Listo', failed: 'Falló', cancelled: 'Cancelado' };
-const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Despliegue', rollback: 'Reversión', test: 'Prueba de conexión', 'create-server': 'Crear servidor' };
+const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Despliegue', rollback: 'Reversión', test: 'Verificación', 'create-server': 'Crear servidor', rehearsal: 'Ensayo' };
 
 /**
  * Panel del teléfono: todo lo que hace falta para llevar la app a producción sin estar en
