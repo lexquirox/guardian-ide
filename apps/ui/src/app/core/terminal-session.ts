@@ -123,6 +123,11 @@ export class TerminalSession {
     }
   }
 
+  /** Sigue un proceso que se arrancó desde otra pantalla (p. ej. un script de despliegue). */
+  track(procId: string, command: string, where: string): void {
+    this.push({ procId, command, cwd: where === '.' ? '' : where, admin: false, status: 'running', out: '' });
+  }
+
   async input(block: TermBlock, text: string): Promise<void> {
     if (!block.procId) return;
     this.append(block.procId, `${text}\n`);

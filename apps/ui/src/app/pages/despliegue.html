@@ -18,6 +18,44 @@
     @if (error()) { <p class="note note--bad" role="alert">{{ error() }}</p> }
     @if (info()) { <p class="note" role="status">{{ info() }}</p> }
 
+    <!-- Lo que el proyecto ya sabe hacer: sus scripts de build y despliegue, en un clic -->
+    <section class="card scripts" aria-labelledby="scripts-title">
+      <div class="scripts__head">
+        <h2 id="scripts-title"><app-icon name="rocket" [size]="16" /> Build y despliegue en un clic</h2>
+        <span class="muted small">Los scripts que tu proyecto ya tiene. Guardian los corre tal cual, con tu permiso, y te muestra la salida aquí.</span>
+      </div>
+      @if (scriptGroups().length) {
+        <div class="scripts__groups">
+          @for (g of scriptGroups(); track g.kind) {
+            <div class="sgroup">
+              <h3>{{ g.label }}</h3>
+              @for (s of g.items; track s.id) {
+                <button type="button" class="sbtn" [class.sbtn--deploy]="s.kind === 'deploy' || s.kind === 'release'" [disabled]="busy() || scriptRun()?.status === 'running'" (click)="runScript(s)" [title]="s.command + ' · en ' + s.where + (s.note ? ' · ' + s.note : '')">
+                  <app-icon [name]="s.kind === 'build' ? 'layers' : s.kind === 'test' ? 'test' : 'rocket'" [size]="14" />
+                  <span class="sbtn__text"><strong>{{ s.label }}</strong><span class="muted small">{{ s.note || s.source }}</span></span>
+                </button>
+              }
+            </div>
+          }
+        </div>
+      } @else {
+        <p class="muted small">No encontré scripts de build o despliegue (en package.json: build, deploy…; o archivos deploy/*.sh, scripts/*deploy*.sh). Si los tienes, ponlos ahí y aparecerán aquí. Para desplegar con Guardian, crea un destino abajo.</p>
+      }
+      @if (scriptRun(); as b) {
+        <div class="srun" [class]="'srun srun--' + b.status" role="status">
+          <div class="srun__head">
+            <span class="dot dot--{{ b.status === 'running' ? 'running' : b.status === 'ok' ? 'ok' : 'failed' }}"></span>
+            <code>{{ b.command }}</code>
+            <span class="muted small">{{ b.status === 'running' ? 'en curso…' : b.status === 'ok' ? 'terminó bien' : 'terminó con error' + (b.code !== undefined && b.code !== null ? ' (código ' + b.code + ')' : '') }}{{ b.durationMs ? ' · ' + (b.durationMs / 1000 | number: '1.0-0') + ' s' : '' }}</span>
+            <span class="spacer"></span>
+            @if (b.status === 'running') { <button type="button" class="btn" (click)="stopScript()">Detener</button> }
+            @if (b.status !== 'running' && targets().length && selected(); as t) { <button type="button" class="btn" (click)="act('test', t)">Verificar «{{ t.name }}»</button> }
+          </div>
+          <pre class="srun__out">{{ b.out || 'Esperando salida…' }}</pre>
+        </div>
+      }
+    </section>
+
     <div class="dep">
       <!-- Destinos -->
       <aside class="targets" aria-label="Destinos">

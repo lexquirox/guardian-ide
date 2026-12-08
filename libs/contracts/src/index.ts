@@ -1558,6 +1558,12 @@ export interface GitStatusDto {
   prefix: string;
   /** Datos de Guardian (.guardian): ocultos en los cambios; `tracked` = carpetas que ya están en git. */
   guardian?: { hidden: number; tracked: string[] };
+  /** Carpetas generadas (cachés, compilados) sin ignorar: inflan los cambios. */
+  generated?: { dir: string; files: number }[];
+  /** Monorepo publicado por carpetas (git subtree): rama split → remoto, y la carpeta. */
+  splits?: { branch: string; remote: string; remoteBranch: string; prefix?: string }[];
+  /** Lo que Guardian aplicó sin commit (rutas del repositorio), por propuesta. */
+  applied?: { taskId: string; title: string; at: string; files: string[] }[];
 }
 export interface GitCommitDto {
   hash: string;
@@ -1590,13 +1596,27 @@ export interface GitDiffDto {
   hunks: { header: string; lines: GitDiffLineDto[] }[];
 }
 export type GitActionDto =
-  | { kind: 'commit'; message: string; files: string[]; push?: boolean }
-  | { kind: 'push' }
+  | { kind: 'commit'; message: string; files: string[]; push?: boolean; remote?: string }
+  | { kind: 'push'; remote?: string }
+  | { kind: 'publish'; prefix: string; remote: string; branch: string; remoteBranch: string }
+  | { kind: 'ignore'; dirs: string[] }
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
   | { kind: 'init' }
   | { kind: 'untrack-guardian' };
+/** Script de build o despliegue que el proyecto ya tiene (package.json, deploy/*.sh…). */
+export interface ProjectScriptDto {
+  id: string;
+  kind: 'build' | 'deploy' | 'release' | 'test';
+  label: string;
+  command: string;
+  where: string;
+  source: string;
+  note?: string;
+}
+export type ProjectScriptRunDto = { kind: 'started'; id: string; command: string; where: string } | { kind: 'denied' } | { kind: 'error'; message: string };
+
 export interface GitActionResultDto {
   ok: boolean;
   output: string;

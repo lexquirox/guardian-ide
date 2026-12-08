@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import type { ProjectScriptDto } from '@guardian/contracts';
+import { TerminalSession } from '../core/terminal-session';
 import type { DeployConfigDto, DeployKindDto, DeployLayoutDto, DeployPlanDto, DeployRunDto, DeployTargetDto, ProductionReportDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
@@ -30,7 +32,7 @@ interface Draft extends Partial<DeployTargetDto> {
  */
 @Component({
   selector: 'app-despliegue',
-  imports: [DatePipe, FormsModule, Icon, RouterLink],
+  imports: [DatePipe, DecimalPipe, FormsModule, Icon, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './despliegue.html',
   styleUrl: './despliegue.css',
@@ -75,6 +77,42 @@ export class Despliegue {
   });
   protected readonly history = computed(() => this.runs().filter((r) => r.targetId === this.selectedId()).slice(0, 8));
   protected readonly running = computed(() => this.live()?.status === 'running');
+
+  /** Scripts de build y despliegue que el proyecto ya tiene (un clic, con permiso). */
+  protected readonly term = inject(TerminalSession);
+  protected readonly scripts = signal<ProjectScriptDto[]>([]);
+  protected readonly scriptProc = signal<string | undefined>(undefined);
+  protected readonly scriptRun = computed(() => {
+    const id = this.scriptProc();
+    return id ? this.term.blocks().find((b) => b.procId === id) : undefined;
+  });
+  protected readonly scriptGroups = computed(() => {
+    const g: { kind: ProjectScriptDto['kind']; label: string; items: ProjectScriptDto[] }[] = [];
+    const labels: Record<ProjectScriptDto['kind'], string> = { build: 'Compilar', test: 'Probar', deploy: 'Desplegar', release: 'Publicar versión' };
+    for (const s of this.scripts()) {
+      let x = g.find((y) => y.kind === s.kind);
+      if (!x) g.push((x = { kind: s.kind, label: labels[s.kind], items: [] }));
+      x.items.push(s);
+    }
+    return g;
+  });
+
+  protected async runScript(s: ProjectScriptDto): Promise<void> {
+    await this.guard(async () => {
+      const r = await this.client.git.runScript(s.id);
+      if (r.kind === 'started') {
+        this.term.track(r.id, r.command, r.where);
+        this.scriptProc.set(r.id);
+        queueMicrotask(() => document.querySelector('.srun')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+      } else if (r.kind === 'denied') this.info.set('No diste permiso: no se ejecutó nada.');
+      else this.error.set(r.message);
+    });
+  }
+
+  protected stopScript(): void {
+    const b = this.scriptRun();
+    if (b) void this.term.kill(b);
+  }
 
   constructor() {
     effect(() => {
@@ -122,6 +160,7 @@ export class Despliegue {
       if (!targets.some((t) => t.id === this.selectedId())) this.selectedId.set(targets[0]?.id);
       await this.loadSelected();
     });
+    this.client.git.scripts().then((s) => this.scripts.set(s), () => this.scripts.set([]));
     this.client.production().then((p) => this.prod.set(p), () => undefined);
   }
 

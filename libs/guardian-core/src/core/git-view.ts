@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 /**
@@ -47,6 +48,24 @@ export interface GitStatus {
    * entre los cambios ni entra en los commits. `tracked`: ya estaba en git (se puede sacar).
    */
   guardian?: { hidden: number; tracked: string[] };
+  /** Carpetas generadas (cachés, compilados) que git ve porque no están en .gitignore. */
+  generated?: { dir: string; files: number }[];
+}
+
+/** Carpeta generada por herramientas: nunca debería ir en git. */
+const GENERATED = /(^|\/)(node_modules|\.angular|\.nx|\.turbo|\.next|\.nuxt|\.svelte-kit|\.cache|\.parcel-cache|\.vite|coverage|dist|dist-[\w-]+|out-tsc|build|tmp|\.tmp|\.DS_Store)(\/|$)/;
+
+/** Agrupa los archivos sin seguimiento que viven en carpetas generadas. */
+export function generatedDirs(changes: GitFileChange[]): { dir: string; files: number }[] {
+  const by = new Map<string, number>();
+  for (const c of changes) {
+    if (c.status !== '?') continue;
+    const m = GENERATED.exec(c.path);
+    if (!m) continue;
+    const dir = c.path.slice(0, m.index + m[0].length).replace(/\/$/, '');
+    by.set(dir, (by.get(dir) ?? 0) + 1);
+  }
+  return [...by.entries()].map(([dir, files]) => ({ dir, files })).sort((a, b) => b.files - a.files);
 }
 
 /** Ruta dentro de una carpeta .guardian (en la raíz o en una subcarpeta del repositorio). */
@@ -246,6 +265,7 @@ function parseStatus(raw: { status: string; remotes: string; guardian: string; s
   st.changes = st.changes.filter((c) => !isGuardianPath(c.path));
   const tracked = [...new Set(raw.guardian.split('\0').filter(Boolean).map((f) => f.slice(0, f.indexOf('.guardian') + '.guardian'.length)))];
   st.guardian = { hidden: hidden.length, tracked };
+  st.generated = generatedDirs(st.changes);
   // Conteo de líneas (+/−) de lo preparado y de lo no preparado.
   const staged = numstat(raw.staged);
   const work = numstat(raw.work);
@@ -403,8 +423,10 @@ export function gitFileAt(root: string, hash: string, path: string): string {
 // ── Acciones (las ejecuta el escritorio con tu permiso) ─────────────────────
 
 export type GitAction =
-  | { kind: 'commit'; message: string; files: string[]; push?: boolean }
-  | { kind: 'push' }
+  | { kind: 'commit'; message: string; files: string[]; push?: boolean; remote?: string }
+  | { kind: 'push'; remote?: string }
+  | { kind: 'publish'; prefix: string; remote: string; branch: string; remoteBranch: string }
+  | { kind: 'ignore'; dirs: string[] }
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
@@ -434,10 +456,27 @@ export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'br
       return [['pull', '--ff-only']];
     case 'push': {
       if (!status.remotes.length) throw new GitViewError('Conecta primero un repositorio remoto (GitHub).');
-      if (status.upstream) return [['push']];
+      if (status.upstream && !action.remote) return [['push']];
       if (!status.branch) throw new GitViewError('No estás en una rama.');
-      return [['push', '-u', status.remotes.find((r) => r.name === 'origin')?.name ?? status.remotes[0]!.name, status.branch]];
+      // Sin rama remota asignada y con varios remotos, adivinar puede subir el repositorio
+      // entero al remoto equivocado: se elige explícitamente.
+      const remote = action.remote ?? (status.remotes.find((r) => r.name === 'origin') ?? (status.remotes.length === 1 ? status.remotes[0] : undefined))?.name;
+      if (!remote) throw new GitViewError(`Esta rama no sigue a ningún remoto y hay ${status.remotes.length} (${status.remotes.map((r) => r.name).join(', ')}): elige a cuál subir.`);
+      if (!status.remotes.some((r) => r.name === remote)) throw new GitViewError(`No existe el remoto «${remote}».`);
+      return [['push', '-u', remote, status.branch]];
     }
+    case 'publish': {
+      // Monorepo que publica cada proyecto en su repositorio (git subtree split).
+      const prefix = safeRepoPath(action.prefix).replace(/\/$/, '');
+      const branch = safeRepoPath(action.branch);
+      const rb = safeRepoPath(action.remoteBranch);
+      if (!status.remotes.some((r) => r.name === action.remote)) throw new GitViewError(`No existe el remoto «${action.remote}».`);
+      if (!/^[\w./-]+$/.test(branch) || !/^[\w./-]+$/.test(rb)) throw new GitViewError('Rama inválida.');
+      return [['subtree', 'split', `--prefix=${prefix}`, '-b', branch], ['push', action.remote, `${branch}:${rb}`]];
+    }
+    case 'ignore':
+      // Lo hace ignoreDirs (escribe .gitignore); no hay orden de git.
+      return [];
     case 'remote': {
       const url = action.url.trim();
       if (!/^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?|git@github\.com:[\w.-]+\/[\w.-]+?(\.git)?)$/.test(url)) {
@@ -453,8 +492,18 @@ export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'br
       // Nunca entra la carpeta de Guardian, solo tus archivos.
       const files = action.files.map(safeRepoPath).filter((f) => !isGuardianPath(f));
       if (!files.length) throw new GitViewError('Los archivos elegidos son datos de Guardian (.guardian): no se guardan en git.');
-      const cmds = [['add', '-A', '--', ...files], ['commit', '-m', message, '--', ...files]];
-      if (action.push) cmds.push(...gitActionCommands({ kind: 'push' }, status));
+      // Con muchos archivos la línea de comandos se pasa del límite del sistema (E2BIG): las rutas
+      // van en un archivo temporal (--pathspec-from-file), una por entrada separada por NUL.
+      let cmds: string[][];
+      if (files.length > 50) {
+        const list = join(mkdtempSync(join(tmpdir(), 'guardian-commit-')), 'archivos');
+        writeFileSync(list, files.join('\0'));
+        cmds = [
+          ['add', '-A', `--pathspec-from-file=${list}`, '--pathspec-file-nul'],
+          ['commit', '-m', message, `--pathspec-from-file=${list}`, '--pathspec-file-nul'],
+        ];
+      } else cmds = [['add', '-A', '--', ...files], ['commit', '-m', message, '--', ...files]];
+      if (action.push) cmds.push(...gitActionCommands({ kind: 'push', remote: action.remote }, status));
       return cmds;
     }
   }
@@ -480,6 +529,54 @@ export function runGitCommand(root: string, args: string[]): string {
     }
     throw new GitViewError(text.split('\n').slice(-6).join('\n'));
   }
+}
+
+/** Añade carpetas (generadas) al .gitignore del repositorio. Devuelve las líneas nuevas. */
+export function ignoreDirs(top: string, dirs: string[]): string[] {
+  const file = join(resolve(top), '.gitignore');
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const have = new Set(current.split(/\r?\n/).map((l) => l.trim()));
+  const add = [...new Set(dirs.map((d) => `/${safeRepoPath(d).replace(/\/$/, '')}/`))].filter((l) => !have.has(l) && !have.has(l.slice(1)));
+  if (!add.length) return [];
+  writeFileSync(file, `${current}${current && !current.endsWith('\n') ? '\n' : ''}\n# Generado (cachés y compilados): no va en git\n${add.join('\n')}\n`);
+  return add;
+}
+
+/**
+ * Monorepo que publica cada proyecto en su propio repositorio con «git subtree split»: ramas
+ * locales que siguen a otro remoto (p. ej. split-api → api/main), con la carpeta que publican.
+ */
+export async function gitSplits(top: string): Promise<{ branch: string; remote: string; remoteBranch: string; prefix?: string }[]> {
+  const out = await gitAsync(top, ['for-each-ref', '--format=%(refname:short)%00%(upstream:remotename)%00%(upstream:remoteref)', 'refs/heads'], { allowFail: true });
+  const head = (await gitAsync(top, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true })).trim();
+  const rows = out
+    .split('\n')
+    .map((l) => l.split('\0'))
+    .filter((r) => r[0] && r[1] && r[0] !== head && /split|subtree|publish|publicar/i.test(r[0]!))
+    .map((r) => ({ branch: r[0]!, remote: r[1]!, remoteBranch: r[2]!.replace(/^refs\/heads\//, '') }));
+  if (!rows.length) return [];
+  // Carpeta publicada: la que tiene en HEAD los mismos nombres que la raíz de la rama.
+  const pkgs = (await gitAsync(top, ['ls-files', '--', '*package.json', '*/go.mod', '*/pyproject.toml', '*/Cargo.toml'], { allowFail: true }))
+    .split('\n')
+    .filter(Boolean)
+    .map((f) => f.split('/').slice(0, -1).join('/'))
+    .filter((d) => d && d.split('/').length <= 3 && !/node_modules/.test(d));
+  const dirs = [...new Set(pkgs)];
+  const names = async (ref: string) => new Set((await gitAsync(top, ['ls-tree', '--name-only', ref], { allowFail: true })).split('\n').filter(Boolean));
+  const dirNames = new Map<string, Set<string>>();
+  for (const d of dirs) dirNames.set(d, await names(`HEAD:${d}`));
+  const result = [];
+  for (const r of rows) {
+    const mine = await names(r.branch);
+    let best: { d: string; score: number } | undefined;
+    for (const [d, set] of dirNames) {
+      const inter = [...mine].filter((n) => set.has(n)).length;
+      const score = inter / Math.max(1, new Set([...mine, ...set]).size);
+      if (!best || score > best.score) best = { d, score };
+    }
+    result.push({ ...r, ...(best && best.score >= 0.6 ? { prefix: best.d } : {}) });
+  }
+  return result;
 }
 
 /** Añade la carpeta .guardian al .gitignore del repositorio (si no está). Devuelve si cambió. */
@@ -570,11 +667,19 @@ export function gitFileAtAsync(root: string, hash: string, path: string): Promis
 /** runGitCommand sin bloquear (push/pull pueden tardar: la ventana sigue respondiendo). */
 export function runGitCommandAsync(root: string, args: string[]): Promise<string> {
   return new Promise((ok, fail) => {
-    execFile('git', args, { cwd: resolve(root), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
-      if (!err) return ok(String(stdout).trim());
+    // subtree split recorre todo el historial: puede tardar minutos la primera vez.
+    const timeout = args[0] === 'subtree' ? 15 * 60_000 : args[0] === 'push' || args[0] === 'pull' || args[0] === 'fetch' ? 5 * 60_000 : 120_000;
+    execFile('git', args, { cwd: resolve(root), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
+      if (!err) return ok(`${String(stdout).trim()}${args[0] === 'push' || args[0] === 'subtree' ? `\n${String(stderr).trim()}` : ''}`.trim());
       const text = `${stdout ?? ''}\n${stderr ?? ''}`.trim() || err.message;
       if (/could not read Username|Authentication failed|Permission denied \(publickey\)|terminal prompts disabled/i.test(text)) {
-        return fail(new GitViewError('GitHub pidió iniciar sesión. Conéctate una vez con «gh auth login» (GitHub CLI) o configura tu llave SSH, y vuelve a intentarlo.'));
+        return fail(new GitViewError('El servidor de git pidió iniciar sesión. Para GitHub: «gh auth login». Para otro servidor (Gitea…): haz un push una vez desde la terminal para que el llavero guarde tu acceso, o usa una llave SSH. Luego vuelve a intentarlo.'));
+      }
+      if (/\[rejected\]|non-fast-forward|fetch first/i.test(text)) {
+        return fail(new GitViewError(`El remoto tiene commits que tú no tienes (o la historia divergió): no se forzó nada. Trae los cambios primero o revisa la rama.\n${text.split('\n').slice(-4).join('\n')}`));
+      }
+      if (/command not found|not found: (node|npx|npm)|husky/i.test(text)) {
+        return fail(new GitViewError(`Falló un gancho (hook) de git del repositorio: ${text.split('\n').slice(-4).join('\n')}`));
       }
       fail(new GitViewError(text.split('\n').slice(-6).join('\n')));
     });

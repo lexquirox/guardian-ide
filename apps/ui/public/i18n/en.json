@@ -3292,5 +3292,22 @@
 "Una petición por escenario, sin carga: comprueba en segundos que cada uno responde bien.": "One request per scenario, no load: checks in seconds that each one responds correctly.",
 "· con sesión": "· with session",
 "· sin sesión": "· without session",
-"Para medir rutas protegidas, inicia sesión en staging con un usuario de prueba y copia su token o cookie. Se guarda cifrado en el llavero; en el proyecto solo queda el nombre ({0}).{1}": "To measure protected routes, sign in to staging with a test user and copy its token or cookie. It is stored encrypted in the keychain; only its name stays in the project ({0}).{1}"
+"Para medir rutas protegidas, inicia sesión en staging con un usuario de prueba y copia su token o cookie. Se guarda cifrado en el llavero; en el proyecto solo queda el nombre ({0}).{1}": "To measure protected routes, sign in to staging with a test user and copy its token or cookie. It is stored encrypted in the keychain; only its name stays in the project ({0}).{1}",
+"Build y despliegue en un clic": "Build and deploy in one click",
+"Los scripts que tu proyecto ya tiene. Guardian los corre tal cual, con tu permiso, y te muestra la salida aquí.": "The scripts your project already has. Guardian runs them as they are, with your permission, and shows the output here.",
+"No encontré scripts de build o despliegue (en package.json: build, deploy…; o archivos deploy/*.sh, scripts/*deploy*.sh). Si los tienes, ponlos ahí y aparecerán aquí. Para desplegar con Guardian, crea un destino abajo.": "No build or deploy scripts found (package.json: build, deploy…; or deploy/*.sh, scripts/*deploy*.sh files). Put them there and they will appear here. To deploy with Guardian, create a target below.",
+"Esperando salida…": "Waiting for output…",
+"en curso…": "running…",
+"Este proyecto": "This project",
+"Todo el repositorio": "Whole repository",
+"Carpetas generadas sin ignorar:": "Generated folders not ignored:",
+"No van en git y no se marcan para el commit.": "They do not belong in git and are not selected for the commit.",
+"Ignorarlas": "Ignore them",
+"Elegir solo esos": "Select only those",
+"Mostrar {0} archivos": "Show {0} files",
+"generada": "generated",
+"Esta rama no sigue a ningún remoto: elige a dónde va.": "This branch does not track a remote: choose where it goes.",
+"Subir…": "Push…",
+"Carpeta publicada en su repositorio.": "Folder published to its repository.",
+"Listo: git ya no ve esas carpetas.": "Done: git no longer sees those folders."
 }

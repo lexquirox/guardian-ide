@@ -22,6 +22,8 @@ import type {
   RunScriptDto,
   GitActionDto,
   GitActionResultDto,
+  ProjectScriptDto,
+  ProjectScriptRunDto,
   GitCommitDetailDto,
   GitCommitDto,
   GitDiffDto,
@@ -122,6 +124,8 @@ interface DesktopBridge {
   gitDiff(opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }): Promise<GitDiffDto>;
   gitFileAt(hash: string, path: string): Promise<string>;
   gitAction(action: GitActionDto): Promise<GitActionResultDto>;
+  scriptsList(): Promise<ProjectScriptDto[]>;
+  scriptsRun(id: string): Promise<ProjectScriptRunDto>;
   runScripts(app?: string): Promise<RunScriptDto[]>;
   runStart(name: string, port?: number, app?: string): Promise<RunStatusDto>;
   runFix(issueId: string, index: number): Promise<RunStatusDto>;
@@ -821,6 +825,8 @@ export class GuardianClient implements GuardianApi {
       diff: (opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }) => g.gitDiff(opts),
       fileAt: (hash: string, path: string) => g.gitFileAt(hash, path),
       action: (action: GitActionDto) => g.gitAction(action),
+      scripts: () => g.scriptsList(),
+      runScript: (id: string) => g.scriptsRun(id),
     };
   }
 

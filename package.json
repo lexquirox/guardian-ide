@@ -1,7 +1,7 @@
 {
   "name": "guardian-ide",
   "private": true,
-  "version": "0.2.23",
+  "version": "0.2.24",
   "description": "IDE personal con control total de la IA: Angular + Electron + Capacitor + NestJS + PostgreSQL/PGlite, con Guardian como motor de verificación.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",

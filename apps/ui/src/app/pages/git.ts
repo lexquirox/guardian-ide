@@ -77,7 +77,22 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
           @if (st()?.repo) {
             <button type="button" class="tool" [disabled]="busy()" (click)="act({ kind: 'fetch' })" title="Buscar cambios en el remoto (git fetch)"><app-icon name="refresh" [size]="14" /> Buscar</button>
             <button type="button" class="tool" [disabled]="busy() || !st()?.remotes?.length" (click)="act({ kind: 'pull' })" title="Traer cambios (git pull --ff-only)">↓ Traer</button>
-            <button type="button" class="tool tool--primary" [disabled]="busy() || !st()?.remotes?.length" (click)="act({ kind: 'push' })" title="Subir tus commits (git push)">↑ Subir @if (st()?.ahead) { ({{ st()!.ahead }}) }</button>
+            @if (pushChoices().length) {
+              <span class="pushwrap">
+                <button type="button" class="tool tool--primary" [disabled]="busy()" (click)="pushMenu.set(!pushMenu())" [attr.aria-expanded]="pushMenu()" title="Elige a dónde subir">↑ Subir… </button>
+                @if (pushMenu()) {
+                  <div class="pushmenu" role="menu">
+                    @if (!st()?.upstream) { <p class="muted small">Esta rama no sigue a ningún remoto: elige a dónde va.</p> }
+                    @for (c of pushChoices(); track c.label) {
+                      <button type="button" role="menuitem" (click)="act(c.action)"><strong>{{ c.label }}</strong><span class="muted small mono">{{ c.hint }}</span></button>
+                    }
+                    @if (st()?.upstream) { <button type="button" role="menuitem" (click)="act({ kind: 'push' })"><strong>Subir {{ st()?.branch }}</strong><span class="muted small mono">git push → {{ st()?.upstream }}</span></button> }
+                  </div>
+                }
+              </span>
+            } @else {
+              <button type="button" class="tool tool--primary" [disabled]="busy() || !st()?.remotes?.length" (click)="act({ kind: 'push' })" title="Subir tus commits (git push)">↑ Subir @if (st()?.ahead) { ({{ st()!.ahead }}) }</button>
+            }
           }
           <button type="button" class="icon-btn" (click)="refresh()" title="Recargar" aria-label="Recargar"><app-icon name="refresh" [size]="16" /></button>
           @if (detached()) {
@@ -134,24 +149,59 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
                     <p class="muted small pad">{{ gd.hidden }} cambio(s) de .guardian ocultos: los datos de Guardian no van en git.</p>
                   }
                 }
+                @if (prefix()) {
+                  <div class="seg scope" role="group" aria-label="Qué cambios ver">
+                    <button type="button" [class.is-on]="scope() === 'proyecto'" (click)="scope.set('proyecto')" [title]="prefix()">Este proyecto</button>
+                    <button type="button" [class.is-on]="scope() === 'todo'" (click)="scope.set('todo')">Todo el repositorio @if (outside()) { <span class="count">+{{ outside() }}</span> }</button>
+                  </div>
+                  @if (scope() === 'proyecto') { <p class="muted small pad">Viendo <span class="mono">{{ prefix() }}</span>. El repositorio es más grande: {{ outside() }} cambio(s) fuera de esta carpeta.</p> }
+                }
+                @if (st()?.generated?.length) {
+                  <div class="gd" role="status">
+                    <span><strong>Carpetas generadas sin ignorar:</strong> @for (g of st()!.generated!.slice(0, 4); track g.dir) { <span class="mono small">{{ g.dir }} ({{ g.files }})</span> } No van en git y no se marcan para el commit.</span>
+                    <button type="button" class="gd__btn" [disabled]="busy()" (click)="act({ kind: 'ignore', dirs: st()!.generated!.map((g) => g.dir) })">Ignorarlas</button>
+                  </div>
+                }
+                @if (st()?.applied?.length) {
+                  <div class="gd gd--info" role="status">
+                    <span><strong>Guardian aplicó {{ st()!.applied!.length }} propuesta(s) sin commit</strong> ({{ appliedBy().size }} archivo(s), marcados con «G»).</span>
+                    <button type="button" class="gd__btn" [disabled]="busy()" (click)="pickApplied()">Elegir solo esos</button>
+                  </div>
+                }
                 @if (!files().length) {
-                  <p class="muted pad">No hay cambios: todo está en el último commit.</p>
+                  <p class="muted pad">No hay cambios{{ scope() === 'proyecto' && prefix() ? ' en este proyecto' : '' }}: todo está en el último commit.</p>
                 } @else {
                   <label class="all">
                     <input type="checkbox" [checked]="allChecked()" [indeterminate]="someChecked() && !allChecked()" (change)="checkAll($any($event.target).checked)" />
-                    <span>{{ checkedCount() }} de {{ files().length }} para el commit</span>
+                    <span>{{ checkedCount() }} de {{ files().length }} para el commit @if (hiddenChecked()) { <span class="muted">(+{{ hiddenChecked() }} fuera de la vista)</span> }</span>
                   </label>
                   <ul class="list" role="listbox" aria-label="Archivos cambiados">
-                    @for (c of files(); track key(c)) {
-                      <li>
-                        <div class="file" [class.is-sel]="selKey() === key(c)" (click)="selectChange(c)">
-                          <input type="checkbox" [checked]="checked().has(c.path)" (click)="$event.stopPropagation()" (change)="toggle(c.path, $any($event.target).checked)" [attr.aria-label]="'Incluir ' + c.path" />
-                          <app-file-icon [path]="c.path" />
-                          <span class="file__name" [title]="c.path">{{ base(c.path) }}<span class="muted small"> {{ dir(c.path) }}</span></span>
-                          <span class="st st--{{ tone(c) }}" [title]="label(c) + (c.staged ? ' · preparado' : '')">{{ c.status === '?' ? 'N' : c.status }}</span>
-                          @if (c.added || c.removed) { <span class="nums"><span class="plus">+{{ c.added ?? 0 }}</span> <span class="minus">−{{ c.removed ?? 0 }}</span></span> }
+                    @for (g of groups(); track g.dir) {
+                      <li class="grp">
+                        <div class="grp__head">
+                          <input type="checkbox" [checked]="groupChecked(g.items) === g.items.length" [indeterminate]="groupChecked(g.items) > 0 && groupChecked(g.items) < g.items.length" (change)="toggleGroup(g.items, $any($event.target).checked)" [attr.aria-label]="'Incluir la carpeta ' + g.dir" />
+                          <button type="button" class="grp__name" (click)="toggleCollapse(g.items.length > 150 ? '+' + g.dir : g.dir)" [attr.aria-expanded]="isOpen(g)">
+                            <app-icon name="folder" [size]="13" /> {{ g.dir }} <span class="muted small">{{ groupChecked(g.items) }}/{{ g.items.length }}</span>
+                            @if (g.generated) { <span class="tag tag--warn">generada</span> }
+                          </button>
                         </div>
                       </li>
+                      @if (isOpen(g)) {
+                        @for (c of g.items; track key(c)) {
+                          <li>
+                            <div class="file" [class.is-sel]="selKey() === key(c)" (click)="selectChange(c)">
+                              <input type="checkbox" [checked]="checked().has(c.path)" (click)="$event.stopPropagation()" (change)="toggle(c.path, $any($event.target).checked)" [attr.aria-label]="'Incluir ' + c.path" />
+                              <app-file-icon [path]="c.path" />
+                              <span class="file__name" [title]="c.path">{{ base(c.path) }}<span class="muted small"> {{ dir(c.path) }}</span></span>
+                              @if (appliedBy().get(c.path); as t) { <span class="tag tag--guardian" [title]="'Aplicado por Guardian sin commit: ' + t">G</span> }
+                              <span class="st st--{{ tone(c) }}" [title]="label(c) + (c.staged ? ' · preparado' : '')">{{ c.status === '?' ? 'N' : c.status }}</span>
+                              @if (c.added || c.removed) { <span class="nums"><span class="plus">+{{ c.added ?? 0 }}</span> <span class="minus">−{{ c.removed ?? 0 }}</span></span> }
+                            </div>
+                          </li>
+                        }
+                      } @else if (g.items.length > 150) {
+                        <li><button type="button" class="link pad small" (click)="toggleCollapse('+' + g.dir)">Mostrar {{ g.items.length }} archivos</button></li>
+                      }
                     }
                   </ul>
                   <form class="commit" (submit)="$event.preventDefault(); commit(false)">
@@ -278,6 +328,16 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
     }
   `,
   styles: `
+    .scope { margin: var(--space-2) var(--space-3) 0; }
+    .gd--info { border-color: var(--color-primary); background: var(--color-primary-soft); }
+    .grp__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); background: var(--color-surface-alt); position: sticky; top: 0; z-index: 1; }
+    .grp__name { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; color: var(--color-text); font: inherit; font-size: var(--font-xs); font-weight: 600; cursor: pointer; padding: 0; min-width: 0; }
+    .tag--warn { background: var(--color-warning-soft); color: var(--color-warning); }
+    .pushwrap { position: relative; }
+    .pushmenu { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 20; display: grid; gap: var(--space-1); min-width: 300px; padding: var(--space-2); border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); box-shadow: var(--shadow-lg); }
+    .pushmenu p { margin: 0 var(--space-2) var(--space-1); }
+    .pushmenu button { display: grid; gap: 2px; text-align: left; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font: inherit; font-size: var(--font-sm); cursor: pointer; }
+    .pushmenu button:hover { background: var(--color-surface-alt); }
     .gd { display: grid; gap: var(--space-2); margin: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-warning-soft); font-size: var(--font-xs); }
     .gd__btn { justify-self: start; min-height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
     :host { display: block; flex: 1; height: 100%; min-height: 0; }
@@ -408,12 +468,87 @@ export class Git {
   private reqId = 0;
 
   /** Un archivo puede aparecer preparado y sin preparar: se lista una vez (lo no preparado manda). */
-  protected readonly files = computed(() => {
+  /** proyecto: solo la carpeta del proyecto abierto · todo: el repositorio entero. */
+  protected readonly scope = signal<'proyecto' | 'todo'>('proyecto');
+  protected readonly prefix = computed(() => this.st()?.prefix ?? '');
+  /** Archivos dentro de carpetas generadas (cachés, compilados): nunca se marcan solos. */
+  private readonly generatedSet = computed(() => (this.st()?.generated ?? []).map((g) => `${g.dir}/`));
+  protected isGenerated(path: string): boolean {
+    return this.generatedSet().some((d) => path.startsWith(d));
+  }
+  private readonly allFiles = computed(() => {
     const map = new Map<string, GitFileChangeDto>();
     for (const c of this.st()?.changes ?? []) if (!map.has(c.path) || !c.staged) map.set(c.path, c);
     return [...map.values()].sort((a, b) => a.path.localeCompare(b.path));
   });
+  protected readonly outside = computed(() => (this.prefix() ? this.allFiles().filter((f) => !f.path.startsWith(this.prefix())).length : 0));
+  protected readonly files = computed(() => {
+    const all = this.allFiles();
+    const pre = this.prefix();
+    return pre && this.scope() === 'proyecto' ? all.filter((f) => f.path.startsWith(pre)) : all;
+  });
+  /** Qué propuesta de Guardian dejó cada archivo sin commit. */
+  protected readonly appliedBy = computed(() => {
+    const m = new Map<string, string>();
+    for (const a of this.st()?.applied ?? []) for (const f of a.files) m.set(f, a.title);
+    return m;
+  });
+  /** Archivos agrupados por carpeta (dos niveles bajo la carpeta del proyecto). */
+  protected readonly groups = computed(() => {
+    const pre = this.scope() === 'proyecto' ? this.prefix() : '';
+    const by = new Map<string, GitFileChangeDto[]>();
+    for (const f of this.files()) {
+      const rest = f.path.slice(pre.length).split('/');
+      const dir = rest.length > 1 ? rest.slice(0, Math.min(2, rest.length - 1)).join('/') : '(raíz)';
+      by.set(dir, [...(by.get(dir) ?? []), f]);
+    }
+    return [...by.entries()].map(([dir, items]) => ({ dir, items, generated: items.every((i) => this.isGenerated(i.path)) }));
+  });
+  protected readonly collapsed = signal<Set<string>>(new Set());
+  protected groupChecked(items: GitFileChangeDto[]): number {
+    const c = this.checked();
+    return items.filter((i) => c.has(i.path)).length;
+  }
+  protected toggleGroup(items: GitFileChangeDto[], on: boolean): void {
+    const next = new Set(this.checked());
+    for (const i of items) on ? next.add(i.path) : next.delete(i.path);
+    this.checked.set(next);
+  }
+  protected isOpen(g: { dir: string; items: unknown[] }): boolean {
+    return g.items.length > 150 ? this.collapsed().has(`+${g.dir}`) : !this.collapsed().has(g.dir);
+  }
+  protected toggleCollapse(dir: string): void {
+    const next = new Set(this.collapsed());
+    next.has(dir) ? next.delete(dir) : next.add(dir);
+    this.collapsed.set(next);
+  }
+  /** Marca solo lo que aplicó Guardian y propone el mensaje con sus títulos. */
+  protected pickApplied(): void {
+    const a = this.st()?.applied ?? [];
+    this.checked.set(new Set(a.flatMap((x) => x.files)));
+    if (!this.msg().trim()) this.msg.set(a.length === 1 ? `guardian: ${a[0]!.title}` : `Cambios aplicados con Guardian\n\n${a.map((x) => `- ${x.title}`).join('\n')}`);
+  }
+  /** Publicación que corresponde a este proyecto (monorepo con subtree). */
+  protected readonly mySplit = computed(() => {
+    const pre = this.prefix().replace(/\/$/, '');
+    return this.st()?.splits?.find((x) => x.prefix && (x.prefix === pre || pre.startsWith(`${x.prefix}/`)));
+  });
+  /** Sin rama remota y con varios remotos (o un monorepo publicado por carpetas): elegir a dónde subir. */
+  protected readonly pushChoices = computed(() => {
+    const st = this.st();
+    if (!st?.remotes.length) return [];
+    if (st.upstream && !this.mySplit()) return [];
+    const out: { label: string; hint: string; action: GitActionDto }[] = [];
+    const sp = this.mySplit();
+    if (sp?.prefix) out.push({ label: `Publicar ${sp.prefix.split('/').pop()} → ${sp.remote}`, hint: `git subtree split de ${sp.prefix} y push a ${sp.remote}/${sp.remoteBranch}`, action: { kind: 'publish', prefix: sp.prefix, remote: sp.remote, branch: sp.branch, remoteBranch: sp.remoteBranch } });
+    for (const x of st.splits ?? []) if (x.prefix && x !== sp) out.push({ label: `Publicar ${x.prefix.split('/').pop()} → ${x.remote}`, hint: `git subtree split de ${x.prefix}`, action: { kind: 'publish', prefix: x.prefix, remote: x.remote, branch: x.branch, remoteBranch: x.remoteBranch } });
+    if (!st.upstream && !(st.splits ?? []).length) for (const r of st.remotes) out.push({ label: `Subir ${st.branch ?? 'la rama'} a ${r.name}`, hint: r.url, action: { kind: 'push', remote: r.name } });
+    return out;
+  });
+  protected readonly pushMenu = signal(false);
   protected readonly checkedCount = computed(() => this.files().filter((f) => this.checked().has(f.path)).length);
+  /** Marcados fuera de la vista (en otra carpeta del repositorio): también irían en el commit. */
+  protected readonly hiddenChecked = computed(() => [...this.checked()].filter((p) => !this.files().some((f) => f.path === p)).length);
   protected readonly allChecked = computed(() => !!this.files().length && this.checkedCount() === this.files().length);
   protected readonly someChecked = computed(() => this.checkedCount() > 0);
   protected readonly github = computed(() => this.st()?.remotes.find((r) => r.github)?.github);
@@ -499,7 +634,7 @@ export class Git {
       const prev = this.checked();
       const known = this.knownPaths;
       const next = new Set([...prev].filter((p) => paths.has(p)));
-      for (const p of paths) if (first || !known.has(p)) next.add(p);
+      for (const p of paths) if ((first || !known.has(p)) && !this.isGenerated(p)) next.add(p);
       this.knownPaths = paths;
       this.checked.set(next);
       const sel = this.files().find((c) => keyOf(c) === this.selKey());
@@ -519,7 +654,9 @@ export class Git {
     this.checked.set(next);
   }
   protected checkAll(on: boolean): void {
-    this.checked.set(on ? new Set(this.files().map((f) => f.path)) : new Set());
+    const next = new Set([...this.checked()].filter((p) => !this.files().some((f) => f.path === p)));
+    if (on) for (const f of this.files()) next.add(f.path);
+    this.checked.set(next);
   }
 
   private clearDiff(): void {
@@ -630,7 +767,8 @@ export class Git {
     try {
       const r = await this.client.git.action(action);
       this.st.set(r.status);
-      const login = !r.ok && /iniciar sesión|gh auth login/i.test(r.output);
+      this.pushMenu.set(false);
+      const login = !r.ok && /gh auth login/i.test(r.output) && !!this.github();
       const done: Record<GitActionDto['kind'], string> = {
         commit: 'Commit hecho.',
         push: 'Cambios subidos.',
@@ -639,6 +777,8 @@ export class Git {
         remote: 'Repositorio de GitHub conectado.',
         init: 'Repositorio creado.',
         'untrack-guardian': 'La carpeta .guardian ya no está en git (sigue en tu disco y quedó en .gitignore).',
+        publish: 'Carpeta publicada en su repositorio.',
+        ignore: 'Listo: git ya no ve esas carpetas.',
       };
       this.notice.set(r.ok ? { ok: true, text: [done[action.kind], r.output].filter(Boolean).join('\n').slice(0, 800) } : r.output === 'Permiso denegado.' ? undefined : { ok: false, text: r.output, login });
       if (r.ok && action.kind === 'commit') {
@@ -655,7 +795,7 @@ export class Git {
   }
 
   protected commit(push: boolean): void {
-    // Un renombre necesita la ruta nueva y la antigua para quedar completo en el commit.
+    // Solo lo que ves marcado. Un renombre necesita la ruta nueva y la antigua para quedar completo.
     const files = this.files()
       .filter((f) => this.checked().has(f.path))
       .flatMap((f) => (f.from ? [f.path, f.from] : [f.path]));

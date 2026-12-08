@@ -624,3 +624,24 @@ export function decide(root: string, taskId: string, decision: 'approved' | 'rej
 export function cancelProposal(root: string, taskId: string, note = 'Cancelada por ti.'): PendingRecord {
   return decide(root, taskId, 'rejected', note);
 }
+
+/**
+ * Cambios que Guardian aplicó sin commit (p. ej. los pasos de una automatización): para que el
+ * panel de Git diga de dónde salió cada archivo y puedas guardarlos juntos con un buen mensaje.
+ */
+export function uncommittedApplied(root: string): { taskId: string; title: string; at: string; files: string[] }[] {
+  const dir = pendingDir(root);
+  if (!existsSync(dir)) return [];
+  const out: { taskId: string; title: string; at: string; files: string[] }[] = [];
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), 'utf8')) as PendingRecord;
+      if (r.status !== 'approved' || !r.applied || r.applied.commit || r.rolledBackAt) continue;
+      out.push({ taskId: r.taskId, title: (r.proposal.plan.split('\n')[0] ?? '').slice(0, 140), at: r.applied.at, files: r.applied.files });
+    } catch {
+      /* registro dañado: se ignora */
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
