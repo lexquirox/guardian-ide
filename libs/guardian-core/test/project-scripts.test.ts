@@ -32,6 +32,9 @@ test('scripts del proyecto: package.json y deploy.sh de la carpeta que lo contie
 test('git: commit de miles de archivos sin pasar el límite de la línea de comandos', async () => {
   const top = mkdtempSync(join(tmpdir(), 'repo-'));
   git(top, 'init', '-q', '-b', 'main');
+  // En CI no hay identidad global de git: el commit que hace Guardian la necesita.
+  git(top, 'config', 'user.name', 't');
+  git(top, 'config', 'user.email', 't@t');
   put(top, 'a.txt', 'a');
   git(top, 'add', '.');
   git(top, 'commit', '-qm', 'base');
