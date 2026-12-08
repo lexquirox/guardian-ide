@@ -55,35 +55,18 @@ const lines = (t: string) =>
   imports: [AgentAvatar, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header class="head">
-      <div>
-        <h2>Agentes</h2>
-        <p class="muted">Roles de un equipo de software encima de tus skills. Cada agente trabaja solo dentro de su alcance; Guardian rechaza lo que se salga, revisa todo con los mismos controles y nada se aplica sin ti.</p>
-      </div>
-      <div class="actions">
-        <button type="button" class="pill pill--alt" [disabled]="busy()" (click)="aiOpen.set(!aiOpen())" [attr.aria-expanded]="aiOpen()"><app-icon name="spark" [size]="16" /> Crear con IA</button>
-      </div>
-    </header>
-
-    @if (aiOpen()) {
-      <section class="ai" aria-label="Crear un agente con IA">
-        <label for="agent-ai"><strong>Describe el rol</strong> <span class="muted small">— la IA propone el perfil; lo revisas antes de guardarlo.</span></label>
-        <textarea id="agent-ai" rows="3" [value]="aiText()" (input)="aiText.set(val($event))" placeholder="Revisa que cada pantalla de pagos muestre errores claros y no exponga datos de la tarjeta."></textarea>
-        <div class="row">
-          <button type="button" class="pill" [disabled]="busy() || aiText().trim().length < 10" (click)="draftAi()"><app-icon name="spark" [size]="16" /> {{ drafting() ? 'La IA lo prepara…' : 'Proponer agente' }}</button>
-        </div>
-      </section>
-    }
-
-    @if (error()) { <p class="badge badge-danger" role="alert">{{ error() }}</p> }
-    @if (notice()) { <p class="badge badge-success" role="status">{{ notice() }}</p> }
-
     @if (draft(); as d) {
       <section class="editor" aria-label="Perfil del agente">
+        <button type="button" class="back" (click)="close()"><app-icon name="back" [size]="16" /> Volver a los agentes</button>
         <div class="editor__head">
-          <app-agent-avatar [avatar]="previewAvatar()" [size]="44" />
-          <h3>{{ d.previousId ? 'Editar agente' : 'Nuevo agente' }} · {{ roleName(d.agent.role) }}</h3>
+          <app-agent-avatar [avatar]="previewAvatar()" [size]="56" />
+          <div>
+            <p class="eyebrow">{{ d.previousId ? 'Editar agente' : 'Paso 1 de 1 · Configura tu agente' }}</p>
+            <h3>{{ d.previousId ? d.agent.name : 'Nuevo agente: ' + roleName(d.agent.role) }}</h3>
+            <p class="muted small">Revisa su misión y su alcance. Empieza en modo «Revisa»: deja hallazgos y no cambia código hasta que tú lo pases a «Propone cambios». Lo que proponga siempre pasa por la revisión de Guardian y por tu aprobación.</p>
+          </div>
         </div>
+        @if (error()) { <p class="badge badge-danger" role="alert">{{ error() }}</p> }
         <div class="grid">
           <label class="field"><span>Nombre</span><input [value]="d.agent.name ?? ''" (input)="patch({ name: val($event) })" maxlength="60" /></label>
           <label class="field"><span>Modo</span>
@@ -119,10 +102,33 @@ const lines = (t: string) =>
         </div>
         <div class="row">
           <button type="button" class="pill" [disabled]="busy()" (click)="save()"><app-icon name="save" [size]="16" /> Guardar agente</button>
-          <button type="button" class="ghost" [disabled]="busy()" (click)="draft.set(undefined)">Cancelar</button>
+          <button type="button" class="ghost" [disabled]="busy()" (click)="close()">Cancelar</button>
+        </div>
+      </section>
+    } @else {
+    <header class="head">
+      <div>
+        <h2>Agentes</h2>
+        <p class="muted">Roles de un equipo de software encima de tus skills. Cada agente trabaja solo dentro de su alcance; Guardian rechaza lo que se salga, revisa todo con los mismos controles y nada se aplica sin ti.</p>
+      </div>
+      <div class="actions">
+        <button type="button" class="pill pill--alt" [disabled]="busy()" (click)="aiOpen.set(!aiOpen())" [attr.aria-expanded]="aiOpen()"><app-icon name="spark" [size]="16" /> Crear con IA</button>
+      </div>
+    </header>
+
+    @if (aiOpen()) {
+      <section class="ai" aria-label="Crear un agente con IA">
+        <label for="agent-ai"><strong>Describe el rol</strong> <span class="muted small">— la IA propone el perfil; lo revisas antes de guardarlo.</span></label>
+        <textarea id="agent-ai" rows="3" [value]="aiText()" (input)="aiText.set(val($event))" placeholder="Revisa que cada pantalla de pagos muestre errores claros y no exponga datos de la tarjeta."></textarea>
+        <div class="row">
+          <button type="button" class="pill" [disabled]="busy() || aiText().trim().length < 10" (click)="draftAi()"><app-icon name="spark" [size]="16" /> {{ drafting() ? 'La IA lo prepara…' : 'Proponer agente' }}</button>
         </div>
       </section>
     }
+
+    @if (error()) { <p class="badge badge-danger" role="alert">{{ error() }}</p> }
+    @if (notice()) { <p class="badge badge-success" role="status">{{ notice() }}</p> }
+
 
     @if (ov(); as o) {
       <section aria-label="Tus agentes">
@@ -198,6 +204,7 @@ const lines = (t: string) =>
     } @else {
       <p class="muted">Cargando agentes…</p>
     }
+    }
   `,
   styles: `
     :host { display: grid; gap: var(--space-6); }
@@ -214,7 +221,10 @@ const lines = (t: string) =>
     .actions, .row { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
     .ai, .editor { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
     textarea, input, select { font: inherit; font-size: var(--font-sm); padding: var(--space-2); border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); }
-    .editor__head { display: flex; align-items: center; gap: var(--space-3); }
+    .editor__head { display: flex; align-items: flex-start; gap: var(--space-4); }
+    .editor__head p { margin: 0 0 var(--space-1); }
+    .eyebrow { font-size: var(--font-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-primary); }
+    .back { justify-self: start; display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--font-sm); cursor: pointer; padding: 0; }
     .editor__head h3 { margin: 0; font-size: var(--font-lg); }
     .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
     .field { display: grid; gap: var(--space-1); font-size: var(--font-sm); border: 0; padding: 0; margin: 0; }
@@ -336,11 +346,24 @@ export class AgentsPanel {
       controls: t.controls.join('\n'),
       doneWhen: t.doneWhen.join('\n'),
     });
+    this.top();
+  }
+
+  /** Volver a la lista de agentes (sin guardar). */
+  protected close(): void {
+    this.draft.set(undefined);
+    this.error.set('');
+    this.top();
+  }
+
+  private top(): void {
+    queueMicrotask(() => (document.querySelector('main') ?? document.scrollingElement)?.scrollTo({ top: 0, behavior: 'smooth' }));
   }
 
   protected edit(a: AgentStatusDto): void {
     this.error.set('');
     this.draft.set({ previousId: a.id, global: a.global, agent: { ...a }, paths: a.paths.join('\n'), controls: a.controls.join('\n'), doneWhen: a.doneWhen.join('\n') });
+    this.top();
   }
 
   protected patch(p: Partial<AgentDto>): void {
@@ -384,7 +407,10 @@ export class AgentsPanel {
     const agent = { ...d.agent, paths: lines(d.paths), controls: lines(d.controls), doneWhen: lines(d.doneWhen) };
     delete (agent as Partial<AgentDto>).avatar;
     const ok = await this.run(() => this.client.agentSave({ agent, global: d.global, previousId: d.previousId }), `«${agent.name}» guardado. Guardian impone su alcance al revisar lo que proponga.`);
-    if (ok) this.draft.set(undefined);
+    if (ok) {
+      this.draft.set(undefined);
+      this.top();
+    }
   }
 
   protected assign(a: AgentStatusDto, assigned: boolean): Promise<boolean> {
@@ -431,6 +457,7 @@ export class AgentsPanel {
       const a = await this.client.agentDraft(this.aiText());
       this.draft.set({ global: false, agent: { ...a, mode: 'revisa' }, paths: a.paths.join('\n'), controls: a.controls.join('\n'), doneWhen: a.doneWhen.join('\n') });
       this.aiOpen.set(false);
+      this.top();
     } catch (e) {
       this.error.set((e as Error).message);
     } finally {

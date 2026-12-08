@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import type { BenchmarkOverviewDto, DeployRunDto, DeployTargetDto, PhoneDeployPrepareDto, PhoneProjectDto, ProductionReportDto, UsageReportDto } from '@guardian/contracts';
+import { AgentAvatar } from '../shared/agent-avatar';
+import type { AgentStatusDto, BenchmarkOverviewDto, DeployRunDto, DeployTargetDto, PhoneDeployPrepareDto, PhoneProjectDto, ProductionReportDto, UsageReportDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 import { ReadinessCard } from '../shared/readiness-card';
@@ -22,7 +23,7 @@ const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Desplieg
  */
 @Component({
   selector: 'app-panel-telefono',
-  imports: [DatePipe, DecimalPipe, Icon, ReadinessCard, RouterLink],
+  imports: [DatePipe, DecimalPipe, Icon, ReadinessCard, RouterLink, AgentAvatar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="panel">
@@ -86,6 +87,27 @@ const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Desplieg
           } @else { <span class="muted small">—</span> }
         </a>
       </section>
+
+      <!-- Agentes del proyecto -->
+      @if (agents()?.length) {
+        <section class="card" aria-labelledby="ag-t">
+          <h2 id="ag-t"><app-icon name="user" [size]="18" /> Agentes</h2>
+          <ul class="agents">
+            @for (a of agents(); track a.id) {
+              <li class="agent">
+                <app-agent-avatar [avatar]="a.avatar" [size]="36" [label]="a.name" />
+                <div class="agent__t">
+                  <strong>{{ a.name }}</strong>
+                  <span class="muted small">{{ modeLabel[a.mode] }} · {{ a.scopeFiles }} archivo(s) · hoy US$ {{ a.spentTodayUsd | number: '1.2-2' }}{{ a.budgetUsd !== undefined ? ' de ' + (a.budgetUsd | number: '1.2-2') : '' }}</span>
+                  @if (a.lastReview) { <span class="muted small">Última revisión: {{ a.lastReview.findings }} hallazgo(s) · {{ a.lastReview.at | date: 'd MMM, HH:mm' }}</span> }
+                </div>
+                <button type="button" class="chip" [class.chip--on]="a.assigned" [disabled]="busy()" (click)="assign(a)" [attr.aria-pressed]="a.assigned">{{ a.assigned ? 'Asignado' : 'Asignar' }}</button>
+              </li>
+            }
+          </ul>
+          <p class="muted small">Crear o editar agentes y revisar con la IA: en la computadora (Skills → Agentes).</p>
+        </section>
+      }
 
       <!-- Despliegue -->
       <section class="card" aria-labelledby="dep-t">
@@ -173,6 +195,12 @@ const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Desplieg
     }
   `,
   styles: `
+    .agents { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-2); }
+    .agent { display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-3); align-items: center; }
+    .agent__t { display: grid; min-width: 0; }
+    .agent__t span { overflow: hidden; text-overflow: ellipsis; }
+    .chip { padding: var(--space-1) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); }
+    .chip--on { border-color: var(--color-success); background: var(--color-success-soft); color: var(--color-text); }
     :host { display: block; }
     .panel { display: grid; gap: var(--space-4); max-width: 720px; margin: 0 auto; padding-bottom: var(--space-8); }
     .card { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); min-width: 0; }
@@ -247,6 +275,21 @@ export class PanelTelefono {
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly running = computed(() => this.current()?.status === 'running');
+  protected readonly agents = signal<AgentStatusDto[] | undefined>(undefined);
+  protected readonly modeLabel: Record<AgentStatusDto['mode'], string> = { propone: 'Propone cambios', revisa: 'Revisa', informa: 'Informa' };
+
+  /** Asignar o quitar un agente del proyecto desde el teléfono (se anuncia en la conversación). */
+  protected async assign(a: AgentStatusDto): Promise<void> {
+    this.busy.set(true);
+    try {
+      const o = await this.client.agentAssign({ id: a.id, assigned: !a.assigned });
+      this.agents.set(o.agents);
+    } catch (e) {
+      this.error.set(message(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
 
   constructor() {
     void this.loadAll();
@@ -271,6 +314,7 @@ export class PanelTelefono {
       this.client.production().then((p) => this.production.set(p), () => undefined),
       this.client.benchmark().then((b) => this.bench.set(b), () => undefined),
       this.client.usageReport({ from: since }).then((u) => this.usage.set(u), () => undefined),
+      this.client.agentsOverview().then((o) => this.agents.set(o.agents), () => undefined),
       this.loadDeploy(),
     ]);
   }

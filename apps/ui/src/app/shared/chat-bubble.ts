@@ -3,7 +3,7 @@ import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
-import type { ChatListItemDto, ChatMessageDto, ChatSessionDto, PendingProposalDto } from '@guardian/contracts';
+import type { AgentStatusDto, ChatListItemDto, ChatMessageDto, ChatSessionDto, PendingProposalDto } from '@guardian/contracts';
 import { Attention } from '../core/attention';
 import { AttentionAlerts } from './attention-alerts';
 import { GuardianClient } from '../core/guardian-client';
@@ -122,6 +122,31 @@ const ROUTE_LABEL: Record<string, string> = {
               </button></li>
             } @empty { <li class="muted pad">Todavía no hay conversaciones.</li> }
           </ul>
+        }
+
+        @if (team().length) {
+          <div class="team" role="group" aria-label="Agentes asignados a este proyecto">
+            <span class="team__label">Equipo</span>
+            @for (a of team(); track a.id) {
+              <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id" (click)="teamOpen.set(teamOpen() === a.id ? undefined : a.id)" [attr.aria-expanded]="teamOpen() === a.id">
+                <app-agent-avatar [avatar]="a.avatar" [size]="22" /> {{ a.name }}
+              </button>
+            }
+          </div>
+          @if (teamAgent(); as a) {
+            <div class="team__card" role="region" [attr.aria-label]="a.name">
+              <app-agent-avatar [avatar]="a.avatar" [size]="40" [label]="a.name" />
+              <div>
+                <p><strong>{{ a.name }}</strong> <span class="muted">· {{ AGENT_MODE[a.mode] }}</span></p>
+                <p class="muted">{{ a.mission }}</p>
+                <p class="muted">Alcance: {{ a.scopeFiles }} archivo(s) · Hoy US$ {{ a.spentTodayUsd.toFixed(2) }}{{ a.budgetUsd !== undefined ? ' de ' + a.budgetUsd.toFixed(2) : '' }}{{ a.lastReview ? ' · Última revisión: ' + a.lastReview.findings + ' hallazgo(s)' : '' }}</p>
+                <p class="team__acts">
+                  <button type="button" class="act" (click)="askAgent(a)">Pedirle una tarea</button>
+                  @if (!page()) { <a class="act" routerLink="/skills" [queryParams]="{ tab: 'agentes' }">Ver en Agentes</a> }
+                </p>
+              </div>
+            </div>
+          }
         }
 
         <div class="messages" #scroller aria-live="polite">
@@ -314,6 +339,13 @@ const ROUTE_LABEL: Record<string, string> = {
     </ng-template>
   `,
   styles: `
+    .team { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
+    .team__label { font-size: var(--font-xs); font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
+    .team__chip { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: 2px var(--space-2) 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+    .team__chip.is-on { border-color: var(--color-primary); background: var(--color-primary-soft); }
+    .team__card { display: flex; gap: var(--space-3); padding: var(--space-3); border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); font-size: var(--font-sm); }
+    .team__card p { margin: 0 0 var(--space-1); }
+    .team__acts { display: flex; gap: var(--space-2); flex-wrap: wrap; }
     .agent-pick { display: block; padding: 0 var(--space-2) var(--space-2); }
     .msg--agent .agent-tag { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-sm); margin-bottom: var(--space-1); }
     :host { position: fixed; right: var(--space-6); bottom: var(--space-6); z-index: 40; }
@@ -487,6 +519,25 @@ export class ChatBubble implements OnDestroy {
   protected readonly draft = signal('');
   /** Agente que hace la tarea en «Pedir un cambio» (sugerido o elegido). */
   protected readonly agentId = signal<string | undefined>(undefined);
+  /** Agentes asignados al proyecto (se ven en el escritorio y en el teléfono). */
+  protected readonly team = signal<AgentStatusDto[]>([]);
+  protected readonly teamOpen = signal<string | undefined>(undefined);
+  protected readonly teamAgent = computed(() => this.team().find((a) => a.id === this.teamOpen()));
+  protected readonly AGENT_MODE: Record<AgentStatusDto['mode'], string> = { propone: 'Propone cambios', revisa: 'Revisa', informa: 'Informa' };
+  private async loadTeam(): Promise<void> {
+    try {
+      this.team.set((await this.client.agentsOverview()).agents.filter((a) => a.assigned));
+    } catch {
+      this.team.set([]);
+    }
+  }
+  /** «Pedirle una tarea»: el composer pasa a «Pedir un cambio» con este agente elegido. */
+  protected askAgent(a: AgentStatusDto): void {
+    this.mode.set('cambio');
+    this.agentId.set(a.id);
+    this.teamOpen.set(undefined);
+    setTimeout(() => this.box()?.nativeElement.focus(), 30);
+  }
   /** La tarea ya se aplicó y sus archivos siguen igual (para no gastar IA de nuevo). */
   protected readonly doneBefore = signal<{ taskId?: string; at?: string } | undefined>(undefined);
   protected readonly pending = signal<PendingImage[]>([]);
@@ -582,6 +633,13 @@ export class ChatBubble implements OnDestroy {
     });
     effect(() => {
       if (this.startInTaskMode()) untracked(() => this.mode.set('cambio'));
+    });
+    // Equipo del proyecto: al cambiar de proyecto o cuando cambia la conversación (un agente se unió).
+    effect(() => {
+      this.client.projectVersion();
+      this.conversations.version();
+      if (!this.client.connected()) return;
+      untracked(() => void this.loadTeam());
     });
     // Al cambiar de proyecto, la conversación anterior ya no aplica.
     effect(() => {

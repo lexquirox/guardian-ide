@@ -723,6 +723,14 @@ export const REMOTE_METHODS = [
   'chatUpdateTask',
   'chatApplyBlock',
   'chatImage',
+  // Agentes: ver el equipo del proyecto, quién hace una tarea y su última revisión; asignar o
+  // quitar un agente del proyecto (se anuncia en la conversación). Crear, editar, revisar con IA
+  // y borrar agentes solo en la computadora.
+  'agentsOverview',
+  'agentSuggest',
+  'agentLastReview',
+  'agentReuse',
+  'agentAssign',
   'runState',
   'runPreview',
   // Estado de la app, pase a producción y rendimiento: solo lectura (y re-escanear sin IA).
