@@ -5,23 +5,13 @@ import type { AgentStatusDto, ChatMessageDto, PendingProposalDto } from '@guardi
 import { GuardianClient } from '../core/guardian-client';
 import { Conversations } from '../core/conversations';
 import { AgentAvatar } from './agent-avatar';
+import { agentState } from './agent-state';
+import { AgentBusy } from '../core/agent-busy';
 import { Icon } from './icon';
 import { Markdown } from './markdown';
 import { ProposalCard } from './proposal-card';
 
 type Tab = 'charla' | 'actividad' | 'propuestas' | 'automatizaciones';
-
-/** Estado visible de un agente: anillo, texto y si está trabajando ahora. */
-export function agentState(a: AgentStatusDto): { tone: 'activo' | 'trabajando' | 'espera' | 'alerta' | 'quieto'; text: string } {
-  const au = a.auto;
-  const pend = a.activity?.pending.length ?? 0;
-  if (au?.state === 'revisando') return { tone: 'trabajando', text: 'Revisando los archivos que cambiaron…' };
-  if (au?.state === 'error' || au?.state === 'tope') return { tone: 'alerta', text: au.note ?? 'Detenido' };
-  if (pend) return { tone: 'espera', text: `${pend} propuesta(s) esperan tu decisión` };
-  if (a.activity?.chains.some((c) => c.status === 'active')) return { tone: 'trabajando', text: 'Trabajando en una automatización' };
-  if (au?.enabled) return { tone: 'activo', text: au.note ?? 'En automático: mira cada minuto si cambió algo' };
-  return { tone: 'quieto', text: a.assigned ? 'Modo manual: trabaja cuando se lo pides' : 'Sin asignar' };
-}
 
 /**
  * Los agentes del proyecto como burbujas junto a Guardian (vista de escritorio): el anillo dice si
@@ -39,7 +29,7 @@ export function agentState(a: AgentStatusDto): { tone: 'activo' | 'trabajando' |
         @for (a of team(); track a.id) {
           @let s = state(a);
           <button type="button" class="head ring--{{ s.tone }}" [class.is-open]="openId() === a.id" (click)="toggle(a.id)" [attr.aria-label]="a.name + ': ' + s.text" [attr.aria-pressed]="openId() === a.id">
-            <app-agent-avatar [avatar]="a.avatar" [size]="40" />
+            <app-agent-avatar [avatar]="a.avatar" [size]="40" [mood]="s.mood" />
             @if (a.activity?.pending?.length) { <span class="badge" aria-hidden="true">{{ a.activity!.pending.length }}</span> }
             @if (activeChains(a)) { <span class="bolt" aria-hidden="true"><app-icon name="bolt" [size]="10" /></span> }
             <span class="tip" role="tooltip"><strong>{{ a.name }}</strong><span>{{ s.text }}</span>@if (a.activity?.chains?.length) { <span>{{ a.activity!.chains.length }} automatización(es)</span> }</span>
@@ -50,11 +40,12 @@ export function agentState(a: AgentStatusDto): { tone: 'activo' | 'trabajando' |
 
     @if (current(); as a) {
       <section class="win" role="dialog" [attr.aria-label]="'Agente ' + a.name" [style.right]="offset()">
+        @let ws = state(a);
         <header class="win__head">
-          <app-agent-avatar [avatar]="a.avatar" [size]="34" />
+          <span class="win__face ring--{{ ws.tone }}"><app-agent-avatar [avatar]="a.avatar" [size]="34" [mood]="ws.mood" /></span>
           <span class="win__title">
             <strong>{{ a.name }}</strong>
-            <span class="muted small"><span class="dot dot--{{ state(a).tone }}"></span> {{ state(a).text }}</span>
+            <span class="muted small" [title]="ws.text"><span class="dot dot--{{ ws.tone }}"></span> {{ ws.text }}</span>
           </span>
           <a class="icon-btn" [routerLink]="['/skills']" [queryParams]="{ tab: 'agentes' }" title="Configurar el agente" aria-label="Configurar el agente"><app-icon name="settings" [size]="15" /></a>
           <button type="button" class="icon-btn" (click)="openId.set(undefined)" aria-label="Cerrar"><app-icon name="x" [size]="15" /></button>
@@ -72,13 +63,15 @@ export function agentState(a: AgentStatusDto): { tone: 'activo' | 'trabajando' |
               <p class="muted small">Conversación aparte con {{ a.name }}: responde desde su rol y su alcance. No mezcla la del equipo.</p>
               @for (m of direct(); track $index) {
                 <div class="msg" [class.msg--me]="m.role === 'user'">
-                  @if (m.role === 'assistant') { <app-agent-avatar [avatar]="a.avatar" [size]="22" /> }
+                  @if (m.role === 'assistant') { <app-agent-avatar [avatar]="a.avatar" [size]="24" mood="espera" [badge]="false" /> }
                   <div class="msg__body">@if (m.role === 'user') { {{ m.content }} } @else { <app-md [text]="m.content" /> }</div>
                 </div>
               } @empty {
                 <p class="muted small">Pregúntale algo o pídele un cambio. Lo que proponga pasa por Guardian y espera tu aprobación.</p>
               }
-              @if (sending()) { <p class="muted small">{{ a.name }} está pensando…</p> }
+              @if (sending() === a.id) {
+                <div class="msg thinking" aria-live="polite"><app-agent-avatar [avatar]="a.avatar" [size]="24" mood="alerta" [badge]="false" /><span class="msg__body"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> {{ a.name }} está pensando…</span></div>
+              }
             }
             @case ('actividad') {
               <p class="muted small">Lo que {{ a.name }} avisó en la conversación del equipo (la misma que ves en el chat y en el teléfono).</p>
@@ -110,7 +103,7 @@ export function agentState(a: AgentStatusDto): { tone: 'activo' | 'trabajando' |
         @if (tab() === 'charla') {
           <form class="composer" (submit)="$event.preventDefault(); send()">
             <textarea rows="2" [value]="draft()" (input)="draft.set($any($event.target).value)" (keydown.enter)="onEnter($event)" [placeholder]="'Escribe a ' + a.name + '…'" [attr.aria-label]="'Mensaje para ' + a.name"></textarea>
-            <button type="submit" class="btn btn-primary" [disabled]="sending() || !draft().trim()">Enviar</button>
+            <button type="submit" class="btn btn-primary" [disabled]="!!sending() || !draft().trim()">Enviar</button>
           </form>
           @if (error()) { <p class="err small">{{ error() }}</p> }
         }
@@ -133,13 +126,20 @@ export function agentState(a: AgentStatusDto): { tone: 'activo' | 'trabajando' |
     @keyframes ring { 0%, 100% { box-shadow: 0 0 0 0 var(--color-success-soft); } 50% { box-shadow: 0 0 0 8px var(--color-success-soft); } }
     @media (prefers-reduced-motion: reduce) { .ring--trabajando { animation: none; } .head { transition: none; } }
     .badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; padding: 0 var(--space-1); display: grid; place-items: center; border-radius: var(--radius-full); background: var(--color-warning); color: var(--color-ink); font-size: var(--font-xs); font-weight: 700; box-shadow: 0 0 0 2px var(--color-surface); }
-    .bolt { position: absolute; bottom: -3px; right: -3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-primary-contrast); box-shadow: 0 0 0 2px var(--color-surface); }
+    .bolt { position: absolute; bottom: -3px; left: -3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-primary-contrast); box-shadow: 0 0 0 2px var(--color-surface); }
     .tip { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); display: none; gap: 2px; min-width: 200px; max-width: 260px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface); border: 1px solid var(--color-border); box-shadow: 0 8px 24px var(--color-shadow-soft); color: var(--color-text); font-size: var(--font-xs); text-align: left; }
     .head:hover .tip, .head:focus-visible .tip { display: grid; }
     .head.is-open .tip { display: none; }
     .win { position: fixed; bottom: 100px; width: 430px; max-height: min(620px, calc(100vh - 140px)); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-surface); box-shadow: 0 18px 48px var(--color-shadow-soft); overflow: hidden; }
     .win__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); border-bottom: 1px solid var(--color-border); }
     .win__title { flex: 1; display: grid; min-width: 0; }
+    .win__face { display: grid; place-items: center; width: 42px; height: 42px; border-radius: var(--radius-full); border: 3px solid var(--color-border); flex: none; }
+    .thinking .msg__body { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); }
+    .dots { display: inline-flex; gap: 3px; }
+    .dots i { width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-success); animation: blink 1.2s infinite; }
+    .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } .win__face.ring--trabajando { animation: none; } }
     .win__title .small { display: flex; align-items: center; gap: var(--space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .icon-btn { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text-muted); cursor: pointer; }
     .icon-btn:hover { background: var(--color-surface-alt); color: var(--color-text); }
@@ -191,10 +191,14 @@ export class AgentDock {
   protected readonly teamMsgs = signal<ChatMessageDto[]>([]);
   protected readonly proposals = signal<PendingProposalDto[]>([]);
   protected readonly draft = signal('');
-  protected readonly sending = signal(false);
+  /** Id del agente que está pensando su respuesta (uno a la vez en esta ventana). */
+  protected readonly sending = signal<string | undefined>(undefined);
+  private readonly busy = inject(AgentBusy);
   protected readonly error = signal('');
   protected readonly offset = computed(() => (this.chatOpen() ? (this.chatWide() ? 'calc(min(760px, 100vw - 48px) + 40px)' : '480px') : '24px'));
-  protected readonly state = agentState;
+  protected state(a: AgentStatusDto) {
+    return agentState(a, this.busy.has(a.id));
+  }
 
   constructor() {
     effect(() => {
@@ -268,18 +272,20 @@ export class AgentDock {
     const a = this.current();
     const text = this.draft().trim();
     if (!a || !text || this.sending()) return;
-    this.sending.set(true);
+    this.sending.set(a.id);
+    this.busy.start(a.id);
     this.error.set('');
     this.direct.update((m) => [...m, { role: 'user', content: text, at: new Date().toISOString() } as ChatMessageDto]);
     this.draft.set('');
     try {
       const r = await this.client.chatSend({ text, ...(a.activity?.direct ? { sessionId: a.activity.direct } : { agentId: a.id }) });
-      this.direct.set(r.session.messages);
+      if (this.openId() === a.id) this.direct.set(r.session.messages);
       await this.refresh();
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : String(e));
     } finally {
-      this.sending.set(false);
+      this.sending.set(undefined);
+      this.busy.stop(a.id);
     }
   }
 }

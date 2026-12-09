@@ -626,6 +626,31 @@ export function cancelProposal(root: string, taskId: string, note = 'Cancelada p
 }
 
 /**
+ * Propuestas decididas desde `since` (aplicadas o rechazadas), con su encargo: para saber qué
+ * agente acaba de recibir un sí o un no. Solo lee los registros; nada de IA.
+ */
+export function recentDecisions(root: string, since: number): { taskId: string; task: string; status: 'aplicada' | 'rechazada'; at: string }[] {
+  const dir = pendingDir(root);
+  if (!existsSync(dir)) return [];
+  const out: { taskId: string; task: string; status: 'aplicada' | 'rechazada'; at: string }[] = [];
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), 'utf8')) as PendingRecord;
+      if (r.status === 'pending') continue;
+      const ok = r.status === 'approved' && !!r.applied && !r.rolledBackAt;
+      const at = (ok ? r.applied?.at : (r.rolledBackAt ?? r.decidedAt)) ?? r.decidedAt;
+      if (!at || Date.parse(at) < since) continue;
+      if (r.status === 'approved' && !ok && !r.rolledBackAt) continue; // aprobada pero aún sin aplicar
+      out.push({ taskId: r.taskId, task: r.task, status: ok ? 'aplicada' : 'rechazada', at });
+    } catch {
+      /* registro dañado: se ignora */
+    }
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/**
  * Cambios que Guardian aplicó sin commit (p. ej. los pasos de una automatización): para que el
  * panel de Git diga de dónde salió cada archivo y puedas guardarlos juntos con un buen mensaje.
  */

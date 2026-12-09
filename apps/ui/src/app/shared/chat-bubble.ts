@@ -19,6 +19,8 @@ import { Conversations } from '../core/conversations';
 import { TaskAlreadyDone, TaskRunner } from '../core/task-runner';
 import { AgentAvatar } from './agent-avatar';
 import { AgentDock } from './agent-dock';
+import { agentState } from './agent-state';
+import { AgentBusy } from '../core/agent-busy';
 import { AgentPick, withAgent } from './agent-pick';
 import { RouterLink } from '@angular/router';
 
@@ -113,14 +115,15 @@ const ROUTE_LABEL: Record<string, string> = {
             <span class="team__label">Equipo</span>
             @for (a of team(); track a.id) {
               <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id" (click)="openTeam(a.id)" [attr.aria-expanded]="teamOpen() === a.id">
-                <app-agent-avatar [avatar]="a.avatar" [size]="22" /> {{ a.name }}
-                @if (a.auto?.enabled) { <span class="team__dot" [class.is-busy]="a.auto!.state === 'revisando'" [title]="a.auto!.note ?? 'En automático'" aria-label="En automático"></span> }
+                @let ts = teamState(a);
+                <app-agent-avatar [avatar]="a.avatar" [size]="22" [mood]="ts.mood" [badge]="false" /> {{ a.name }}
+                @if (a.auto?.enabled || ts.tone === 'trabajando') { <span class="team__dot" [class.is-busy]="ts.tone === 'trabajando'" [title]="ts.text" [attr.aria-label]="ts.text"></span> }
               </button>
             }
           </div>
           @if (teamAgent(); as a) {
             <div class="team__card" role="region" [attr.aria-label]="a.name">
-              <app-agent-avatar [avatar]="a.avatar" [size]="40" [label]="a.name" />
+              <app-agent-avatar [avatar]="a.avatar" [size]="40" [label]="a.name" [mood]="teamState(a).mood" />
               <div>
                 <p><strong>{{ a.name }}</strong> <span class="muted">· {{ AGENT_MODE[a.mode] }}</span></p>
                 <p class="muted">{{ a.mission }}</p>
@@ -548,6 +551,10 @@ export class ChatBubble implements OnDestroy {
   protected readonly team = computed(() => this.agents().filter((a) => a.assigned));
   protected readonly teamOpen = signal<string | undefined>(undefined);
   protected readonly teamAgent = computed(() => this.team().find((a) => a.id === this.teamOpen()));
+  private readonly agentBusy = inject(AgentBusy);
+  protected teamState(a: AgentStatusDto) {
+    return agentState(a, this.agentBusy.has(a.id));
+  }
   protected readonly AGENT_MODE: Record<AgentStatusDto['mode'], string> = { propone: 'Propone cambios', revisa: 'Revisa', informa: 'Informa' };
   private async loadTeam(): Promise<void> {
     try {

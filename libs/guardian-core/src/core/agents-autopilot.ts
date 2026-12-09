@@ -20,7 +20,7 @@ import {
 import { createChain, listChains } from './automation.js';
 import { addChatAgentNotice, agentDirectChat, chatHasTask, getChat, setChatTaskStatus, type ChatTaskInfo } from './chat.js';
 import { chooseModel } from './cost-strategy.js';
-import { effectiveConfig, listPending, proposalState, type LlmProvider } from './pipeline.js';
+import { effectiveConfig, listPending, proposalState, recentDecisions, type LlmProvider } from './pipeline.js';
 import { sourceStamp } from './tree-cache.js';
 import type { GuardianProject } from './types.js';
 import { recordUsage } from './usage.js';
@@ -368,7 +368,7 @@ export function startAgentAutopilot(getProject: () => GuardianProject, provider:
  * sus automatizaciones (cadenas con pasos suyos o con sus hallazgos) y su conversación aparte.
  * Sin IA: solo lee lo que Guardian ya guardó.
  */
-export function agentActivity(project: GuardianProject): Record<string, { pending: { taskId: string; title: string; createdAt: string }[]; chains: { id: string; title: string; status: string; done: number; total: number; current?: string }[]; direct?: string; team?: string }> {
+export function agentActivity(project: GuardianProject, now = Date.now()): Record<string, { pending: { taskId: string; title: string; createdAt: string }[]; chains: { id: string; title: string; status: string; done: number; total: number; current?: string }[]; direct?: string; team?: string; lastDecision?: { taskId: string; status: 'aplicada' | 'rechazada'; at: string } }> {
   const root = project.root;
   const out: ReturnType<typeof agentActivity> = {};
   const agents = loadAgents(root);
@@ -385,6 +385,11 @@ export function agentActivity(project: GuardianProject): Record<string, { pendin
     const done = c.steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
     const current = c.steps.find((s) => s.status !== 'done' && s.status !== 'skipped')?.title;
     for (const id of ids) slot(id).chains.push({ id: c.id, title: c.title, status: c.status, done, total: c.steps.length, ...(current ? { current } : {}) });
+  }
+  // La última decisión de las últimas 2 horas: un sí lo pone contento; un no, triste.
+  for (const r of recentDecisions(root, now - 2 * 3600_000)) {
+    const id = parseAgentMarker(r.task);
+    if (id) slot(id).lastDecision = { taskId: r.taskId, status: r.status, at: r.at };
   }
   for (const a of agents) {
     const d = agentDirectChat(project, a.id);

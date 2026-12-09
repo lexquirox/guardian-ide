@@ -1,6 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import type { AgentAvatarDto } from '@guardian/contracts';
 
+/** Cara del agente según lo que está pasando: trabaja, espera, le aprobaste algo o hay un error. */
+export type AgentMood = 'alerta' | 'feliz' | 'espera' | 'triste';
+/** Las razas se miran hacia un lado u otro: así dos agentes con el mismo pelaje se distinguen. */
+const MIRRORED = new Set(['husky', 'dalmata', 'caniche', 'boxer']);
+
 /** Pelaje y fondo de cada perrito: solo tokens del sistema de diseño (claro y oscuro). */
 const COATS: { fur: string; bg: string }[] = [
   { fur: 'var(--color-warning)', bg: 'var(--color-warning-soft)' },
@@ -12,9 +17,9 @@ const COATS: { fur: string; bg: string }[] = [
 ];
 
 /**
- * El perrito de cada agente: distinto al chihuahua de Guardian. La raza y el accesorio salen de
- * su rol (pastor con escudo = Seguridad, beagle con lupa = QA…) y el pelaje de su nombre, para
- * que dos agentes del mismo rol se distingan en el chat, en las propuestas y en el historial.
+ * El retrato de cada agente: un chihuahua con el estilo de Guardian. La cara cambia con lo que
+ * pasa (trabajando, esperando, le aprobaste algo, error), el pelaje y el lado al que mira salen de
+ * su nombre y su rol, y la insignia de la esquina dice su rol (escudo = Seguridad, lupa = QA…).
  */
 @Component({
   selector: 'app-agent-avatar',
@@ -22,11 +27,11 @@ const COATS: { fur: string; bg: string }[] = [
   host: { '[style.--a-size.px]': 'size()', role: 'img', '[attr.aria-label]': 'label() || null', '[attr.aria-hidden]': 'label() ? null : "true"' },
   template: `
     @if (!failed()) {
-      <img class="pic" [src]="src()" [width]="size()" [height]="size()" alt="" decoding="async" loading="lazy" (error)="failed.set(true)" />
-      @if (a().accessory !== 'ninguno' && size() >= 22) {
-        <svg class="badge" viewBox="0 0 14 14" aria-hidden="true">
-          <circle cx="7" cy="7" r="6.5" fill="var(--color-surface)" stroke="var(--color-border)" stroke-width="1" />
-          <g fill="none" stroke="var(--color-primary)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <img class="pic" [class.pic--flip]="flip()" [src]="src()" [width]="size()" [height]="size()" alt="" decoding="async" (error)="failed.set(true)" />
+      @if (a().accessory !== 'ninguno' && size() >= 30 && badge()) {
+        <svg class="role" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="6.6" fill="var(--color-primary)" stroke="var(--color-surface)" stroke-width="1.2" />
+          <g fill="none" stroke="var(--color-primary-contrast)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" transform="translate(7 7) scale(0.78) translate(-7 -7)">
             @switch (a().accessory) {
               @case ('lupa') { <circle cx="6" cy="6" r="2.8" /><path d="M8.2 8.2 L11 11" /> }
               @case ('escudo') { <path d="M7 2.5 L11 4 V7.2 C11 9.6 9.2 11 7 11.8 C4.8 11 3 9.6 3 7.2 V4 Z" /> }
@@ -96,7 +101,8 @@ const COATS: { fur: string; bg: string }[] = [
   styles: `
     :host { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--a-size); height: var(--a-size); }
     .pic { display: block; width: 100%; height: 100%; object-fit: contain; }
-    .badge { position: absolute; right: -6%; bottom: -6%; width: 42%; height: 42%; }
+    .pic--flip { transform: scaleX(-1); }
+    .role { position: absolute; right: -8%; bottom: -8%; width: 44%; height: 44%; min-width: 15px; min-height: 15px; filter: drop-shadow(0 1px 2px var(--color-shadow-soft)); }
     svg { display: block; }
   `,
 })
@@ -106,8 +112,13 @@ export class AgentAvatar {
   /** Nombre del agente para lectores de pantalla (vacío = decorativo). */
   readonly label = input('');
   protected readonly a = computed(() => this.avatar());
-  /** Retrato: un chihuahua con el estilo de Guardian (expresión por rol, pelaje por agente). */
-  protected readonly src = computed(() => `agentes/${this.avatar().breed}-${Math.abs(this.avatar().coat) % 6}.webp`);
+  /** Cara según el estado (trabajando, esperando, aprobado, error). Sin estado: atento. */
+  readonly mood = input<AgentMood | undefined>(undefined);
+  /** Insignia de su rol (lupa, escudo…) en la esquina. */
+  readonly badge = input(true);
+  /** Retrato: un chihuahua con el estilo de Guardian; la cara dice qué le pasa y el pelaje quién es. */
+  protected readonly src = computed(() => `agentes/animo-${this.mood() ?? 'espera'}-${Math.abs(this.avatar().coat) % 6}.webp`);
+  protected readonly flip = computed(() => MIRRORED.has(this.avatar().breed));
   protected readonly failed = signal(false);
   protected readonly coat = computed(() => COATS[Math.abs(this.avatar().coat) % COATS.length]!);
 }

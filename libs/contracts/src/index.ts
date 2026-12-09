@@ -2281,6 +2281,8 @@ export interface AgentActivityDto {
   direct?: string;
   /** Conversación del equipo donde avisa lo que hace. */
   team?: string;
+  /** Su última propuesta que decidiste en las últimas horas (para su cara: contento o triste). */
+  lastDecision?: { taskId: string; status: 'aplicada' | 'rechazada'; at: string };
 }
 
 export interface AgentTemplateDto {

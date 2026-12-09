@@ -4,6 +4,8 @@ import type { AgentDto, AgentFindingDto, AgentModeDto, AgentReviewDto, AgentSide
 import { Conversations } from '../core/conversations';
 import { GuardianClient } from '../core/guardian-client';
 import { AgentAvatar } from './agent-avatar';
+import { agentState } from './agent-state';
+import { AgentBusy } from '../core/agent-busy';
 import { withAgent } from './agent-pick';
 import { Icon } from './icon';
 
@@ -138,7 +140,7 @@ const lines = (t: string) =>
           @for (a of o.agents; track a.id) {
             <article class="agent" [class.agent--assigned]="a.assigned">
               <header class="agent__head">
-                <app-agent-avatar [avatar]="a.avatar" [size]="44" [label]="a.name" />
+                <app-agent-avatar [avatar]="a.avatar" [size]="44" [label]="a.name" [mood]="faceOf(a)" />
                 <div class="agent__t">
                   <h4>{{ a.name }}
                     @if (a.assigned) { <span class="badge badge-success">Asignado al proyecto</span> }
@@ -274,6 +276,12 @@ const lines = (t: string) =>
   `,
 })
 export class AgentsPanel {
+  private readonly agentBusy = inject(AgentBusy);
+  /** Cara del retrato según lo que pasa con el agente (trabaja, espera, aprobado, error). */
+  protected faceOf(a: AgentStatusDto) {
+    return agentState(a, this.agentBusy.has(a.id)).mood;
+  }
+
   private readonly client = inject(GuardianClient);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);

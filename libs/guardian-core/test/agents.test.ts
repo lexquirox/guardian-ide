@@ -302,9 +302,17 @@ test('equipo: la propuesta de un agente aparece firmada en la conversación del 
   assert.equal(last.task?.status, 'propuesta');
   assert.equal(last.task?.title, 'Validar monto');
   // La rechazas: la tarjeta del agente lo refleja.
-  writeFileSync(pendingPath(p.root, '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'), JSON.stringify({ ...rec, status: 'rejected' }));
+  const decidedAt = new Date().toISOString();
+  writeFileSync(pendingPath(p.root, '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'), JSON.stringify({ ...rec, status: 'rejected', decidedAt }));
   announceAgentProposals(p);
   assert.equal(getChat(p, chatId).messages.at(-1)!.task?.status, 'rechazada');
+  // Su actividad recuerda la decisión reciente (su cara se pone triste); pasadas 2 horas, se olvida.
+  const { agentActivity } = await import('../src/core/index.js');
+  assert.deepEqual(agentActivity(p)['full']!.lastDecision, { taskId: '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e', status: 'rechazada', at: decidedAt });
+  assert.equal(agentActivity(p, Date.now() + 3 * 3600_000)['full']?.lastDecision, undefined);
+  // Aplicada: contento.
+  writeFileSync(pendingPath(p.root, '0b5c6a1e-1f2a-4b3c-9d4e-5f6a7b8c9d0e'), JSON.stringify({ ...rec, status: 'approved', decidedAt, applied: { at: decidedAt, files: ['src/a.ts'] } }));
+  assert.equal(agentActivity(p)['full']!.lastDecision?.status, 'aplicada');
 });
 
 test('agente: conversación aparte con su rol y actividad (propuestas y automatizaciones) sin IA', async () => {

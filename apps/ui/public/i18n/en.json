@@ -3336,5 +3336,9 @@
 "No tiene automatizaciones en curso.": "No automations in progress.",
 "Pregúntale algo o pídele un cambio. Lo que proponga pasa por Guardian y espera tu aprobación.": "Ask something or request a change. Whatever it proposes goes through Guardian and waits for your approval.",
 "activa": "active",
-"{0} automatización(es)": "{0} automation(s)"
+"{0} automatización(es)": "{0} automation(s)",
+"Pensando con la IA…": "Thinking with the AI…",
+"Aplicaste su última propuesta": "You applied its latest proposal",
+"Rechazaste su última propuesta": "You rejected its latest proposal",
+"{0} está pensando…": "{0} is thinking…"
 }

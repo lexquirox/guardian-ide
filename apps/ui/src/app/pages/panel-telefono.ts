@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { AgentAvatar } from '../shared/agent-avatar';
+import { agentState } from '../shared/agent-state';
 import type { AgentStatusDto, BenchmarkOverviewDto, DeployRunDto, DeployTargetDto, PhoneDeployPrepareDto, PhoneProjectDto, ProductionReportDto, UsageReportDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
@@ -95,7 +96,7 @@ const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Desplieg
           <ul class="agents">
             @for (a of agents(); track a.id) {
               <li class="agent">
-                <app-agent-avatar [avatar]="a.avatar" [size]="36" [label]="a.name" />
+                <app-agent-avatar [avatar]="a.avatar" [size]="36" [label]="a.name" [mood]="faceOf(a)" />
                 <div class="agent__t">
                   <strong>{{ a.name }}</strong>
                   <span class="muted small">{{ modeLabel[a.mode] }} · {{ a.scopeFiles }} archivo(s) · hoy US$ {{ a.spentTodayUsd | number: '1.2-2' }}{{ a.budgetUsd !== undefined ? ' de ' + (a.budgetUsd | number: '1.2-2') : '' }}</span>
@@ -259,6 +260,11 @@ const ACTION_LABEL: Record<DeployRunDto['action'], string> = { deploy: 'Desplieg
   `,
 })
 export class PanelTelefono {
+  /** Cara del retrato según lo que pasa con el agente (trabaja, espera, aprobado, error). */
+  protected faceOf(a: AgentStatusDto) {
+    return agentState(a).mood;
+  }
+
   protected readonly client = inject(GuardianClient);
   protected readonly runLabel = RUN_LABEL;
   protected readonly actionLabel = ACTION_LABEL;
