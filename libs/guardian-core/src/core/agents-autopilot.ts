@@ -18,7 +18,7 @@ import {
   writeAutoState,
 } from './agents.js';
 import { createChain, listChains } from './automation.js';
-import { addChatAgentNotice, chatHasTask, getChat, setChatTaskStatus, type ChatTaskInfo } from './chat.js';
+import { addChatAgentNotice, agentDirectChat, chatHasTask, getChat, setChatTaskStatus, type ChatTaskInfo } from './chat.js';
 import { chooseModel } from './cost-strategy.js';
 import { effectiveConfig, listPending, proposalState, type LlmProvider } from './pipeline.js';
 import { sourceStamp } from './tree-cache.js';
@@ -361,4 +361,36 @@ export function startAgentAutopilot(getProject: () => GuardianProject, provider:
   const timer = setInterval(() => void run(), tickMs);
   timer.unref?.();
   return { kick: (ids) => void run(ids), stop: () => clearInterval(timer) };
+}
+
+/**
+ * Lo que hace cada agente ahora, para verlo de un vistazo: sus propuestas esperando tu decisión,
+ * sus automatizaciones (cadenas con pasos suyos o con sus hallazgos) y su conversación aparte.
+ * Sin IA: solo lee lo que Guardian ya guardó.
+ */
+export function agentActivity(project: GuardianProject): Record<string, { pending: { taskId: string; title: string; createdAt: string }[]; chains: { id: string; title: string; status: string; done: number; total: number; current?: string }[]; direct?: string; team?: string }> {
+  const root = project.root;
+  const out: ReturnType<typeof agentActivity> = {};
+  const agents = loadAgents(root);
+  const slot = (id: string) => (out[id] ??= { pending: [], chains: [] });
+  for (const p of listPending(root)) {
+    if (p.status !== 'pending') continue;
+    const id = parseAgentMarker(p.task);
+    if (id) slot(id).pending.push({ taskId: p.taskId, title: cleanTitle(p.task), createdAt: p.createdAt });
+  }
+  for (const c of listChains(root)) {
+    if (c.status === 'done' || c.status === 'cancelled') continue;
+    const ids = new Set(c.steps.map((s) => parseAgentMarker(s.task)).filter((x): x is string => !!x));
+    for (const a of agents) if (c.title === `Hallazgos de ${a.name}`) ids.add(a.id);
+    const done = c.steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+    const current = c.steps.find((s) => s.status !== 'done' && s.status !== 'skipped')?.title;
+    for (const id of ids) slot(id).chains.push({ id: c.id, title: c.title, status: c.status, done, total: c.steps.length, ...(current ? { current } : {}) });
+  }
+  for (const a of agents) {
+    const d = agentDirectChat(project, a.id);
+    if (d) slot(a.id).direct = d;
+    const t = agentChat(root, a.id);
+    if (t) slot(a.id).team = t;
+  }
+  return out;
 }

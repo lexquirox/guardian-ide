@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import type { AgentAvatarDto } from '@guardian/contracts';
 
 /** Pelaje y fondo de cada perrito: solo tokens del sistema de diseño (claro y oscuro). */
@@ -21,6 +21,30 @@ const COATS: { fur: string; bg: string }[] = [
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[style.--a-size.px]': 'size()', role: 'img', '[attr.aria-label]': 'label() || null', '[attr.aria-hidden]': 'label() ? null : "true"' },
   template: `
+    @if (!failed()) {
+      <img class="pic" [src]="src()" [width]="size()" [height]="size()" alt="" decoding="async" loading="lazy" (error)="failed.set(true)" />
+      @if (a().accessory !== 'ninguno' && size() >= 22) {
+        <svg class="badge" viewBox="0 0 14 14" aria-hidden="true">
+          <circle cx="7" cy="7" r="6.5" fill="var(--color-surface)" stroke="var(--color-border)" stroke-width="1" />
+          <g fill="none" stroke="var(--color-primary)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            @switch (a().accessory) {
+              @case ('lupa') { <circle cx="6" cy="6" r="2.8" /><path d="M8.2 8.2 L11 11" /> }
+              @case ('escudo') { <path d="M7 2.5 L11 4 V7.2 C11 9.6 9.2 11 7 11.8 C4.8 11 3 9.6 3 7.2 V4 Z" /> }
+              @case ('lapiz') { <path d="M3.5 10.5 L4 8 L9 3 L11 5 L6 10 Z" /> }
+              @case ('pincel') { <path d="M10.5 3.5 L6.5 7.5" /><path d="M6.5 7.5 C4.5 7.5 3.5 9 3.5 10.5 C5 10.5 6.5 9.5 6.5 7.5 Z" /> }
+              @case ('grafica') { <path d="M3.5 11 V8" /><path d="M7 11 V5" /><path d="M10.5 11 V3" /> }
+              @case ('llave') { <path d="M4 10 L8.5 5.5" /><circle cx="9.5" cy="4.5" r="2" /> }
+              @case ('portapapeles') { <rect x="4" y="3.5" width="6" height="8" rx="1" /><path d="M5.5 6.5 h3 M5.5 8.5 h3" /> }
+              @case ('megafono') { <path d="M3.5 6 H5.5 L10.5 3.5 V10.5 L5.5 8 H3.5 Z" /> }
+              @case ('chip') { <rect x="4.5" y="4.5" width="5" height="5" rx="1" /><path d="M7 2.5 V4.5 M7 9.5 V11.5 M2.5 7 H4.5 M9.5 7 H11.5" /> }
+              @case ('gafas') { <circle cx="4.6" cy="7.5" r="2" /><circle cx="9.4" cy="7.5" r="2" /><path d="M6.6 7.5 h0.8" /> }
+              @case ('casco') { <path d="M3 9.5 a4 4 0 0 1 8 0 Z" /><path d="M2.5 9.5 h9" /> }
+              @case ('auriculares') { <path d="M3.5 9 a3.5 3.5 0 0 1 7 0" /><rect x="2.8" y="8.5" width="1.6" height="2.6" rx="0.6" /><rect x="9.6" y="8.5" width="1.6" height="2.6" rx="0.6" /> }
+            }
+          </g>
+        </svg>
+      }
+    } @else {
     <svg viewBox="0 0 48 48" [attr.width]="size()" [attr.height]="size()" aria-hidden="true">
       <circle cx="24" cy="24" r="24" [attr.fill]="coat().bg" />
       <g [attr.fill]="coat().fur" stroke="var(--color-ink)" stroke-opacity="0.35" stroke-width="0.8">
@@ -67,9 +91,12 @@ const COATS: { fur: string; bg: string }[] = [
         }
       }
     </svg>
-  `,
+    }
+    `,
   styles: `
-    :host { display: inline-grid; place-items: center; flex: none; width: var(--a-size); height: var(--a-size); }
+    :host { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--a-size); height: var(--a-size); }
+    .pic { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .badge { position: absolute; right: -6%; bottom: -6%; width: 42%; height: 42%; }
     svg { display: block; }
   `,
 })
@@ -79,5 +106,8 @@ export class AgentAvatar {
   /** Nombre del agente para lectores de pantalla (vacío = decorativo). */
   readonly label = input('');
   protected readonly a = computed(() => this.avatar());
+  /** Retrato: un chihuahua con el estilo de Guardian (expresión por rol, pelaje por agente). */
+  protected readonly src = computed(() => `agentes/${this.avatar().breed}-${Math.abs(this.avatar().coat) % 6}.webp`);
+  protected readonly failed = signal(false);
   protected readonly coat = computed(() => COATS[Math.abs(this.avatar().coat) % COATS.length]!);
 }

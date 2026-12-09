@@ -427,6 +427,7 @@ export type GitAction =
   | { kind: 'push'; remote?: string }
   | { kind: 'publish'; prefix: string; remote: string; branch: string; remoteBranch: string }
   | { kind: 'ignore'; dirs: string[] }
+  | { kind: 'checkout'; branch: string; remote?: boolean }
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
@@ -477,6 +478,14 @@ export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'br
     case 'ignore':
       // Lo hace ignoreDirs (escribe .gitignore); no hay orden de git.
       return [];
+    case 'checkout': {
+      const b = safeRepoPath(action.branch);
+      if (!/^[\w./-]+$/.test(b) || b.startsWith('-')) throw new GitViewError('Rama inválida.');
+      if (!action.remote) return [['switch', b]];
+      // Rama remota: se crea la local que la sigue (api/main → main si no existe, si no api-main).
+      const local = b.split('/').slice(1).join('/');
+      return [['switch', '--track', '-c', local, b]];
+    }
     case 'remote': {
       const url = action.url.trim();
       if (!/^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?|git@github\.com:[\w.-]+\/[\w.-]+?(\.git)?)$/.test(url)) {

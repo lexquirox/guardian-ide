@@ -18,6 +18,7 @@ import { ProposalCard } from './proposal-card';
 import { Conversations } from '../core/conversations';
 import { TaskAlreadyDone, TaskRunner } from '../core/task-runner';
 import { AgentAvatar } from './agent-avatar';
+import { AgentDock } from './agent-dock';
 import { AgentPick, withAgent } from './agent-pick';
 import { RouterLink } from '@angular/router';
 
@@ -70,10 +71,11 @@ const ROUTE_LABEL: Record<string, string> = {
  */
 @Component({
   selector: 'app-chat-bubble',
-  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus, RouterLink, AgentAvatar, AgentPick],
+  imports: [AttentionAlerts, Icon, DatePipe, NgTemplateOutlet, ProposalCard, Mascot, Markdown, PipelineStatus, RouterLink, AgentAvatar, AgentPick, AgentDock],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class.is-page]': 'page()' },
   template: `
+    @if (!page() && client.isDesktop) { <app-agent-dock [chatOpen]="open()" [chatWide]="wide()" /> }
     @if (!open() && !page()) {
       <button type="button" class="fab" [class.fab--alert]="attention.count()" (click)="fabMascot.bark(); openSoon()" [attr.aria-label]="attention.count() ? 'Abrir el chat: ' + attention.count() + ' cosa(s) para revisar' : 'Abrir el chat con la IA'" title="Chat con la IA (⌘J)">
         <app-mascot #fabMascot [size]="56" [mood]="mood.mood()" [attention]="mood.needsYou()" />

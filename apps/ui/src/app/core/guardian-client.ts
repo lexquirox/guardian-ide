@@ -23,6 +23,8 @@ import type {
   GitActionDto,
   GitActionResultDto,
   ProjectScriptDto,
+  GitGraphDto,
+  GitPullRequestsDto,
   ProjectScriptRunDto,
   GitCommitDetailDto,
   GitCommitDto,
@@ -125,6 +127,8 @@ interface DesktopBridge {
   gitFileAt(hash: string, path: string): Promise<string>;
   gitAction(action: GitActionDto): Promise<GitActionResultDto>;
   scriptsList(): Promise<ProjectScriptDto[]>;
+  gitGraph(limit: number): Promise<GitGraphDto>;
+  gitPrs(): Promise<GitPullRequestsDto>;
   scriptsRun(id: string): Promise<ProjectScriptRunDto>;
   runScripts(app?: string): Promise<RunScriptDto[]>;
   runStart(name: string, port?: number, app?: string): Promise<RunStatusDto>;
@@ -826,6 +830,8 @@ export class GuardianClient implements GuardianApi {
       fileAt: (hash: string, path: string) => g.gitFileAt(hash, path),
       action: (action: GitActionDto) => g.gitAction(action),
       scripts: () => g.scriptsList(),
+      graph: (limit = 300) => g.gitGraph(limit),
+      prs: () => g.gitPrs(),
       runScript: (id: string) => g.scriptsRun(id),
     };
   }

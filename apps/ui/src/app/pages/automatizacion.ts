@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import type { AutomationListDto, ChainActionDto, ChainDto, ChainStepStatusDto, FollowUpCheckDto } from '@guardian/contracts';
@@ -100,7 +100,7 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
     }
 
     <ng-template #chainTpl let-c>
-      <article class="card chain" [class]="'card chain chain--' + c.status + (c.queue?.state === 'en-fila' ? ' chain--queued' : '')">
+      <article [attr.id]="'cadena-' + c.id" [class.is-target]="id() === c.id" class="card chain" [class]="'card chain chain--' + c.status + (c.queue?.state === 'en-fila' ? ' chain--queued' : '')">
         <header class="chain__head">
           <span class="chain__icon"><app-icon name="bolt" [size]="18" /></span>
           <div class="chain__title">
@@ -211,6 +211,7 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
     </ng-template>
   `,
   styles: `
+    .chain.is-target { outline: 2px solid var(--color-primary); outline-offset: 2px; }
     :host { display: grid; gap: var(--space-4); max-width: 1000px; margin: 0 auto; }
     .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
     h1 { margin: 0; font-size: var(--font-xl); }
@@ -313,7 +314,14 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
 })
 export class Automatizacion {
   private readonly client = inject(GuardianClient);
+  /** ?id=… : la cadena que se quiere ver (desde la ventana de un agente). */
+  readonly id = input('');
   protected readonly data = signal<AutomationListDto | undefined>(undefined);
+  private readonly scrollTo = effect(() => {
+    const id = this.id();
+    if (!id || !this.data()) return;
+    queueMicrotask(() => document.getElementById(`cadena-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  });
   /** En el orden de la fila: activas y en pausa por prioridad; luego terminadas y canceladas. */
   protected readonly chains = computed(() => {
     const order = { active: 0, paused: 1, done: 2, cancelled: 3 } as const;

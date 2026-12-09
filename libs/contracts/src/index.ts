@@ -1480,6 +1480,8 @@ export interface ChatSessionDto {
   createdAt: string;
   updatedAt: string;
   providerSession?: string;
+  /** Conversación aparte con este agente. */
+  agent?: string;
   messages: ChatMessageDto[];
 }
 /** «Aplicar con Guardian» de un bloque del chat, tal cual (sin volver a llamar a la IA). */
@@ -1491,6 +1493,8 @@ export type ChatApplyResultDto =
 
 export interface ChatSendDto {
   sessionId?: string;
+  /** Crear una conversación aparte con este agente. */
+  agentId?: string;
   text: string;
   images?: { name: string; mediaType: string; base64: string }[];
   context?: ChatContextDto;
@@ -1600,11 +1604,72 @@ export type GitActionDto =
   | { kind: 'push'; remote?: string }
   | { kind: 'publish'; prefix: string; remote: string; branch: string; remoteBranch: string }
   | { kind: 'ignore'; dirs: string[] }
+  | { kind: 'checkout'; branch: string; remote?: boolean }
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
   | { kind: 'init' }
   | { kind: 'untrack-guardian' };
+/** Gráfico de commits (estilo GitKraken): carriles ya calculados. */
+export interface GitGraphSegmentDto {
+  from: number;
+  to: number;
+  color: number;
+}
+export interface GitGraphRowDto {
+  hash: string;
+  short: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  refs: { name: string; kind: 'head' | 'local' | 'remote' | 'tag' }[];
+  guardian: boolean;
+  lane: number;
+  color: number;
+  top: GitGraphSegmentDto[];
+  bottom: GitGraphSegmentDto[];
+  width: number;
+}
+export interface GitBranchDto {
+  name: string;
+  kind: 'local' | 'remote';
+  remote?: string;
+  hash: string;
+  current?: boolean;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  date?: string;
+}
+export interface GitGraphDto {
+  rows: GitGraphRowDto[];
+  branches: GitBranchDto[];
+  /** ¿Hay más commits que los mostrados? */
+  more: boolean;
+}
+export interface GitPullRequestDto {
+  provider: 'github' | 'gitea';
+  remote: string;
+  number: number;
+  title: string;
+  author: string;
+  head: string;
+  base: string;
+  headSha?: string;
+  url: string;
+  draft: boolean;
+  updatedAt?: string;
+  review: 'aprobada' | 'cambios' | 'pendiente';
+  checks: 'bien' | 'mal' | 'en-curso' | 'ninguna';
+  mergeable?: boolean;
+}
+export interface GitPullRequestsDto {
+  prs: GitPullRequestDto[];
+  errors: { remote: string; message: string }[];
+}
+
 /** Script de build o despliegue que el proyecto ya tiene (package.json, deploy/*.sh…). */
 export interface ProjectScriptDto {
   id: string;
@@ -2205,6 +2270,17 @@ export interface AgentStatusDto extends AgentDto {
   budgetUsd?: number;
   lastReview?: { at: string; findings: number };
   auto?: AgentAutoDto;
+  /** Qué tiene entre manos: propuestas esperando, automatizaciones y su conversación aparte. */
+  activity?: AgentActivityDto;
+}
+
+export interface AgentActivityDto {
+  pending: { taskId: string; title: string; createdAt: string }[];
+  chains: { id: string; title: string; status: string; done: number; total: number; current?: string }[];
+  /** Conversación aparte con este agente (si ya hablaste con él). */
+  direct?: string;
+  /** Conversación del equipo donde avisa lo que hace. */
+  team?: string;
 }
 
 export interface AgentTemplateDto {

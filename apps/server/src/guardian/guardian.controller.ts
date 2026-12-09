@@ -33,6 +33,7 @@ const ChatApplyBody = z.object({ chatId: z.string().uuid(), at: z.string().min(1
 const ChatBody = z
   .object({
     sessionId: z.string().uuid().optional(),
+    agentId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/).optional(),
     text: z.string().max(20_000).default(''),
     images: z
       .array(z.object({ name: z.string().max(200), mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), base64: z.string().max(7_000_000) }).strict())

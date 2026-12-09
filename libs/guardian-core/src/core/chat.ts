@@ -16,6 +16,7 @@ import { architectureContext, architecturePromptBlock, implicitArchitecturePromp
 import { projectSnapshot, snapshotBlock, snapshotHash } from './snapshot.js';
 import { findFiles, referencedFiles, resolveProjectPath, searchProject } from './workspace.js';
 import { auditFile } from './config.js';
+import { agentPromptBlock, agentScope, getAgent } from './agents.js';
 import { matchesAny, normalizePath } from './paths.js';
 import type { ChatMessage, ImageAttachment, LlmProvider } from './pipeline.js';
 import { recordUsage, type LlmCallUsage } from './usage.js';
@@ -105,7 +106,26 @@ export interface ChatSession {
   providerSession?: string;
   /** Huella de la radiografía del proyecto enviada por última vez en esta sesión. */
   snapshotHash?: string;
+  /** Conversación directa con un agente (responde con su rol y su alcance). */
+  agent?: string;
   messages: StoredChatMessage[];
+}
+
+/** La conversación directa más reciente con un agente, si existe. */
+export function agentDirectChat(project: GuardianProject, agentId: string): string | undefined {
+  const dir = chatDir(project.root);
+  if (!existsSync(dir)) return undefined;
+  let best: ChatSession | undefined;
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const s = JSON.parse(readFileSync(join(dir, f), 'utf8')) as ChatSession;
+      if (s.agent === agentId && (!best || s.updatedAt > best.updatedAt)) best = s;
+    } catch {
+      /* archivo dañado */
+    }
+  }
+  return best?.id;
 }
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -260,6 +280,8 @@ function contextBlock(project: GuardianProject, ctx: ChatContext | undefined, qu
 
 export interface SendChatInput {
   sessionId?: string;
+  /** Conversación aparte con este agente (solo al crearla). */
+  agentId?: string;
   text: string;
   images?: ChatImageInput[];
   context?: ChatContext;
@@ -322,6 +344,19 @@ export async function sendChat(project: GuardianProject, provider: LlmProvider, 
   const session: ChatSession = input.sessionId
     ? getChat(project, input.sessionId)
     : { id: randomUUID(), title: (raw || 'Imagen').slice(0, 70), createdAt: now, updatedAt: now, messages: [] };
+  if (!input.sessionId && input.agentId) {
+    const a = getAgent(project.root, input.agentId);
+    session.agent = a.id;
+    session.title = `Con ${a.name}`.slice(0, 70);
+  }
+  // Conversación directa con un agente: responde desde su rol y dentro de su alcance.
+  const talkingTo = session.agent ? (() => {
+    try {
+      return getAgent(project.root, session.agent!);
+    } catch {
+      return undefined;
+    }
+  })() : undefined;
 
   const redacted = redactSecrets(raw);
   const ctx = contextBlock(project, input.context, raw);
@@ -356,7 +391,11 @@ export async function sendChat(project: GuardianProject, provider: LlmProvider, 
   const turnText = provider.converse && session.providerSession && factsChanged ? `<proyecto-actualizado>\n${facts}\n</proyecto-actualizado>\n\n${withFiles}` : withFiles;
   const messages: ChatMessage[] = [...history, { role: 'user', content: turnText, images: attachments }];
   const langBlock = languagePromptBlock();
-  const system = langBlock ? `${buildChatSystem(project, facts)}\n\n${langBlock}` : buildChatSystem(project, facts);
+  const agentBlock = talkingTo
+    ? `\n\n${agentPromptBlock(talkingTo, agentScope(project.root, talkingTo))}\nHablas directamente con la persona como ${talkingTo.name}: responde desde tu rol. Si te pide un cambio, prepara el encargo para Guardian dentro de tu alcance.`
+    : '';
+  const base = `${buildChatSystem(project, facts)}${agentBlock}`;
+  const system = langBlock ? `${base}\n\n${langBlock}` : base;
 
   // Consumo: cada llamada del chat (y su corrección, si la hubo) queda en la auditoría.
   const onUsage = (u: LlmCallUsage) => {
@@ -402,7 +441,13 @@ export async function sendChat(project: GuardianProject, provider: LlmProvider, 
     review = { ...second, corrected: true };
   }
 
-  const reply: StoredChatMessage = { role: 'assistant', content: redactSecrets(text).text, at: new Date().toISOString(), review };
+  const reply: StoredChatMessage = {
+    role: 'assistant',
+    content: redactSecrets(text).text,
+    at: new Date().toISOString(),
+    review,
+    ...(talkingTo ? { agent: { id: talkingTo.id, name: talkingTo.name, avatar: talkingTo.avatar } } : {}),
+  };
   session.messages.push(
     { role: 'user', content: userText, at: now, images: storedImages.length ? storedImages : undefined, context: ctx.used },
     reply,

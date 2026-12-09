@@ -6,6 +6,7 @@ import { TerminalSession } from '../core/terminal-session';
 import { Router } from '@angular/router';
 import { Icon } from '../shared/icon';
 import { FileIcon } from '../shared/file-icon';
+import { GitGraph } from '../shared/git-graph';
 
 type Tab = 'cambios' | 'historial';
 type View = 'unificado' | 'lado';
@@ -39,7 +40,7 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
  */
 @Component({
   selector: 'app-git',
-  imports: [Icon, FileIcon, DatePipe],
+  imports: [Icon, FileIcon, DatePipe, GitGraph],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (!client.isDesktop) {
@@ -75,6 +76,10 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
           }
           <span class="spacer"></span>
           @if (st()?.repo) {
+            <div class="seg" role="group" aria-label="Vista de Git">
+              <button type="button" [class.is-on]="mode() === 'grafico'" (click)="mode.set('grafico')" title="Ramas, gráfico de commits y pull requests">Gráfico</button>
+              <button type="button" [class.is-on]="mode() === 'lista'" (click)="mode.set('lista')" title="Cambios para el commit e historial con diff">Cambios @if (files().length) { <span class="count">{{ files().length }}</span> }</button>
+            </div>
             <button type="button" class="tool" [disabled]="busy()" (click)="act({ kind: 'fetch' })" title="Buscar cambios en el remoto (git fetch)"><app-icon name="refresh" [size]="14" /> Buscar</button>
             <button type="button" class="tool" [disabled]="busy() || !st()?.remotes?.length" (click)="act({ kind: 'pull' })" title="Traer cambios (git pull --ff-only)">↓ Traer</button>
             @if (pushChoices().length) {
@@ -131,6 +136,11 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
             </form>
           }
 
+          @if (mode() === 'grafico') {
+            <div class="graphwrap">
+              <app-git-graph [status]="st()" [busy]="busy()" (act)="act($event)" (openChanges)="mode.set('lista'); tab.set('cambios')" (openHistory)="openCommit($event)" />
+            </div>
+          } @else {
           <div class="body">
             <aside class="side">
               <div class="tabs" role="tablist">
@@ -321,6 +331,7 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
               }
             </section>
           </div>
+          }
         } @else {
           <p class="muted pad">{{ loadError() || 'Cargando git…' }}</p>
         }
@@ -370,6 +381,7 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
     .connect .input { flex: 1 1 20rem; }
     .input { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); }
     textarea.input { resize: vertical; min-height: 64px; width: 100%; box-sizing: border-box; }
+    .graphwrap { flex: 1; min-height: 0; padding: var(--space-2); }
     .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 340px) 1fr; }
     .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--color-border); background: var(--color-surface-alt); }
     .tabs { display: flex; gap: var(--space-1); padding: var(--space-2); border-bottom: 1px solid var(--color-border); }
@@ -447,6 +459,8 @@ export class Git {
   protected readonly loadError = signal('');
   protected readonly tab = signal<Tab>('cambios');
   protected readonly view = signal<View>(readView());
+  /** grafico: estilo GitKraken (ramas, gráfico, pull requests) · lista: cambios e historial. */
+  protected readonly mode = signal<'grafico' | 'lista'>(readMode());
   protected readonly busy = signal(false);
   protected readonly notice = signal<{ ok: boolean; text: string; login?: boolean } | undefined>(undefined);
   protected readonly remoteUrl = signal('');
@@ -587,6 +601,13 @@ export class Git {
     });
     effect(() => {
       try {
+        localStorage.setItem('guardian.git.mode', this.mode());
+      } catch {
+        /* sin almacenamiento */
+      }
+    });
+    effect(() => {
+      try {
         localStorage.setItem('guardian.git.view', this.view());
       } catch {
         /* sin almacenamiento */
@@ -692,6 +713,15 @@ export class Git {
     }
   }
 
+  /** Desde el gráfico: abre el commit en Historial con su diff. */
+  protected async openCommit(hash: string): Promise<void> {
+    this.mode.set('lista');
+    this.tab.set('historial');
+    if (!this.commits().length) await this.loadLog(true);
+    const c = this.commits().find((x) => x.hash === hash) ?? ({ hash } as GitCommitDto);
+    void this.selectCommit(c);
+  }
+
   protected openHistory(): void {
     this.tab.set('historial');
     this.clearDiff();
@@ -779,6 +809,7 @@ export class Git {
         'untrack-guardian': 'La carpeta .guardian ya no está en git (sigue en tu disco y quedó en .gitignore).',
         publish: 'Carpeta publicada en su repositorio.',
         ignore: 'Listo: git ya no ve esas carpetas.',
+        checkout: 'Cambiaste de rama.',
       };
       this.notice.set(r.ok ? { ok: true, text: [done[action.kind], r.output].filter(Boolean).join('\n').slice(0, 800) } : r.output === 'Permiso denegado.' ? undefined : { ok: false, text: r.output, login });
       if (r.ok && action.kind === 'commit') {
@@ -851,6 +882,14 @@ export class Git {
   protected dock(): void {
     if (this.detached()) window.close();
     else this.channel?.postMessage('acoplar');
+  }
+}
+
+function readMode(): 'grafico' | 'lista' {
+  try {
+    return localStorage.getItem('guardian.git.mode') === 'lista' ? 'lista' : 'grafico';
+  } catch {
+    return 'grafico';
   }
 }
 

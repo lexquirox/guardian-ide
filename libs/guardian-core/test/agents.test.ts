@@ -306,3 +306,23 @@ test('equipo: la propuesta de un agente aparece firmada en la conversación del 
   announceAgentProposals(p);
   assert.equal(getChat(p, chatId).messages.at(-1)!.task?.status, 'rechazada');
 });
+
+test('agente: conversación aparte con su rol y actividad (propuestas y automatizaciones) sin IA', async () => {
+  const { sendChat, agentDirectChat, agentActivity, createChain, withAgentMarker } = await import('../src/core/index.js');
+  const p = project();
+  saveAgent(p.root, { name: 'Full', role: 'fullstack', mode: 'propone', sides: [], paths: ['src/**'] });
+  setAssigned(p.root, 'full', true);
+  let system = '';
+  const provider: LlmProvider = { complete: async (req) => ((system = req.system ?? ''), 'Hola, soy Full.') };
+  const r = await sendChat(p, provider, { text: '¿qué harías?', agentId: 'full' });
+  assert.equal(r.session.agent, 'full');
+  assert.match(r.session.title, /Con Full/);
+  assert.match(system, /Agente de Guardian: Full/);
+  assert.equal(r.reply.agent?.id, 'full', 'la respuesta va firmada por el agente');
+  assert.equal(agentDirectChat(p, 'full'), r.session.id);
+  createChain(p, { title: 'Pasos', steps: [{ title: 'Uno', task: withAgentMarker('Haz uno', 'full') }] });
+  const act = agentActivity(p)['full']!;
+  assert.equal(act.chains.length, 1);
+  assert.equal(act.chains[0]!.total, 1);
+  assert.equal(act.direct, r.session.id);
+});

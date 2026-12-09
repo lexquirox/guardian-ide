@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('guardian', {
   gitFileAt: (hash: string, path: string) => ipcRenderer.invoke('git:fileAt', hash, path),
   gitAction: (action: unknown) => ipcRenderer.invoke('git:action', action),
   scriptsList: () => ipcRenderer.invoke('scripts:list'),
+  gitGraph: (limit: number) => ipcRenderer.invoke('git:graph', limit),
+  gitPrs: () => ipcRenderer.invoke('git:prs'),
   scriptsRun: (id: string) => ipcRenderer.invoke('scripts:run', id),
   runScripts: (app?: string) => ipcRenderer.invoke('run:scripts', app),
   runStart: (name: string, port?: number, app?: string) => ipcRenderer.invoke('run:start', name, port, app),

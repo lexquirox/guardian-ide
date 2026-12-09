@@ -153,6 +153,7 @@ import {
   AgentError,
   runAgentReview,
   teamChatId,
+  agentActivity,
   startAgentAutopilot,
   addChatAgentNotice,
   agentDraftPrompt,
@@ -405,18 +406,29 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
     }
   }
 
+  /** Añade a cada agente lo que tiene entre manos (propuestas, automatizaciones, conversación). */
+  private withActivity<T extends { agents: { id: string }[] }>(o: T): T {
+    let act: ReturnType<typeof agentActivity> = {};
+    try {
+      act = agentActivity(this.project);
+    } catch {
+      /* la actividad es informativa */
+    }
+    return { ...o, agents: o.agents.map((a) => ({ ...a, activity: act[a.id] ?? { pending: [], chains: [] } })) };
+  }
+
   async agentsOverview() {
-    return agentsOverview(this.project);
+    return this.withActivity(agentsOverview(this.project));
   }
 
   async agentSave(input: { agent: Partial<AgentDto> & { role: string }; global?: boolean; previousId?: string }) {
     this.agentOp(() => saveAgent(this.project.root, input?.agent, { global: !!input?.global, previousId: input?.previousId }));
-    return agentsOverview(this.project);
+    return this.withActivity(agentsOverview(this.project));
   }
 
   async agentRemove(input: { id: string; global?: boolean }) {
     this.agentOp(() => removeAgent(this.project.root, String(input?.id), { global: !!input?.global }));
-    return agentsOverview(this.project);
+    return this.withActivity(agentsOverview(this.project));
   }
 
   /** Asignar un agente a todo el proyecto: queda en .guardian/agents y se anuncia en la conversación. */
@@ -436,7 +448,7 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
     }
     // Asignado en automático: empieza a trabajar ya (sin esperar la siguiente vuelta).
     if (input?.assigned && agent.autonomy !== 'manual') this.agentPilot?.kick([agent.id]);
-    return agentsOverview(this.project);
+    return this.withActivity(agentsOverview(this.project));
   }
 
   /** Sugerencias por tarea ya resueltas por la IA (no se repite la llamada para la misma tarea). */

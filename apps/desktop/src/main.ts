@@ -28,7 +28,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -738,6 +738,7 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   else if (kind === 'remote') act = { kind, url: String(a['url'] ?? '') };
   else if (kind === 'push') act = { kind, remote };
   else if (kind === 'publish') act = { kind, prefix: String(a['prefix'] ?? ''), remote: String(a['remote'] ?? ''), branch: String(a['branch'] ?? ''), remoteBranch: String(a['remoteBranch'] ?? 'main') };
+  else if (kind === 'checkout') act = { kind, branch: String(a['branch'] ?? ''), remote: a['remote'] === true };
   else if (kind === 'ignore') act = { kind, dirs: Array.isArray(a['dirs']) ? (a['dirs'] as unknown[]).map(String).slice(0, 50) : [] };
   else if (kind === 'pull' || kind === 'fetch' || kind === 'init' || kind === 'untrack-guardian') act = { kind };
   else throw new Error('Acción de git no permitida.');
@@ -751,7 +752,7 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
     throw new Error((err as Error).message);
   }
   const shown = act.kind === 'ignore' ? act.dirs.map((d) => `.gitignore += /${d}/`) : cmds.map((c) => `git ${c.map((x) => (/[\s"']/.test(x) ? JSON.stringify(x) : x)).join(' ')}`);
-  const labels = { commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git', publish: 'Publicar la carpeta', ignore: 'Ignorar en git' } as const;
+  const labels = { checkout: 'Cambiar de rama', commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git', publish: 'Publicar la carpeta', ignore: 'Ignorar en git' } as const;
   const warnings: string[] = [];
   if (act.kind === 'commit') {
     const files = act.files;
@@ -762,6 +763,7 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   }
   if (act.kind === 'push' || (act.kind === 'commit' && act.push)) warnings.push('Sube tus commits al repositorio remoto: quedarán visibles para quien tenga acceso a él.');
   if (act.kind === 'publish') warnings.push(`Saca la historia de «${act.prefix}» a la rama ${act.branch} y la sube a ${act.remote}/${act.remoteBranch}. No fuerza nada: si el remoto divergió, se detiene. La primera vez puede tardar unos minutos.`);
+  if (act.kind === 'checkout') warnings.push('Cambia la rama en la que trabajas. Si tienes cambios sin commit que chocan con esa rama, git no cambia y te lo dice.');
   if (act.kind === 'untrack-guardian') warnings.push('Añade .guardian a .gitignore. Los archivos se quedan en tu disco; solo dejan de estar en git (en el historial anterior siguen).');
   const granted = await askPermission(e, {
     message: `¿${labels[act.kind]}?`,
@@ -788,6 +790,22 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
     return { ok: false, output: [...output, (err as Error).message].filter(Boolean).join('\n'), status: await fullStatus(top, root, prefix) };
   }
   return { ok: true, output: output.filter(Boolean).join('\n'), status: await fullStatus(top, root, prefix) };
+});
+
+// ── Gráfico y pull requests (solo lectura) ───────────────────────────────
+ipcMain.handle('git:graph', async (e, limit: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const { top } = await gitRoot();
+  const n = Math.min(Math.max(Number(limit) || 300, 50), 3000);
+  const [rows, branches] = await Promise.all([gitGraph(top, n + 1), gitBranches(top)]);
+  return { rows: rows.slice(0, n), branches, more: rows.length > n };
+});
+
+ipcMain.handle('git:prs', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const { top } = await gitRoot();
+  const st = await gitStatusAsync(top);
+  return gitPullRequests(top, st.remotes);
 });
 
 // ── Scripts del proyecto (build y despliegue que ya existen) ─────────────

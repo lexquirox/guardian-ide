@@ -63,19 +63,23 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
   </tr>
   <tr>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-produccion-dark.webp" /><img src="docs/img/app-produccion.webp" alt="Pase a producción con evidencia" /></picture><br /><sub><b>Producción:</b> solo se publica con todo en verde.</sub></td>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-rendimiento-dark.webp" /><img src="docs/img/app-rendimiento.webp" alt="Rendimiento medido con benchmarks válidos" /></picture><br /><sub><b>Rendimiento:</b> benchmarks con reglas de validez.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-rendimiento-dark.webp" /><img src="docs/img/app-rendimiento.webp" alt="Rendimiento: cada escenario probado antes de medir y una medición confiable con p50, p95, p99 y req/s" /></picture><br /><sub><b>Rendimiento:</b> cada escenario se prueba antes de medir.</sub></td>
   </tr>
   <tr>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-modos-dark.webp" /><img src="docs/img/app-modos.webp" alt="Bienvenida: tus proyectos por etapa y tres formas de empezar: Auditoría, Crear app y Desarrollar" /></picture><br /><sub><b>Modos de trabajo:</b> crear, desarrollar o auditar, cada uno con su menú.</sub></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-pentest-dark.webp" /><img src="docs/img/app-pentest.webp" alt="Pen testing: pruebas seguras contra tu propia app y plan de ataque con IA" /></picture><br /><sub><b>Pen testing:</b> ataca tu propia app antes que otros.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-agentes-dark.webp" /><img src="docs/img/app-agentes.webp" alt="Agentes por rol: tus agentes con su alcance, su tope diario y las plantillas de rol por etapa" /></picture><br /><sub><b>Agentes:</b> un equipo por rol, cada uno dentro de su alcance.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-agentes-dark.webp" /><img src="docs/img/app-agentes.webp" alt="Agentes por rol con su retrato de chihuahua, en automático, y la ventana de un agente con su propuesta firmada en la conversación del equipo" /></picture><br /><sub><b>Agentes:</b> un equipo por rol que trabaja en automático, cada uno con su ventana.</sub></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-conversacion-dark.webp" /><img src="docs/img/app-conversacion.webp" alt="Conversación y tareas: preguntas, encargos y propuestas en un solo lugar" /></picture><br /><sub><b>Conversación:</b> tareas y propuestas en el mismo hilo.</sub></td>
   </tr>
   <tr>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-automatizacion-dark.webp" /><img src="docs/img/app-automatizacion.webp" alt="Automatización: cadenas de pasos que esperan tu aprobación en cada uno" /></picture><br /><sub><b>Automatización:</b> cadenas que avanzan solas y esperan tu aprobación.</sub></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-diseno-dark.webp" /><img src="docs/img/app-diseno.webp" alt="Diseño: tokens, tema y pantallas del proyecto" /></picture><br /><sub><b>Diseño:</b> tokens y tema aplicados a cada cambio.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-git-dark.webp" /><img src="docs/img/app-git.webp" alt="Git estilo GitKraken: ramas locales y remotas, pull requests, propuestas que esperan aprobación y el gráfico de commits" /></picture><br /><sub><b>Git:</b> ramas, commits y pull requests en un solo gráfico.</sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-despliegue-dark.webp" /><img src="docs/img/app-despliegue.webp" alt="Despliegue: verificación completa del destino con cada comprobación y qué hacer si algo falla" /></picture><br /><sub><b>Despliegue:</b> verificar, ensayar y desplegar, paso a paso.</sub></td>
   </tr>
 </table>
 
@@ -431,7 +435,7 @@ Pruebas que lo verifican: `libs/guardian-core/test/reglas-proceso.test.ts`.
 
 ## Agentes por rol: el equipo del proyecto
 
-En **Skills → Agentes** armas el equipo: 18 plantillas por etapa (definición y diseño, construcción, calidad y seguridad, operación, datos y crecimiento), o un agente propio creado con IA. Viven en el proyecto (`.guardian/agents/`) o globales (`~/.guardian/agents`), y cada uno tiene su perrito.
+En **Skills → Agentes** armas el equipo: 18 plantillas por etapa (definición y diseño, construcción, calidad y seguridad, operación, datos y crecimiento), o un agente propio creado con IA. Viven en el proyecto (`.guardian/agents/`) o globales (`~/.guardian/agents`), y cada uno tiene su retrato de chihuahua (con el estilo de la mascota de Guardian) y una insignia de su rol.
 
 - **Alcance impuesto.** Cada agente declara qué partes toca (lados de la arquitectura y rutas). Guardian rechaza la propuesta que se salga (`agente:fuera-de-alcance`) y la revisa con los mismos controles de siempre.
 - **Modos.** *Propone cambios* (pasa por la IA, Guardian y tu aprobación), *Revisa* (solo lectura, deja hallazgos) o *Informa*. Un agente que revisa **entrega** sus hallazgos al que corrige (por ejemplo QA → Full-Stack).
@@ -447,7 +451,32 @@ En **Skills → Agentes** armas el equipo: 18 plantillas por etapa (definición 
 
 **Una sola conversación del equipo.** Todos los agentes asignados hablan en «Equipo del proyecto», firmados con su nombre y su perrito: quién encontró qué, a quién se lo pasó y cada propuesta lista con su tarjeta (**Revisar propuesta**), que cambia a *Aplicada* o *Rechazada* cuando decides. La bandeja de propuestas del chat se agrupa por agente, y la franja **Equipo** muestra quién está en automático. También se ve desde el teléfono.
 
+**Burbujas y ventana por agente.** Junto a Guardian (abajo a la derecha) aparece una burbuja por agente asignado: el anillo dice si está trabajando, al día o esperando, el número cuenta sus propuestas y el rayo indica que lleva una automatización. Al tocarla se abre su ventana con cuatro pestañas: **Conversación** (un chat aparte con ese agente, que responde desde su rol y su alcance sin mezclarse con el del equipo), **Equipo** (lo que avisó en la conversación del equipo), **Propuestas** y **Automatización**. Todo sale de los mismos datos, así que computadora y teléfono ven lo mismo.
+
 Pruebas: `libs/guardian-core/test/agents.test.ts`.
+
+## Git estilo GitKraken
+
+La sección **Git** tiene dos vistas:
+
+- **Gráfico.** Cada rama en su carril, merges, etiquetas y lo que está en local o en el remoto. Arriba, en ámbar, las propuestas de la IA que esperan tu aprobación, y debajo el «// WIP» de lo aplicado sin commit. A la izquierda: ramas locales, remotas, **pull requests** (GitHub con `gh`, Gitea con su API y las credenciales de git) con su revisión, comprobaciones (CI) y si se pueden fusionar. Doble clic en una rama para cambiar a ella. El panel derecho explica el camino de un cambio a main: propuesta, commit, subida, pull request y fusión.
+- **Cambios.** Como en WebStorm: eliges qué archivos van en el commit, ves cada cambio línea por línea y Guardian revisa el diff antes de subirlo. Los archivos de Guardian y los generados se muestran aparte, con **Ignorar** para agregarlos al `.gitignore`.
+
+En monorepos, Git trabaja por proyecto (la carpeta abierta), los commits grandes usan `--pathspec-from-file` y una carpeta se puede **publicar** en su propio repositorio (`git subtree split`). Si hay varios remotos y la rama no tiene upstream, **Subir** te pregunta a cuál.
+
+Pruebas: `libs/guardian-core/test/git-graph.test.ts`.
+
+## Despliegue desde la app
+
+En **Despliegue** (modo Auditoría) eliges un destino: servidor propio por SSH, agente en el servidor, servidor nuevo en la nube (DigitalOcean o AWS) o hosting por SFTP/FTPS. Con cada destino:
+
+1. **Verificar todo**: 11 comprobaciones de punta a punta sin cambiar nada (datos y credenciales, proyecto, conexión, servidor preparado, permiso de escritura, nginx, variables de la API, salud de la API, DNS, HTTPS y sitio). Cada aviso dice **qué hacer**.
+2. **Ensayar (sin subir)**: compila y arma el paquete exactamente como al desplegar, y muestra qué se subiría.
+3. **Desplegar**: sube y activa; si la API no responde, vuelve sola a la versión anterior. **Revertir** está siempre a mano.
+
+**Configuración que se usa de verdad** muestra cómo se conecta Guardian (alias de `~/.ssh/config`, llave, ProxyJump), las carpetas del servidor y los archivos que genera (sitio de nginx, `ecosystem.config.cjs`). Las llaves y tokens van al llavero del sistema, nunca a archivos `.env`. **Build y despliegue en un clic** corre los scripts que tu proyecto ya tiene (`build`, `deploy`…) con tu permiso y muestra la salida.
+
+Pruebas: `libs/guardian-core/test/deploy.test.ts`, `libs/guardian-core/test/project-scripts.test.ts`.
 
 ## Menú móvil
 
@@ -552,6 +581,10 @@ Cada despliegue queda en la auditoría de Guardian. La base de datos se migra co
 - `guardian ssl-check ide.tudominio.com api.tudominio.com`: protocolo, rechazo de TLS 1.0/1.1, validez y vencimiento del certificado, HSTS. Se ejecuta en cada deploy.
 
 ## Rendimiento y estrés
+
+En la app, **Rendimiento** crea `.guardian/benchmark.yaml` con escenarios sacados de tus endpoints. Antes de cargar, **prueba cada escenario** con una petición: los que responden con error (401, 404…) no se miden, porque solo dirían lo rápido que el servidor dice «no». Luego mide con calentamiento y tres corridas; la medición solo vale si las corridas se repiten (variación ≤ 10 %) y menos de la mitad de las respuestas son errores. Muestra p50, p95, p99, req/s y errores por escenario, y compara con la línea base. Para rutas protegidas guardas una **sesión de prueba** en el llavero (`GUARDIAN_BENCH_AUTH`); en local se simula la red (WiFi, 4G, 3G) y contra un servidor remoto se usa la red real.
+
+Desde la terminal:
 
 ```bash
 npm run perf:api       # carga con usuarios simultáneos (config/performance.yaml)
