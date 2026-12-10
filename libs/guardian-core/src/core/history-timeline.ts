@@ -2,7 +2,7 @@ import type { AuditEntry } from './audit.js';
 import type { Proposal } from './proposal.js';
 import type { BusinessRule, SecurityControl, Violation } from './types.js';
 import { buildStrategicReport, type StrategicReport, type TaskHistory } from './history.js';
-import { addToSummary, emptySummary, type UsageRecord, type UsageSummary } from './usage.js';
+import { addToSummary, emptySummary, perCallItems, type UsageRecord, type UsageSummary } from './usage.js';
 
 /**
  * Historial legible: por cada tarea separa QUIÉN hizo cada cosa
@@ -109,6 +109,8 @@ export function buildHistoryTimeline(entries: AuditEntry[], rules: BusinessRule[
   const get = (e: AuditEntry): HistoryTask | undefined => tasks.get(e.taskId);
   const lastUsage = new Map<string, UsageRecord>();
 
+  // Costo por llamada (los registros viejos de Claude Code reanudado traían el acumulado de la sesión).
+  const perCall = new Map(perCallItems(entries).map((u) => [u.hash, u]));
   for (const e of entries) {
     const d = (e.data ?? {}) as D;
     switch (e.type) {
@@ -165,7 +167,7 @@ export function buildHistoryTimeline(entries: AuditEntry[], rules: BusinessRule[
       case 'model.usage': {
         const h = get(e);
         if (!h) break;
-        const u = e.data as UsageRecord;
+        const u: UsageRecord = perCall.get(e.hash) ?? (e.data as UsageRecord);
         h.usage = addToSummary(h.usage ?? emptySummary(), u);
         lastUsage.set(e.taskId, u);
         break;

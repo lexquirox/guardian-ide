@@ -191,6 +191,12 @@ export interface GuardianDeps {
 function usageRange(r: { from?: string; to?: string }): { from?: string; to?: string } {
   const day = (v: string | undefined, end: boolean) => {
     if (!v) return undefined;
+    // Una hora exacta (p. ej. «últimas 5 horas», la ventana del límite de Claude Max).
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(v)) {
+      const t = new Date(v);
+      if (Number.isNaN(t.getTime())) throw new Error('Fecha inválida: usa AAAA-MM-DD.');
+      return t.toISOString();
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error('Fecha inválida: usa AAAA-MM-DD.');
     const d = new Date(`${v}T${end ? '23:59:59.999' : '00:00:00.000'}`);
     if (Number.isNaN(d.getTime())) throw new Error('Fecha inválida: usa AAAA-MM-DD.');

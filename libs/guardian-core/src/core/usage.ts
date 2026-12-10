@@ -23,6 +23,11 @@ export interface LlmCallUsage {
   cacheWriteTokens?: number;
   /** Costo que informa el propio proveedor (Claude Code lo da). */
   costUsd?: number;
+  /**
+   * Los números son de esta llamada sola. Claude Code, al reanudar una sesión (--resume), informa
+   * el acumulado de toda la sesión; el adaptador lo convierte a la llamada y lo marca así.
+   */
+  perCall?: boolean;
 }
 
 /** Precio en dólares por millón de tokens. */
@@ -38,7 +43,8 @@ export type UsageKind = 'tarea' | 'automatizacion' | 'directa' | 'chat' | 'exter
 export type CostSource = 'proveedor' | 'tarifa' | 'tarifa-propia' | 'sin-tarifa';
 
 /** Evento guardado en la auditoría. */
-export interface UsageRecord extends Required<Omit<LlmCallUsage, 'model' | 'costUsd'>> {
+export interface UsageRecord extends Required<Omit<LlmCallUsage, 'model' | 'costUsd' | 'perCall'>> {
+  perCall?: boolean;
   model: string;
   kind: UsageKind;
   /** Título legible: la tarea, el paso de la cadena o la conversación. */
@@ -130,6 +136,7 @@ export function recordUsage(root: string, taskId: string, u: LlmCallUsage, meta:
     outputTokens: Math.max(0, Math.round(u.outputTokens || 0)),
     cacheReadTokens: Math.max(0, Math.round(u.cacheReadTokens ?? 0)),
     cacheWriteTokens: Math.max(0, Math.round(u.cacheWriteTokens ?? 0)),
+    ...(u.perCall ? { perCall: true } : {}),
     ...priceCall(u, cfg),
   };
   new AuditLog(auditFile(root)).append('model.usage', taskId, rec);
@@ -169,6 +176,11 @@ export function addToSummary(s: UsageSummary, r: Pick<UsageRecord, 'inputTokens'
 export interface UsageItem extends UsageRecord {
   at: string;
   taskId: string;
+  /**
+   * Registro viejo de Claude Code que venía con el ACUMULADO de la sesión (reanudada): el informe
+   * muestra solo lo de esta llamada. El evento guardado no se toca (la auditoría sigue íntegra).
+   */
+  corrected?: { costUsd: number | null; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
   /** Hash del evento en la auditoría (prueba de que el monto no se cambió). */
   hash: string;
 }
@@ -208,15 +220,47 @@ const KIND_LABEL: Record<UsageKind, string> = {
   externa: 'Gateway externo',
 };
 
-function usageEntries(entries: AuditEntry[], from?: string, to?: string): UsageItem[] {
+/**
+ * Claude Code informa, al reanudar una sesión (--resume), los tokens y el costo ACUMULADOS de toda
+ * la sesión, no los de la llamada. Antes de la 0.2.29 Guardian los guardaba tal cual y los sumaba:
+ * una conversación larga contaba su costo una vez por mensaje (p. ej. US$ 84 en vez de US$ 9). Los
+ * registros nuevos ya vienen por llamada (`perCall`); a los viejos se les resta el anterior de la
+ * misma conversación o tarea cuando todos sus contadores crecieron (es el acumulado).
+ */
+export function perCallItems(entries: AuditEntry[]): UsageItem[] {
   const out: UsageItem[] = [];
+  const prev = new Map<string, UsageRecord>();
   for (const e of entries) {
     if (e.type !== 'model.usage') continue;
-    if (from && e.ts < from) continue;
-    if (to && e.ts > to) continue;
-    out.push({ ...(e.data as UsageRecord), at: e.ts, taskId: e.taskId, hash: e.hash });
+    const raw = e.data as UsageRecord;
+    const item: UsageItem = { ...raw, at: e.ts, taskId: e.taskId, hash: e.hash };
+    const resumable = raw.provider === 'claude-code' && !raw.perCall && (raw.kind === 'chat' || (raw.attempt ?? 1) > 1);
+    const p = prev.get(e.taskId);
+    if (resumable && p && p.provider === 'claude-code') {
+      const grew =
+        raw.inputTokens >= p.inputTokens && raw.outputTokens >= p.outputTokens && raw.cacheReadTokens >= p.cacheReadTokens && raw.cacheWriteTokens >= p.cacheWriteTokens && (raw.costUsd ?? 0) >= (p.costUsd ?? 0) &&
+        // El acumulado siempre suma salida; dos llamadas idénticas no son acumulado.
+        raw.outputTokens > p.outputTokens && raw.inputTokens > p.inputTokens;
+      if (grew) {
+        const d = {
+          inputTokens: raw.inputTokens - p.inputTokens,
+          outputTokens: raw.outputTokens - p.outputTokens,
+          cacheReadTokens: raw.cacheReadTokens - p.cacheReadTokens,
+          cacheWriteTokens: raw.cacheWriteTokens - p.cacheWriteTokens,
+          costUsd: raw.costUsd === null ? null : Math.round(((raw.costUsd ?? 0) - (p.costUsd ?? 0)) * 1e6) / 1e6,
+        };
+        Object.assign(item, d, { corrected: { costUsd: raw.costUsd, inputTokens: raw.inputTokens, outputTokens: raw.outputTokens, cacheReadTokens: raw.cacheReadTokens, cacheWriteTokens: raw.cacheWriteTokens } });
+      }
+    }
+    if (raw.provider === 'claude-code' && !raw.perCall) prev.set(e.taskId, raw);
+    else prev.delete(e.taskId);
+    out.push(item);
   }
   return out;
+}
+
+function usageEntries(entries: AuditEntry[], from?: string, to?: string): UsageItem[] {
+  return perCallItems(entries).filter((i) => (!from || i.at >= from) && (!to || i.at <= to));
 }
 
 function grouped(items: UsageItem[], keyOf: (i: UsageItem) => string, labelOf: (i: UsageItem) => string): UsageGroup[] {

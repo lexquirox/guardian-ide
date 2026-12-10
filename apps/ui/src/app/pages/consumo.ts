@@ -7,7 +7,7 @@ import { Icon } from '../shared/icon';
 import { ConfigLink } from '../shared/config-link';
 import { ConsumoEstrategia } from './consumo-estrategia';
 
-type Period = 'mes' | '7' | '30' | 'todo' | 'rango';
+type Period = '5h' | 'mes' | '7' | '30' | 'todo' | 'rango';
 type Tab = 'tareas' | 'tipos' | 'modelos' | 'dias' | 'llamadas';
 
 const KIND: Record<UsageKindDto, string> = {
@@ -247,6 +247,7 @@ export class Consumo {
   private readonly client = inject(GuardianClient);
 
   protected readonly periods: { id: Period; label: string }[] = [
+    { id: '5h', label: 'Últimas 5 horas' },
     { id: 'mes', label: 'Este mes' },
     { id: '7', label: 'Últimos 7 días' },
     { id: '30', label: 'Últimos 30 días' },
@@ -269,6 +270,9 @@ export class Consumo {
   private readonly range = computed<UsageRangeDto>(() => {
     const today = new Date();
     switch (this.period()) {
+      case '5h':
+        // La misma ventana que el límite de 5 horas de Claude Max (solo lo que pidió Guardian).
+        return { from: new Date(Date.now() - 5 * 3_600_000).toISOString() };
       case 'mes':
         return { from: ymd(new Date(today.getFullYear(), today.getMonth(), 1)) };
       case '7':

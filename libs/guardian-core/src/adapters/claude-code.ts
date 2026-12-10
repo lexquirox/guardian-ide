@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LlmProvider, LlmRequest } from '../core/pipeline.js';
@@ -57,6 +57,55 @@ export function cliUsage(result: CliResult): LlmCallUsage | undefined {
     cacheWriteTokens: result.usage.cache_creation_input_tokens ?? 0,
     costUsd: result.total_cost_usd,
   };
+}
+
+type Counters = Required<Pick<LlmCallUsage, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>> & { costUsd: number; at: number };
+
+/**
+ * Claude Code, al reanudar una sesión (--resume), informa los tokens y el costo ACUMULADOS de toda
+ * la sesión. Guardian guarda el último acumulado de cada sesión (en la carpeta de sesiones, junto a
+ * las de Claude Code) y devuelve solo lo de esta llamada. Sin sesión (o sesión nueva) ya es por llamada.
+ */
+export function perCallUsage(dir: string | undefined, sessionId: string | undefined, cumulative: LlmCallUsage, resumed: boolean): LlmCallUsage {
+  if (!dir || !sessionId) return { ...cumulative, perCall: true };
+  const file = join(dir, '.guardian-uso-sesiones.json');
+  let map: Record<string, Counters> = {};
+  try {
+    map = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Counters>;
+  } catch {
+    /* primera vez */
+  }
+  const now: Counters = {
+    inputTokens: cumulative.inputTokens,
+    outputTokens: cumulative.outputTokens,
+    cacheReadTokens: cumulative.cacheReadTokens ?? 0,
+    cacheWriteTokens: cumulative.cacheWriteTokens ?? 0,
+    costUsd: cumulative.costUsd ?? 0,
+    at: Date.now(),
+  };
+  const prev = resumed ? map[sessionId] : undefined;
+  let out: LlmCallUsage = cumulative;
+  if (prev && now.inputTokens >= prev.inputTokens && now.outputTokens >= prev.outputTokens && now.cacheReadTokens >= prev.cacheReadTokens && now.cacheWriteTokens >= prev.cacheWriteTokens && now.costUsd >= prev.costUsd && now.outputTokens > prev.outputTokens) {
+    out = {
+      ...cumulative,
+      inputTokens: now.inputTokens - prev.inputTokens,
+      outputTokens: now.outputTokens - prev.outputTokens,
+      cacheReadTokens: now.cacheReadTokens - prev.cacheReadTokens,
+      cacheWriteTokens: now.cacheWriteTokens - prev.cacheWriteTokens,
+      ...(cumulative.costUsd !== undefined ? { costUsd: Math.round((now.costUsd - prev.costUsd) * 1e6) / 1e6 } : {}),
+    };
+  }
+  map[sessionId] = now;
+  // Solo las 300 sesiones más recientes.
+  const kept = Object.fromEntries(Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, 300));
+  try {
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(kept), { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch {
+    /* si no se puede guardar, la próxima llamada se registra como acumulado y el informe la corrige */
+  }
+  return { ...out, perCall: true };
 }
 
 /** Progreso de la respuesta mientras la IA trabaja. */
@@ -269,7 +318,7 @@ export class ClaudeCodeProvider implements LlmProvider {
     if (r.timedOut || !result || r.code !== 0 || result.is_error || (result.subtype && result.subtype !== 'success')) throw failure(r, timeoutMs, result);
     if (keep && result.session_id) req.session?.onId?.(result.session_id);
     const used = cliUsage(result);
-    if (used) req.onUsage?.({ ...used, model: used.model ?? model });
+    if (used) req.onUsage?.({ ...perCallUsage(cwd, keep ? result.session_id : undefined, used, !!resume), model: used.model ?? model });
     return result.result ?? '';
   }
 
@@ -309,7 +358,7 @@ export class ClaudeCodeProvider implements LlmProvider {
     }
     if (r.timedOut || !result || r.code !== 0 || result.is_error || (result.subtype && result.subtype !== 'success')) throw failure(r, timeoutMs, result);
     const used = cliUsage(result);
-    if (used) req.onUsage?.({ ...used, model: used.model ?? this.o.model });
+    if (used) req.onUsage?.({ ...perCallUsage(req.sessionDir, sessionId, used, !!req.sessionId), model: used.model ?? this.o.model });
     return { text: result.result ?? '', sessionId };
   }
 }

@@ -21,6 +21,7 @@ import type {
 } from '@guardian/contracts';
 import { implicitKind, readArchitecture, type ArchitectureConfig } from './architecture.js';
 import { AuditLog } from './audit.js';
+import { perCallItems } from './usage.js';
 import { auditFile, pendingDir } from './config.js';
 import { filterContext } from './context-filter.js';
 import { detectStack } from './init.js';
@@ -510,9 +511,9 @@ export function checkAgentProposal(root: string, task: string, changes: { file: 
 export function agentSpentSince(root: string, agentId: string, fromIso: string): number {
   let total = 0;
   try {
-    for (const e of new AuditLog(auditFile(root)).readAll()) {
-      if (e.type !== 'model.usage' || e.ts < fromIso) continue;
-      const d = e.data as { agent?: string; costUsd?: number | null };
+    // Por llamada (los registros viejos de Claude Code venían con el acumulado de la sesión).
+    for (const d of perCallItems(new AuditLog(auditFile(root)).readAll())) {
+      if (d.at < fromIso) continue;
       if (d.agent === agentId && typeof d.costUsd === 'number') total += d.costUsd;
     }
   } catch {
