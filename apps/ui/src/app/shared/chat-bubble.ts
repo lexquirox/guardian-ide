@@ -21,6 +21,7 @@ import { AgentAvatar } from './agent-avatar';
 import { AgentDock } from './agent-dock';
 import { agentState } from './agent-state';
 import { AgentBusy } from '../core/agent-busy';
+import { AgentWindows } from '../core/agent-windows';
 import { AgentPick, withAgent } from './agent-pick';
 import { RouterLink } from '@angular/router';
 
@@ -114,10 +115,11 @@ const ROUTE_LABEL: Record<string, string> = {
           <div class="team" role="group" aria-label="Agentes asignados a este proyecto">
             <span class="team__label">Equipo</span>
             @for (a of team(); track a.id) {
-              <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id" (click)="openTeam(a.id)" [attr.aria-expanded]="teamOpen() === a.id">
+              <button type="button" class="team__chip" [class.is-on]="teamOpen() === a.id || agentWindows.openId() === a.id" (click)="openTeam(a.id)" [attr.aria-expanded]="teamOpen() === a.id || agentWindows.openId() === a.id" [attr.aria-label]="a.name + ': ' + teamState(a).text">
                 @let ts = teamState(a);
-                <app-agent-avatar [avatar]="a.avatar" [size]="22" [mood]="ts.mood" [badge]="false" /> {{ a.name }}
-                @if (a.auto?.enabled || ts.tone === 'trabajando') { <span class="team__dot" [class.is-busy]="ts.tone === 'trabajando'" [title]="ts.text" [attr.aria-label]="ts.text"></span> }
+                <span class="team__face tone--{{ ts.tone }}"><app-agent-avatar [avatar]="a.avatar" [size]="22" [mood]="ts.mood" [badge]="false" /></span> {{ a.name }}
+                @if (a.auto?.enabled || ts.tone === 'trabajando') { <span class="team__dot" [class.is-busy]="ts.tone === 'trabajando'" [title]="ts.text"></span> }
+                @if (a.activity?.pending?.length) { <span class="team__count" [title]="ts.text">{{ a.activity!.pending.length }}</span> }
               </button>
             }
           </div>
@@ -362,6 +364,12 @@ const ROUTE_LABEL: Record<string, string> = {
     .team { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
     .team__label { font-size: var(--font-xs); font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
     .team__chip { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: 2px var(--space-2) 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+    .team__count { display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-warning); color: var(--color-ink); font-size: var(--font-xs); font-weight: 700; }
+    .team__face { display: grid; place-items: center; border-radius: var(--radius-full); border: 2px solid var(--color-border); }
+    .team__face.tone--activo, .team__face.tone--trabajando { border-color: var(--color-success); }
+    .team__face.tone--trabajando { box-shadow: 0 0 0 2px var(--color-success-soft); }
+    .team__face.tone--espera { border-color: var(--color-warning); }
+    .team__face.tone--alerta { border-color: var(--color-danger); }
     .team__chip.is-on { border-color: var(--color-primary); background: var(--color-primary-soft); }
     .team__dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-success); }
     .team__dot.is-busy { animation: team-pulse 1.2s var(--ease-standard) infinite; }
@@ -501,6 +509,7 @@ const ROUTE_LABEL: Record<string, string> = {
     .send[disabled] { opacity: 0.4; cursor: default; }
     @media (max-width: 959px) {
       :host { right: var(--space-4); bottom: calc(88px + env(safe-area-inset-bottom)); }
+      .team__chip { min-height: 36px; padding-right: var(--space-3); font-size: var(--font-sm); }
       .panel, .panel--wide { position: fixed; inset: 0; width: auto; height: auto; border-radius: 0; }
     }
     .fab { position: relative; }
@@ -563,7 +572,19 @@ export class ChatBubble implements OnDestroy {
       this.agents.set([]);
     }
   }
+  protected readonly agentWindows = inject(AgentWindows);
+  /**
+   * Toca un agente de la franja «Equipo». En la app de escritorio abre su ventana completa
+   * (conversación aparte, equipo, propuestas, automatizaciones): con el chat abierto sus burbujas
+   * flotantes se esconden para no tapar la caja de mensajes, así que este es el acceso. En el
+   * teléfono (sin ventanas de agente) muestra su tarjeta dentro del chat.
+   */
   protected openTeam(id: string): void {
+    if (!this.page() && this.client.isDesktop) {
+      this.teamOpen.set(undefined);
+      this.agentWindows.toggle(id);
+      return;
+    }
     const next = this.teamOpen() === id ? undefined : id;
     this.teamOpen.set(next);
     if (next) {

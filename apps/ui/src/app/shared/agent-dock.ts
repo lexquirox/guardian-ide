@@ -7,6 +7,7 @@ import { Conversations } from '../core/conversations';
 import { AgentAvatar } from './agent-avatar';
 import { agentState } from './agent-state';
 import { AgentBusy } from '../core/agent-busy';
+import { AgentWindows } from '../core/agent-windows';
 import { Icon } from './icon';
 import { Markdown } from './markdown';
 import { ProposalCard } from './proposal-card';
@@ -24,7 +25,7 @@ type Tab = 'charla' | 'actividad' | 'propuestas' | 'automatizaciones';
   imports: [AgentAvatar, Icon, DatePipe, Markdown, ProposalCard, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (team().length) {
+    @if (team().length && !chatOpen()) {
       <div class="heads" role="toolbar" aria-label="Agentes del proyecto">
         @for (a of team(); track a.id) {
           @let s = state(a);
@@ -39,7 +40,7 @@ type Tab = 'charla' | 'actividad' | 'propuestas' | 'automatizaciones';
     }
 
     @if (current(); as a) {
-      <section class="win" role="dialog" [attr.aria-label]="'Agente ' + a.name" [style.right]="offset()">
+      <section class="win" [class.win--sheet]="sheet()" role="dialog" [attr.aria-label]="'Agente ' + a.name" [style.right]="sheet() ? null : offset()">
         @let ws = state(a);
         <header class="win__head">
           <span class="win__face ring--{{ ws.tone }}"><app-agent-avatar [avatar]="a.avatar" [size]="34" [mood]="ws.mood" /></span>
@@ -48,7 +49,7 @@ type Tab = 'charla' | 'actividad' | 'propuestas' | 'automatizaciones';
             <span class="muted small" [title]="ws.text"><span class="dot dot--{{ ws.tone }}"></span> {{ ws.text }}</span>
           </span>
           <a class="icon-btn" [routerLink]="['/skills']" [queryParams]="{ tab: 'agentes' }" title="Configurar el agente" aria-label="Configurar el agente"><app-icon name="settings" [size]="15" /></a>
-          <button type="button" class="icon-btn" (click)="openId.set(undefined)" aria-label="Cerrar"><app-icon name="x" [size]="15" /></button>
+          <button type="button" class="icon-btn" (click)="windows.close()" aria-label="Cerrar"><app-icon name="x" [size]="15" /></button>
         </header>
         <nav class="tabs" role="tablist">
           <button type="button" role="tab" [attr.aria-selected]="tab() === 'charla'" [class.is-on]="tab() === 'charla'" (click)="tab.set('charla')">Conversación</button>
@@ -113,8 +114,16 @@ type Tab = 'charla' | 'actividad' | 'propuestas' | 'automatizaciones';
   styles: `
     :host { position: fixed; right: 96px; bottom: 24px; z-index: 60; pointer-events: none; }
     :host > * { pointer-events: auto; }
-    @media (max-width: 760px) { :host { display: none; } }
     .heads { display: flex; gap: var(--space-2); align-items: center; height: 64px; }
+    /* Teléfono o ventana angosta: burbujas más chicas a la izquierda del botón de Guardian, con scroll
+       si no caben, y la ventana del agente como hoja a todo el ancho, encima del chat. */
+    @media (max-width: 959px) {
+      :host { right: calc(var(--space-4) + 72px); bottom: calc(88px + env(safe-area-inset-bottom)); }
+      .heads { max-width: calc(100vw - 110px); overflow-x: auto; scrollbar-width: none; padding: 0 var(--space-1); }
+      .head { width: 46px; height: 46px; flex: none; }
+      .tip { display: none !important; }
+    }
+    .win.win--sheet { left: var(--space-2); right: var(--space-2); bottom: calc(var(--space-2) + env(safe-area-inset-bottom)); top: calc(var(--space-8) + env(safe-area-inset-top)); width: auto; max-height: none; box-shadow: 0 -8px 40px var(--color-shadow-soft); }
     .head { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border-radius: var(--radius-full); border: 3px solid var(--color-border); background: var(--color-surface); cursor: pointer; box-shadow: 0 6px 16px var(--color-shadow-soft); transition: transform var(--dur-fast) var(--ease-standard); }
     .head:hover, .head.is-open { transform: translateY(-3px); }
     .head:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
@@ -184,7 +193,10 @@ export class AgentDock {
 
   protected readonly agents = signal<AgentStatusDto[]>([]);
   protected readonly team = computed(() => this.agents().filter((a) => a.assigned));
-  protected readonly openId = signal<string | undefined>(undefined);
+  protected readonly windows = inject(AgentWindows);
+  protected readonly openId = this.windows.openId;
+  /** Ancho de la ventana de la app: decide si el agente se abre al lado del chat o como hoja. */
+  private readonly vw = signal(typeof window === 'undefined' ? 1440 : window.innerWidth);
   protected readonly current = computed(() => this.team().find((a) => a.id === this.openId()));
   protected readonly tab = signal<Tab>('charla');
   protected readonly direct = signal<ChatMessageDto[]>([]);
@@ -196,6 +208,17 @@ export class AgentDock {
   private readonly busy = inject(AgentBusy);
   protected readonly error = signal('');
   protected readonly offset = computed(() => (this.chatOpen() ? (this.chatWide() ? 'calc(min(760px, 100vw - 48px) + 40px)' : '480px') : '24px'));
+  /**
+   * Hoja a todo el ancho cuando no cabe al lado: en teléfono o ventana angosta (el chat ocupa toda la
+   * pantalla) y cuando el chat ancho deja menos de 430 px libres a su izquierda.
+   */
+  protected readonly sheet = computed(() => {
+    const w = this.vw();
+    if (w < 960) return true;
+    if (!this.chatOpen()) return false;
+    const used = this.chatWide() ? Math.min(760, w - 48) + 40 : 480;
+    return w - used < 450;
+  });
   protected state(a: AgentStatusDto) {
     return agentState(a, this.busy.has(a.id));
   }
@@ -205,6 +228,16 @@ export class AgentDock {
       this.client.projectVersion();
       this.conversations.version();
       untracked(() => void this.refresh());
+    });
+    // Al abrir un agente (desde su burbuja o desde la franja «Equipo» del chat), su pestaña útil:
+    // propuestas si tiene alguna esperando, si no, la conversación.
+    effect(() => {
+      const id = this.openId();
+      if (!id) return;
+      untracked(() => {
+        const a = this.team().find((x) => x.id === id);
+        this.tab.set(a?.activity?.pending.length ? 'propuestas' : 'charla');
+      });
     });
     effect(() => {
       this.openId();
@@ -224,7 +257,12 @@ export class AgentDock {
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible' && this.team().length) void this.refresh();
     }, 15_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    const onResize = () => this.vw.set(window.innerWidth);
+    window.addEventListener('resize', onResize, { passive: true });
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      window.removeEventListener('resize', onResize);
+    });
   }
 
   protected activeChains(a: AgentStatusDto): number {
@@ -232,10 +270,7 @@ export class AgentDock {
   }
 
   protected toggle(id: string): void {
-    if (this.openId() === id) return this.openId.set(undefined);
-    this.openId.set(id);
-    const a = this.team().find((x) => x.id === id);
-    this.tab.set(a?.activity?.pending.length ? 'propuestas' : 'charla');
+    this.windows.toggle(id);
   }
 
   async refresh(): Promise<void> {
