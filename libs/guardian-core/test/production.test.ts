@@ -53,6 +53,11 @@ test('producción: cuenta, historial y anti-bots fallan hasta que el código los
   r = checkProduction(p);
   assert.equal(status(r, 'PROD-ACCOUNT-DELETE'), 'pass');
   assert.equal(status(r, 'PROD-AUDIT-HISTORY'), 'pass');
+  // Otro DELETE bajo /account/ (no es eliminar la cuenta) sin prueba no la vuelve a bloquear.
+  put(p.root, 'src/billing/payment-reports.controller.ts', "import { Controller, Delete } from '@nestjs/common';\n@Controller('account/payment-reports')\nexport class PaymentReportsController {\n  @Delete(':id') remove() { return {}; }\n}\n");
+  r = checkProduction(p);
+  assert.equal(status(r, 'PROD-ACCOUNT-DELETE'), 'pass', JSON.stringify(r.checks.find((c) => c.id === 'PROD-ACCOUNT-DELETE')));
+  assert.ok(!r.checks.find((c) => c.id === 'PROD-ACCOUNT-DELETE')!.evidence.some((e) => e.includes('payment-reports')));
   assert.equal(status(r, 'PROD-BOT-PROTECTION'), 'pass', JSON.stringify(r.checks.find((c) => c.id === 'PROD-BOT-PROTECTION')));
   assert.equal(status(r, 'PROD-EDGE'), 'pass');
 });
@@ -107,4 +112,15 @@ test('una app nueva sin construir no puede verse casi lista para producción', (
   assert.ok(!r.ready);
   assert.ok(r.score < 50, `puntaje ${r.score}`);
   assert.throws(() => updateProductionPolicy(p, { disabledChecks: ['PROD-APP-BUILT'], reason: 'Quiero publicarla ya mismo' }), /no se puede/);
+});
+
+test('producción: endpoints sin prueba traen una tarea acotada al archivo con más pendientes', () => {
+  const p = project();
+  put(p.root, 'src/a.controller.ts', "import { Controller, Get } from '@nestjs/common';\n@Controller('a')\nexport class A {\n  @Get('uno') uno() {}\n  @Get('dos') dos() {}\n}\n");
+  put(p.root, 'src/b.controller.ts', "import { Controller, Get } from '@nestjs/common';\n@Controller('b')\nexport class B {\n  @Get('x') x() {}\n}\n");
+  const c = checkProduction(p).checks.find((x) => x.id === 'PROD-ENDPOINT-TESTS')!;
+  assert.equal(c.status, 'fail');
+  assert.match(c.fix ?? '', /src\/a\.controller\.ts/);
+  assert.match(c.fix ?? '', /GET \/a\/uno/);
+  assert.doesNotMatch(c.fix ?? '', /\/b\/x/, 'un archivo por tarea');
 });

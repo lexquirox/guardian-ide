@@ -891,6 +891,18 @@ export function benchmarkGate(root: string): { status: 'pass' | 'fail' | 'warn' 
     ...latest.issues.filter((i) => i.level !== 'aviso').map((i) => i.message),
   ];
   if (!latest.valid) return { status: 'warn', evidence: ['La última medición no es confiable; repítela:', ...evidence] };
+  // Corridas de versiones anteriores podían quedar «válidas» con casi todo en error (p. ej. 401 sin
+  // sesión): eso mide lo rápido que la API dice «no», no tu app. Sigue bloqueando (no hay rendimiento
+  // medido), pero dice por qué y qué hacer, en vez de solo «errores 100 %».
+  if (s.errorRate >= 0.5) {
+    return {
+      status: 'fail',
+      evidence: [
+        `La última medición no mide tu API: ${(s.errorRate * 100).toFixed(0)} % de las respuestas fueron error (p. ej. 401 sin sesión). Repítela en Rendimiento: ahora Guardian prueba cada escenario antes de medir y te dice cuál falla.`,
+        ...evidence,
+      ],
+    };
+  }
   if (!latest.passed) return { status: 'fail', evidence };
   if (days > cfg.maxAgeDays) return { status: 'warn', evidence: [...evidence, `Tiene ${Math.floor(days)} días (máximo ${cfg.maxAgeDays}): vuelve a medir.`] };
   return { status: 'pass', evidence };

@@ -235,3 +235,16 @@ test('sesión de prueba: token, cookie o cualquier cabecera', () => {
   assert.deepEqual(authHeaders('Cookie: sid=1; x=2'), { cookie: 'sid=1; x=2' });
   assert.deepEqual(authHeaders('X-Api-Key: k'), { 'x-api-key': 'k' });
 });
+
+test('puerta: una corrida vieja «válida» con casi todo en error sigue bloqueando y explica qué hacer', async () => {
+  const { mkdirSync } = await import('node:fs');
+  const p = project();
+  writeFileSync(join(p.root, '.guardian/benchmark.yaml'), benchmarkTemplate([{ method: 'GET', path: '/x' }], 'https://staging.ejemplo.com'));
+  const run: RunMetrics = { requests: 100, rps: 500, p50Ms: 5, p95Ms: 8, p99Ms: 9, maxMs: 10, errors: 100, errorRate: 1, byStatus: { '401': 100 }, byScenario: [] };
+  const runs = join(p.root, '.guardian/benchmarks/runs');
+  mkdirSync(runs, { recursive: true });
+  writeFileSync(join(runs, '2026-12-08-x.json'), JSON.stringify({ id: 'x', at: new Date().toISOString(), source: 'guardian', target: { url: 'https://staging.ejemplo.com', environment: 'staging' }, summary: run, variancePct: 7, valid: true, passed: false, issues: [] }));
+  const g = benchmarkGate(p.root);
+  assert.equal(g.status, 'fail');
+  assert.match(g.evidence[0]!, /no mide tu API.*100 %.*Rendimiento/);
+});

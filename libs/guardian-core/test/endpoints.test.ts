@@ -134,3 +134,24 @@ test('reconoce ayudantes propios call(MÉTODO, ruta)', () => {
   const calls = extractTestCalls('test/server.test.ts', "test('x', async () => { assert.equal((await call('PUT', '/api/guardian/security', ok, {})).status, 401); });");
   assert.deepEqual(calls.map((c) => `${c.method} ${c.path} ${c.checksAuth}`), ['PUT /api/guardian/security true']);
 });
+
+test('pruebas: un ayudante que comprueba 401 cuenta para los casos que lo llaman', () => {
+  const spec = `
+describe('sync', () => {
+  async function check(method, url, fn, status = 200) {
+    const res = await app.inject({ method, url, headers: AUTH });
+    expect(res.statusCode).toBe(status);
+    const denied = await app.inject({ method, url });
+    expect(denied.statusCode).toBe(401);
+  }
+  it('GET /sync/device', () => check('GET', '/sync/device', 'license'));
+  it('POST /sync/push', () => check('POST', '/sync/push', 'push', 201));
+});`;
+  const calls = extractTestCalls('test/offline-sync.e2e-spec.ts', spec);
+  const device = calls.filter((c) => c.path === '/sync/device');
+  assert.ok(device.length > 0, 'encuentra la llamada');
+  assert.ok(device.every((c) => c.checksAuth), 'el 401 del ayudante cuenta');
+  // Un ayudante que no comprueba 401 no lo inventa.
+  const plain = extractTestCalls('t.spec.ts', "async function get(url) { return app.inject({ method: 'GET', url }); }\nit('x', () => call('GET', '/a'));");
+  assert.ok(plain.every((c) => !c.checksAuth));
+});

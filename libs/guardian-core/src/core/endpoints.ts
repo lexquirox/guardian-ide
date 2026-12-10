@@ -198,9 +198,30 @@ function splitCases(content: string): string[] {
   return idx.map((start, i) => content.slice(start, idx[i + 1] ?? content.length));
 }
 
-function callsIn(block: string, file: string): TestCall[] {
+/**
+ * Funciones de ayuda del archivo de prueba que, además de llamar a la API, comprueban 401/403
+ * (p. ej. `async function check(m, url) { …inject… expect(denied.statusCode).toBe(401) }`). Un caso
+ * que solo llama `check('GET', '/x')` también prueba el 401, aunque el número no esté en su bloque.
+ */
+function authHelpers(content: string): string[] {
+  const out: string[] = [];
+  const decl = /(?:async\s+)?function\s+(\w+)\s*\(|(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>/g;
+  let m: RegExpExecArray | null;
+  while ((m = decl.exec(content)) !== null) {
+    const name = (m[1] ?? m[2])!;
+    if (/^(it|test|describe)$/.test(name)) continue;
+    const rest = content.slice(m.index, m.index + 3000);
+    // Hasta el siguiente caso o la siguiente función (las constantes de adentro no cortan).
+    const end = rest.slice(1).search(/\n\s*(?:(?:async\s+)?function\s|(?:it|test|describe)(?:\.only|\.skip)?\s*\()/);
+    const body = end > 0 ? rest.slice(0, end + 1) : rest;
+    if (AUTH_STATUS.test(body) && /\b(inject|request|fetch|supertest|agent)\b|\.(get|post|put|patch|delete)\s*\(/i.test(body)) out.push(name);
+  }
+  return out;
+}
+
+function callsIn(block: string, file: string, helpers: string[] = []): TestCall[] {
   const out: TestCall[] = [];
-  const checksAuth = AUTH_STATUS.test(block);
+  const checksAuth = AUTH_STATUS.test(block) || helpers.some((h) => new RegExp(`\\b${h}\\s*\\(`).test(block));
   let m: RegExpExecArray | null;
 
   // supertest / pactum / axios / HttpClient: .get('/x'), .post(`/x/${id}`)
@@ -235,7 +256,8 @@ function callsIn(block: string, file: string): TestCall[] {
 }
 
 export function extractTestCalls(file: string, content: string): TestCall[] {
-  return splitCases(content).flatMap((b) => callsIn(b, normalizePath(file)));
+  const helpers = authHelpers(content);
+  return splitCases(content).flatMap((b) => callsIn(b, normalizePath(file), helpers));
 }
 
 /* ------------------------------------------------------------------ */

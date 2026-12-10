@@ -167,18 +167,29 @@ function collect(root: string, forbidden: string[], max = 5000): Source[] {
   return out;
 }
 
+/** Rutas que eliminan la cuenta propia: /me, /users/me, /account(s)/me, /account, /cuenta, /profile… con /delete opcional. */
+const ACCOUNT_DELETE = /(?:^|\/)(?:(?:users?|usuarios?|accounts?|cuentas?)\/me|me|account|cuenta|profile|perfil)(?:\/(?:delete|deletion|eliminar|baja))?$/i;
+
 const isTest = (f: string) => /(\.|-|_)(spec|test|e2e-spec|e2e)\.[cm]?[jt]sx?$/.test(f) || /(^|\/)(test|tests|__tests__|e2e)\//.test(f);
 
 function checkAccountDelete(s: ProjectSnapshot, src: Source[]): Omit<ProductionCheck, 'id' | 'title' | 'description'> {
   const users = s.endpoints.some((e) => /(login|signin|register|signup|registro|users?|usuarios?|account|cuenta|auth)/i.test(e.path)) || src.some((x) => /@Entity\(\s*['"`]?users?|pgTable\(\s*['"`]users?|model\s+User\b/.test(x.content));
   if (!users) return { status: 'na', evidence: ['El proyecto no tiene cuentas de usuario.'] };
-  const del = s.endpoints.filter((e) => e.method === 'DELETE' && /(^|\/)(me|account|accounts|cuenta|profile|perfil)(\/|$)|users?\/me|usuarios?\/me/i.test(e.path));
+  // Solo la RUTA de la cuenta (DELETE /users/me, /account, /me/delete…). Antes bastaba con que la
+  // ruta contuviera «/account/» y DELETE /account/payment-reports/:id contaba como «eliminar cuenta».
+  const del = s.endpoints.filter((e) => e.method === 'DELETE' && ACCOUNT_DELETE.test(e.path));
   if (!del.length) return { status: 'fail', evidence: ['No hay endpoint DELETE para que la persona elimine su cuenta (p. ej. DELETE /users/me).'], fix: task('PROD-ACCOUNT-DELETE') };
-  const untested = del.filter((e) => !e.tested || (e.protected && !e.authTested));
-  if (untested.length) {
-    return { status: 'fail', evidence: untested.map((e) => `${e.method} ${e.path} (${e.file}:${e.line}) sin prueba${e.tested ? ' 401/403' : ''}.`), files: untested.map((e) => e.file), fix: task('PROD-ACCOUNT-DELETE') };
+  // Basta con una forma de eliminar la cuenta bien probada; las demás se listan como aviso.
+  const ok = del.filter((e) => e.tested && (!e.protected || e.authTested));
+  if (!ok.length) {
+    return { status: 'fail', evidence: del.map((e) => `${e.method} ${e.path} (${e.file}:${e.line}) sin prueba${e.tested ? ' 401/403' : ''}.`), files: del.map((e) => e.file), fix: task('PROD-ACCOUNT-DELETE') };
   }
-  return { status: 'pass', evidence: del.map((e) => `${e.method} ${e.path} (${e.file}:${e.line}) con prueba.`), files: del.map((e) => e.file) };
+  const rest = del.filter((e) => !ok.includes(e));
+  return {
+    status: 'pass',
+    evidence: [...ok.map((e) => `${e.method} ${e.path} (${e.file}:${e.line}) con prueba${e.protected ? ' y 401/403' : ''}.`), ...rest.map((e) => `Además: ${e.method} ${e.path} (${e.file}:${e.line}) sin prueba completa.`)],
+    files: ok.map((e) => e.file),
+  };
 }
 
 function checkAuditHistory(s: ProjectSnapshot, src: Source[]): Omit<ProductionCheck, 'id' | 'title' | 'description'> {
@@ -379,7 +390,26 @@ function checkEndpoints(s: ProjectSnapshot): Omit<ProductionCheck, 'id' | 'title
   if (!s.endpoints.length) return { status: 'na', evidence: ['No hay endpoints.'] };
   const bad = s.endpoints.filter((e) => !e.tested || (e.protected && !e.authTested));
   if (!bad.length) return { status: 'pass', evidence: [`${s.endpoints.length} endpoint(s) con prueba.`] };
-  return { status: 'fail', evidence: [`${bad.length} de ${s.endpoints.length} endpoint(s) sin prueba completa:`, ...bad.slice(0, 8).map((e) => `${e.method} ${e.path} (${e.file}:${e.line})${e.tested ? ' sin 401/403' : ''}`)], files: [...new Set(bad.map((e) => e.file))] };
+  // «Resolver con Guardian» va por archivo (el que más pendientes tiene): una tarea acotada que la IA
+  // puede terminar y Guardian verificar; al volver a revisar, sigue con el siguiente archivo.
+  const byFile = new Map<string, typeof bad>();
+  for (const e of bad) byFile.set(e.file, [...(byFile.get(e.file) ?? []), e]);
+  const [file, list] = [...byFile.entries()].sort((x, y) => y[1].length - x[1].length)[0]!;
+  const fix = [
+    `# Pase a producción: pruebas de ${file}`,
+    '',
+    `Escribe las pruebas e2e que faltan para estos ${list.length} endpoint(s) de ${file}, siguiendo el estilo de las pruebas que ya tiene el proyecto:`,
+    '',
+    ...list.map((e) => `- ${e.method} ${e.path} (línea ${e.line})${e.tested ? ': falta la prueba sin sesión (401/403)' : e.protected ? ': respuesta correcta con sesión y 401/403 sin sesión' : ': respuesta correcta'}`),
+    '',
+    'Cada prueba llama al endpoint real (no al servicio) y comprueba el código de estado. No cambies el código de la API.',
+  ].join('\n');
+  return {
+    status: 'fail',
+    evidence: [`${bad.length} de ${s.endpoints.length} endpoint(s) sin prueba completa, en ${byFile.size} archivo(s). El que más tiene: ${file} (${list.length}).`, ...bad.slice(0, 8).map((e) => `${e.method} ${e.path} (${e.file}:${e.line})${e.tested ? ' sin 401/403' : ''}`)],
+    files: [...byFile.keys()],
+    fix,
+  };
 }
 
 /** La app nueva debe estar construida antes de pensar en publicarla. */
