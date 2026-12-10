@@ -1603,6 +1603,8 @@ export type GitActionDto =
   | { kind: 'commit'; message: string; files: string[]; push?: boolean; remote?: string }
   | { kind: 'push'; remote?: string }
   | { kind: 'publish'; prefix: string; remote: string; branch: string; remoteBranch: string }
+  /** Publicar cuando el remoto divergió pero ya tiene el mismo código: une las historias y sube. */
+  | { kind: 'publish-join'; prefix: string; remote: string; branch: string; remoteBranch: string }
   | { kind: 'ignore'; dirs: string[] }
   | { kind: 'checkout'; branch: string; remote?: boolean }
   | { kind: 'pull' }
@@ -1686,6 +1688,8 @@ export interface GitActionResultDto {
   ok: boolean;
   output: string;
   status: GitStatusDto;
+  /** Cuando falló y Guardian sabe arreglarlo con seguridad: botón con la acción que lo resuelve. */
+  fix?: { label: string; detail: string; action: GitActionDto };
 }
 
 /** Una app del proyecto: cada carpeta con package.json (la raíz o una subcarpeta). */

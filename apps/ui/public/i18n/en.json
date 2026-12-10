@@ -3340,5 +3340,7 @@
 "Pensando con la IA…": "Thinking with the AI…",
 "Aplicaste su última propuesta": "You applied its latest proposal",
 "Rechazaste su última propuesta": "You rejected its latest proposal",
-"{0} está pensando…": "{0} is thinking…"
+"{0} está pensando…": "{0} is thinking…",
+  "Historias unidas (sin cambiar archivos) y carpeta publicada.": "Histories joined (no files changed) and folder published.",
+  "Unir con lo ya publicado y subir": "Join with what is already published and push"
 }

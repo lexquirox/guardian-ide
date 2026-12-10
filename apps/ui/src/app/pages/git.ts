@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import type { DiagnosticDto, GitActionDto, GitCommitDetailDto, GitCommitDto, GitDiffDto, GitDiffLineDto, GitFileChangeDto, GitStatusDto } from '@guardian/contracts';
+import type { DiagnosticDto, GitActionDto, GitActionResultDto, GitCommitDetailDto, GitCommitDto, GitDiffDto, GitDiffLineDto, GitFileChangeDto, GitStatusDto } from '@guardian/contracts';
 import { GuardianClient } from '../core/guardian-client';
 import { TerminalSession } from '../core/terminal-session';
 import { Router } from '@angular/router';
@@ -112,6 +112,12 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
             <app-icon [name]="n.ok ? 'check' : 'alert'" [size]="14" />
             <span class="notice__text">{{ n.text }}</span>
             @if (n.login) { <button type="button" class="link" (click)="openLogin()">Iniciar sesión en GitHub</button> }
+            @if (n.fix; as f) {
+              <span class="notice__fix">
+                <span class="muted">{{ f.detail }}</span>
+                <button type="button" class="btn btn-primary btn-sm" [disabled]="busy()" (click)="act(f.action)">{{ f.label }}</button>
+              </span>
+            }
             <button type="button" class="link" (click)="notice.set(undefined)" aria-label="Cerrar aviso">✕</button>
           </p>
         }
@@ -375,7 +381,10 @@ const keyOf = (c: GitFileChangeDto) => `${c.staged ? 'S' : 'W'}:${c.path}`;
     .link { border: 0; background: none; padding: 0; color: var(--color-primary); font: inherit; cursor: pointer; }
     .notice { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-4); background: var(--color-success-soft); color: var(--color-text); font-size: var(--font-sm); }
     .notice--bad { background: var(--color-warning-soft); }
-    .notice__text { flex: 1; white-space: pre-wrap; }
+    .notice__text { flex: 1; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
+    .notice:has(.notice__fix) { flex-wrap: wrap; }
+    .notice__fix { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
+    .notice__fix .muted { flex: 1; min-width: 240px; }
     .connect { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border); background: var(--color-info-soft); }
     .connect__text { display: grid; gap: 2px; flex: 1 1 18rem; }
     .connect .input { flex: 1 1 20rem; }
@@ -462,7 +471,7 @@ export class Git {
   /** grafico: estilo GitKraken (ramas, gráfico, pull requests) · lista: cambios e historial. */
   protected readonly mode = signal<'grafico' | 'lista'>(readMode());
   protected readonly busy = signal(false);
-  protected readonly notice = signal<{ ok: boolean; text: string; login?: boolean } | undefined>(undefined);
+  protected readonly notice = signal<{ ok: boolean; text: string; login?: boolean; fix?: GitActionResultDto['fix'] } | undefined>(undefined);
   protected readonly remoteUrl = signal('');
   protected readonly msg = signal('');
   /** Archivos marcados para el commit (por ruta). */
@@ -808,10 +817,11 @@ export class Git {
         init: 'Repositorio creado.',
         'untrack-guardian': 'La carpeta .guardian ya no está en git (sigue en tu disco y quedó en .gitignore).',
         publish: 'Carpeta publicada en su repositorio.',
+        'publish-join': 'Historias unidas (sin cambiar archivos) y carpeta publicada.',
         ignore: 'Listo: git ya no ve esas carpetas.',
         checkout: 'Cambiaste de rama.',
       };
-      this.notice.set(r.ok ? { ok: true, text: [done[action.kind], r.output].filter(Boolean).join('\n').slice(0, 800) } : r.output === 'Permiso denegado.' ? undefined : { ok: false, text: r.output, login });
+      this.notice.set(r.ok ? { ok: true, text: [done[action.kind], r.output].filter(Boolean).join('\n').slice(0, 800) } : r.output === 'Permiso denegado.' ? undefined : { ok: false, text: r.output, login, fix: r.fix });
       if (r.ok && action.kind === 'commit') {
         this.msg.set('');
         this.clearDiff();

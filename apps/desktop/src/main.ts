@@ -28,7 +28,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -737,7 +737,7 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   if (kind === 'commit') act = { kind, message: String(a['message'] ?? ''), files: Array.isArray(a['files']) ? (a['files'] as unknown[]).map(String) : [], push: a['push'] === true, remote };
   else if (kind === 'remote') act = { kind, url: String(a['url'] ?? '') };
   else if (kind === 'push') act = { kind, remote };
-  else if (kind === 'publish') act = { kind, prefix: String(a['prefix'] ?? ''), remote: String(a['remote'] ?? ''), branch: String(a['branch'] ?? ''), remoteBranch: String(a['remoteBranch'] ?? 'main') };
+  else if (kind === 'publish' || kind === 'publish-join') act = { kind, prefix: String(a['prefix'] ?? ''), remote: String(a['remote'] ?? ''), branch: String(a['branch'] ?? ''), remoteBranch: String(a['remoteBranch'] ?? 'main') };
   else if (kind === 'checkout') act = { kind, branch: String(a['branch'] ?? ''), remote: a['remote'] === true };
   else if (kind === 'ignore') act = { kind, dirs: Array.isArray(a['dirs']) ? (a['dirs'] as unknown[]).map(String).slice(0, 50) : [] };
   else if (kind === 'pull' || kind === 'fetch' || kind === 'init' || kind === 'untrack-guardian') act = { kind };
@@ -746,13 +746,19 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   const st = await gitStatusAsync(top);
   if (act.kind !== 'init' && !st.repo) throw new Error('Este proyecto todavía no es un repositorio de git.');
   let cmds: string[][];
+  let joinPlan: PublishJoinPlan | undefined;
   try {
     cmds = gitActionCommands(act, st);
+    if (act.kind === 'publish-join') {
+      const plan = await planPublishJoin(top, act);
+      if ('reason' in plan) throw new Error(plan.reason);
+      joinPlan = plan;
+    }
   } catch (err) {
     throw new Error((err as Error).message);
   }
-  const shown = act.kind === 'ignore' ? act.dirs.map((d) => `.gitignore += /${d}/`) : cmds.map((c) => `git ${c.map((x) => (/[\s"']/.test(x) ? JSON.stringify(x) : x)).join(' ')}`);
-  const labels = { checkout: 'Cambiar de rama', commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git', publish: 'Publicar la carpeta', ignore: 'Ignorar en git' } as const;
+  const shown = act.kind === 'ignore' ? act.dirs.map((d) => `.gitignore += /${d}/`) : joinPlan ? joinPlan.shown : cmds.map((c) => `git ${c.map((x) => (/[\s"']/.test(x) ? JSON.stringify(x) : x)).join(' ')}`);
+  const labels = { checkout: 'Cambiar de rama', commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git', publish: 'Publicar la carpeta', 'publish-join': 'Unir y publicar', ignore: 'Ignorar en git' } as const;
   const warnings: string[] = [];
   if (act.kind === 'commit') {
     const files = act.files;
@@ -763,6 +769,11 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   }
   if (act.kind === 'push' || (act.kind === 'commit' && act.push)) warnings.push('Sube tus commits al repositorio remoto: quedarán visibles para quien tenga acceso a él.');
   if (act.kind === 'publish') warnings.push(`Saca la historia de «${act.prefix}» a la rama ${act.branch} y la sube a ${act.remote}/${act.remoteBranch}. No fuerza nada: si el remoto divergió, se detiene. La primera vez puede tardar unos minutos.`);
+  if (joinPlan) {
+    warnings.push(
+      `${joinPlan.action.remote}/${joinPlan.action.remoteBranch} ya tiene el mismo código que tu commit «${joinPlan.mainlineSubject}», pero con otra historia (${joinPlan.remoteOnly} commit(s) que tu rama publicada no tiene). Guardian añade un commit de unión que no cambia ningún archivo y vuelve a publicar: la subida es normal, sin forzar, y lo que ya está en el remoto se conserva.`,
+    );
+  }
   if (act.kind === 'checkout') warnings.push('Cambia la rama en la que trabajas. Si tienes cambios sin commit que chocan con esa rama, git no cambia y te lo dice.');
   if (act.kind === 'untrack-guardian') warnings.push('Añade .guardian a .gitignore. Los archivos se quedan en tu disco; solo dejan de estar en git (en el historial anterior siguen).');
   const granted = await askPermission(e, {
@@ -782,12 +793,32 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
       output.push(added.length ? `.gitignore: ${added.join(', ')}` : 'Ya estaban en .gitignore.');
     }
     for (const c of cmds) output.push(await runGitCommandAsync(top, c));
+    if (joinPlan) output.push(...(await runPublishJoin(top, joinPlan)));
     if (act.kind === 'commit' && cmds[0]?.some((x) => x.startsWith('--pathspec-from-file='))) {
       const list = cmds[0].find((x) => x.startsWith('--pathspec-from-file='))!.split('=')[1]!;
       rmSync(dirname(list), { recursive: true, force: true });
     }
   } catch (err) {
-    return { ok: false, output: [...output, (err as Error).message].filter(Boolean).join('\n'), status: await fullStatus(top, root, prefix) };
+    const msg = (err as Error).message;
+    // Publicar rechazado: si el remoto ya tiene el mismo código (historia reescrita), se ofrece unirlas.
+    let fix: { label: string; detail: string; action: GitAction } | undefined;
+    if (act.kind === 'publish' && /El remoto tiene commits que tú no tienes/.test(msg)) {
+      try {
+        const plan = await planPublishJoin(top, act);
+        fix =
+          'reason' in plan
+            ? undefined
+            : {
+                label: 'Unir con lo ya publicado y subir',
+                detail: `${act.remote}/${act.remoteBranch} tiene ${plan.remoteOnly} commit(s) que tu rama publicada no tiene, pero con el mismo código que tu commit «${plan.mainlineSubject}» (la historia se reescribió después de publicar). No hay nada que traer: Guardian puede unir ambas historias sin cambiar ningún archivo y subir sin forzar.`,
+                action: plan.action,
+              };
+        if ('reason' in plan) output.push(plan.reason);
+      } catch {
+        /* sin red o sin remoto: queda el aviso original */
+      }
+    }
+    return { ok: false, output: [...output, msg].filter(Boolean).join('\n'), status: await fullStatus(top, root, prefix), ...(fix ? { fix } : {}) };
   }
   return { ok: true, output: output.filter(Boolean).join('\n'), status: await fullStatus(top, root, prefix) };
 });

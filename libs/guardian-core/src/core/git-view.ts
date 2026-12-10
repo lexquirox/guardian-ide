@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -426,6 +426,7 @@ export type GitAction =
   | { kind: 'commit'; message: string; files: string[]; push?: boolean; remote?: string }
   | { kind: 'push'; remote?: string }
   | { kind: 'publish'; prefix: string; remote: string; branch: string; remoteBranch: string }
+  | { kind: 'publish-join'; prefix: string; remote: string; branch: string; remoteBranch: string }
   | { kind: 'ignore'; dirs: string[] }
   | { kind: 'checkout'; branch: string; remote?: boolean }
   | { kind: 'pull' }
@@ -476,7 +477,9 @@ export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'br
       return [['subtree', 'split', `--prefix=${prefix}`, '-b', branch], ['push', action.remote, `${branch}:${rb}`]];
     }
     case 'ignore':
-      // Lo hace ignoreDirs (escribe .gitignore); no hay orden de git.
+    case 'publish-join':
+      // ignore: lo hace ignoreDirs (escribe .gitignore). publish-join: planPublishJoin (sus pasos
+      // dependen del remoto que se acaba de traer).
       return [];
     case 'checkout': {
       const b = safeRepoPath(action.branch);
@@ -673,14 +676,128 @@ export function gitFileAtAsync(root: string, hash: string, path: string): Promis
   return gitAsync(root, ['show', `${safeHash(hash)}:${safeRepoPath(path)}`], { allowFail: true });
 }
 
+/**
+ * Quita el progreso que imprime git (subtree split: «1/ 371 (0) [0]2/ 371 (1) [0]…»; push:
+ * «Counting objects: 45% (…)\r») para que el aviso muestre solo lo que importa.
+ */
+export function cleanGitOutput(text: string): string {
+  return text
+    .replace(/(?:\d+\/\s*\d+\s+\(\d+\)\s+\[\d+\]\s*)+/g, '')
+    .split('\n')
+    .map((l) => l.split('\r').pop() ?? '')
+    .filter((l) => !/^(?:remote: )?(?:Enumerating|Counting|Compressing|Writing|Delta compression|Total \d|Resolving deltas)/.test(l.trim()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** git con entrada estándar (p. ej. cat-file --batch-check). */
+function gitInput(root: string, args: string[], input: string): Promise<string> {
+  return new Promise((ok, fail) => {
+    const p = spawn('git', args, { cwd: resolve(root), env: GIT_ENV() });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => p.kill(), 60_000);
+    p.stdout.on('data', (c: Buffer) => (out += c.toString('utf8')));
+    p.stderr.on('data', (c: Buffer) => (err += c.toString('utf8')));
+    p.on('error', (e) => {
+      clearTimeout(timer);
+      fail(e);
+    });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) ok(out);
+      else fail(new GitViewError(err.trim().split('\n')[0] || 'git falló'));
+    });
+    p.stdin.end(input);
+  });
+}
+
+export interface PublishJoinPlan {
+  action: Extract<GitAction, { kind: 'publish-join' }>;
+  /** Último commit del remoto (lo que ya está publicado). */
+  remoteTip: string;
+  /** Commit de tu proyecto cuya carpeta es idéntica a lo publicado. */
+  mainline: string;
+  mainlineSubject: string;
+  /** Commits del remoto que tu rama publicada no tiene. */
+  remoteOnly: number;
+  /** Lo que se muestra en el permiso (los pasos que se ejecutan). */
+  shown: string[];
+}
+
+/**
+ * Publicar falló porque el remoto «divergió»: suele pasar cuando la historia del proyecto se
+ * reescribió (p. ej. al sacar .guardian de git) después de publicar. Si el código que está en el
+ * remoto es idéntico al de algún commit de tu proyecto, no hay nada que traer: basta con unir las
+ * dos historias (un commit de unión con las marcas de git subtree, sin cambiar ningún archivo) y
+ * volver a publicar. Así la subida es un fast-forward y nada se fuerza ni se pierde. Si el remoto
+ * tiene código que tu proyecto no tiene, devuelve el motivo y no se une nada.
+ */
+export async function planPublishJoin(top: string, a: Extract<GitAction, { kind: 'publish-join' | 'publish' }>): Promise<PublishJoinPlan | { reason: string }> {
+  const prefix = safeRepoPath(a.prefix).replace(/\/$/, '');
+  const branch = safeRepoPath(a.branch);
+  const rb = safeRepoPath(a.remoteBranch);
+  if (!/^[\w./-]+$/.test(branch) || !/^[\w./-]+$/.test(rb) || !/^[\w.-]+$/.test(a.remote)) throw new GitViewError('Rama o remoto inválido.');
+  await runGitCommandAsync(top, ['fetch', a.remote, `+refs/heads/${rb}:refs/remotes/${a.remote}/${rb}`]);
+  const remoteTip = (await gitAsync(top, ['rev-parse', '--verify', `refs/remotes/${a.remote}/${rb}^{commit}`])).trim();
+  const remoteTree = (await gitAsync(top, ['rev-parse', `${remoteTip}^{tree}`])).trim();
+  const head = (await gitAsync(top, ['rev-parse', '--abbrev-ref', 'HEAD'], { allowFail: true })).trim();
+  if (!head || head === 'HEAD') return { reason: 'No estás en una rama: cambia a la rama de tu proyecto antes de publicar.' };
+  const commits = (await gitAsync(top, ['rev-list', '--max-count=5000', 'HEAD', '--', prefix])).split('\n').filter(Boolean);
+  const trees = (await gitInput(top, ['cat-file', '--batch-check=%(objectname)'], commits.map((c) => `${c}:${prefix}`).join('\n') + '\n')).split('\n');
+  const i = trees.findIndex((t) => t.trim() === remoteTree);
+  if (i < 0) {
+    return { reason: `${a.remote}/${rb} tiene código que tu proyecto no tiene. Revísalo antes de publicar (por ejemplo con «git subtree pull --prefix=${prefix} ${a.remote} ${rb}»); Guardian no lo une solo para no perder nada.` };
+  }
+  const mainline = commits[i]!;
+  const mainlineSubject = (await gitAsync(top, ['log', '-1', '--format=%s', mainline])).trim();
+  const remoteOnly = Number((await gitAsync(top, ['rev-list', '--count', `${branch}..${remoteTip}`], { allowFail: true })).trim()) || 0;
+  const action = { kind: 'publish-join' as const, prefix, remote: a.remote, branch, remoteBranch: rb };
+  return {
+    action,
+    remoteTip,
+    mainline,
+    mainlineSubject,
+    remoteOnly,
+    shown: [
+      `git commit-tree HEAD^{tree} -p HEAD -p ${remoteTip.slice(0, 12)}   (unión sin cambiar archivos: git-subtree-mainline ${mainline.slice(0, 12)})`,
+      `git update-ref HEAD <unión>`,
+      `git subtree split --prefix=${prefix}`,
+      `git branch -f ${branch} <split>`,
+      `git push ${a.remote} ${branch}:${rb}`,
+    ],
+  };
+}
+
+/** Ejecuta el plan: une las historias (sin cambiar archivos), vuelve a sacar la carpeta y sube sin forzar. */
+export async function runPublishJoin(top: string, plan: PublishJoinPlan): Promise<string[]> {
+  const { prefix, remote, branch, remoteBranch } = plan.action;
+  const out: string[] = [];
+  const head = (await gitAsync(top, ['rev-parse', 'HEAD'])).trim();
+  const tree = (await gitAsync(top, ['rev-parse', 'HEAD^{tree}'])).trim();
+  const message = `Guardian: une el historial ya publicado de ${prefix} (${remote}/${remoteBranch})\n\nNo cambia ningún archivo: solo enlaza la historia publicada para que la próxima publicación\nno diverja.\n\ngit-subtree-dir: ${prefix}\ngit-subtree-mainline: ${plan.mainline}\ngit-subtree-split: ${plan.remoteTip}\n`;
+  const join = (await runGitCommandAsync(top, ['commit-tree', tree, '-p', head, '-p', plan.remoteTip, '-m', message])).trim();
+  if (!/^[0-9a-f]{40}$/.test(join)) throw new GitViewError('No se pudo crear el commit de unión.');
+  // Solo si HEAD no cambió mientras tanto.
+  await runGitCommandAsync(top, ['update-ref', '-m', 'guardian: une el historial publicado', 'HEAD', join, head]);
+  out.push(`Unión creada: ${join.slice(0, 12)} (tus archivos no cambiaron).`);
+  const split = /^[0-9a-f]{40}$/m.exec(await runGitCommandAsync(top, ['subtree', 'split', `--prefix=${prefix}`]))?.[0];
+  if (!split) throw new GitViewError('git subtree split no devolvió un commit.');
+  await runGitCommandAsync(top, ['branch', '-f', branch, split]);
+  out.push(`${branch} → ${split.slice(0, 12)}`);
+  out.push(await runGitCommandAsync(top, ['push', remote, `${branch}:${remoteBranch}`]));
+  return out.filter(Boolean);
+}
+
 /** runGitCommand sin bloquear (push/pull pueden tardar: la ventana sigue respondiendo). */
 export function runGitCommandAsync(root: string, args: string[]): Promise<string> {
   return new Promise((ok, fail) => {
     // subtree split recorre todo el historial: puede tardar minutos la primera vez.
     const timeout = args[0] === 'subtree' ? 15 * 60_000 : args[0] === 'push' || args[0] === 'pull' || args[0] === 'fetch' ? 5 * 60_000 : 120_000;
     execFile('git', args, { cwd: resolve(root), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
-      if (!err) return ok(`${String(stdout).trim()}${args[0] === 'push' || args[0] === 'subtree' ? `\n${String(stderr).trim()}` : ''}`.trim());
-      const text = `${stdout ?? ''}\n${stderr ?? ''}`.trim() || err.message;
+      if (!err) return ok(cleanGitOutput(`${String(stdout).trim()}${args[0] === 'push' || args[0] === 'subtree' ? `\n${String(stderr).trim()}` : ''}`));
+      const text = cleanGitOutput(`${stdout ?? ''}\n${stderr ?? ''}`) || err.message;
       if (/could not read Username|Authentication failed|Permission denied \(publickey\)|terminal prompts disabled/i.test(text)) {
         return fail(new GitViewError('El servidor de git pidió iniciar sesión. Para GitHub: «gh auth login». Para otro servidor (Gitea…): haz un push una vez desde la terminal para que el llavero guarde tu acceso, o usa una llave SSH. Luego vuelve a intentarlo.'));
       }

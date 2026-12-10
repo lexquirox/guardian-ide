@@ -15,6 +15,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isRemoteMethod } from '@guardian/contracts';
+import { createDownloads } from './downloads.js';
 import { createFeedback, type FeedbackOptions } from './feedback.js';
 
 export interface RelayOptions {
@@ -137,6 +138,8 @@ export function createRelay(opts: RelayOptions): Relay {
 
   // ── Opiniones de la página principal ──
   const feedback = createFeedback(opts.stateFile, opts.feedback);
+  // ── Descargas de la página principal (personas distintas) ──
+  const downloads = createDownloads(opts.stateFile);
 
   // ── Conexiones vivas ──
   const sockets = new Map<string, WebSocket>(); // deviceId → socket
@@ -239,6 +242,7 @@ export function createRelay(opts: RelayOptions): Relay {
     }
 
     if (await feedback.handle(req, res, path, { json, readBody, clientIp, sameOrigin })) return;
+    if (await downloads.handle(req, res, path, { json, readBody, clientIp, sameOrigin })) return;
 
     if (req.method !== 'POST') return json(res, 405, { error: 'Método no permitido.' });
     if (!sameOrigin(req)) return json(res, 403, { error: 'Origen no permitido.' });
@@ -439,6 +443,7 @@ export function createRelay(opts: RelayOptions): Relay {
           clearTimeout(saveTimer);
           saveNow();
         }
+        downloads.flush();
         for (const ws of sockets.values()) ws.terminate();
         wss.close();
         server.close(() => resolve());
