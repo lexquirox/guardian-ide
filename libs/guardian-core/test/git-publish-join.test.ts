@@ -25,6 +25,9 @@ function scenario() {
   mkdirSync(mono);
   git(remote, 'init', '-q', '--bare', '-b', 'main');
   git(mono, 'init', '-q', '-b', 'main');
+  // Identidad propia del repositorio: en CI (GitHub Actions) no hay user.name global y el commit de unión la necesita.
+  git(mono, 'config', 'user.email', 'a@b.c');
+  git(mono, 'config', 'user.name', 'A');
   put(mono, 'api/a.ts', '1');
   put(mono, 'web/x.ts', 'w');
   git(mono, 'add', '.');
