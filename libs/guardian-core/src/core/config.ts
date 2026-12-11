@@ -9,10 +9,10 @@ import type { GuardianProject } from './types.js';
 const ConfigSchema = z.object({
   server: z.object({ host: z.string().default('127.0.0.1'), port: z.number().int().default(7777) }).default({}),
   provider: z.object({
-    // anthropic | claude-code | openai | gemini | ollama | openai-compatible
-    name: z.enum(['anthropic', 'claude-code', 'openai', 'gemini', 'ollama', 'openai-compatible']).default('anthropic'),
+    // anthropic | claude-code | openai | gemini | qwen | ollama | openai-compatible
+    name: z.enum(['anthropic', 'claude-code', 'openai', 'gemini', 'qwen', 'ollama', 'openai-compatible']).default('anthropic'),
     model: z.string().default(''),
-    /** Solo para "openai-compatible": URL base (https, o http a localhost). */
+    /** "openai-compatible": URL base (https, o http a localhost). "qwen": la URL de la región. */
     baseUrl: z.string().optional(),
     maxTokens: z.number().int().positive().default(8000),
     keychainService: z.string().default('guardian'),

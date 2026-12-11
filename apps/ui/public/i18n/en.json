@@ -3342,5 +3342,21 @@
 "Rechazaste su última propuesta": "You rejected its latest proposal",
 "{0} está pensando…": "{0} is thinking…",
   "Historias unidas (sin cambiar archivos) y carpeta publicada.": "Histories joined (no files changed) and folder published.",
-  "Unir con lo ya publicado y subir": "Join with what is already published and push"
+  "Unir con lo ya publicado y subir": "Join with what is already published and push",
+  "Qwen (qwen.ai)": "Qwen (qwen.ai)",
+  "Modelos Qwen con tu API key de Qwen Cloud (home.qwencloud.com, antes Alibaba Cloud Model Studio), por su endpoint compatible con OpenAI. El inicio de sesión con la cuenta de qwen.ai ya no da acceso a la API (su plan gratis terminó en abril de 2026): hace falta una clave. Cada clave sirve solo en la región o el plan donde la creaste.": "Qwen models with your Qwen Cloud API key (home.qwencloud.com, formerly Alibaba Cloud Model Studio), through its OpenAI-compatible endpoint. Signing in with a qwen.ai account no longer gives API access (its free plan ended in April 2026): you need a key. Each key only works in the region or plan where you created it.",
+  "qwen-max, qwen-plus o qwen-flash, o el nombre exacto de la lista de modelos de tu región (p. ej. un Qwen Coder)": "qwen-max, qwen-plus or qwen-flash, or the exact name from your region's model list (e.g. a Qwen Coder)",
+  "La misma región donde creaste la API key en Qwen Cloud (": "The same region where you created the API key in Qwen Cloud (",
+  "): una clave de otra región se rechaza (401).": "): a key from another region is rejected (401).",
+  "Internacional (Singapur)": "International (Singapore)",
+  "Estados Unidos (Virginia)": "United States (Virginia)",
+  "Coding Plan (suscripción, internacional)": "Coding Plan (subscription, international)",
+  "China continental (Pekín)": "Mainland China (Beijing)",
+  "Un modelo descargado con \"ollama pull\" (p. ej. llama3.1, qwen3 o qwen2.5-coder)": "A model downloaded with \"ollama pull\" (e.g. llama3.1, qwen3 or qwen2.5-coder)",
+  "DeepSeek, Groq, LM Studio, OpenRouter, Together u otro servicio con API tipo OpenAI (también Qwen alojado por terceros).": "DeepSeek, Groq, LM Studio, OpenRouter, Together or another OpenAI-style API (also Qwen hosted by third parties).",
+  "Analizar con Guardian": "Analyze with Guardian",
+  "Analizar selección con Guardian": "Analyze selection with Guardian",
+  "Buscando relaciones…": "Finding relations…",
+  "Guardian explica qué hace, con qué se relaciona en el proyecto y qué impacta": "Guardian explains what it does, what it relates to in the project and what it affects",
+  "Selecciona el código que quieres analizar.": "Select the code you want to analyze."
 }

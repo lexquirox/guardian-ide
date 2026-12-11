@@ -567,6 +567,52 @@ export function searchProject(project: GuardianProject, query: string, max = 40)
   return out;
 }
 
+/**
+ * Recorre los archivos de código del proyecto (mismas exclusiones y bloqueos que la búsqueda).
+ * `visit` devuelve false para detener el recorrido.
+ */
+export function forEachCodeFile(project: GuardianProject, visit: (path: string, content: string) => boolean | void, maxFiles = 6000): void {
+  let scanned = 0;
+  let stop = false;
+  const walk = (dir: string, rel: string): void => {
+    if (stop) return;
+    let names: string[];
+    try {
+      names = readdirSync(dir).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (stop) return;
+      if (HIDDEN_DIRS.has(name) || name === '.guardian') continue;
+      const path = rel ? `${rel}/${name}` : name;
+      let st;
+      try {
+        st = lstatSync(join(dir, name));
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) {
+        walk(join(dir, name), path);
+        continue;
+      }
+      if (!st.isFile() || st.size > 400_000 || !SEARCH_EXT.test(name) || isLocked(path, project)) continue;
+      if (++scanned > maxFiles) {
+        stop = true;
+        return;
+      }
+      let content: string;
+      try {
+        content = readFileSync(join(dir, name), 'utf8');
+      } catch {
+        continue;
+      }
+      if (visit(path, content) === false) stop = true;
+    }
+  };
+  walk(project.root, '');
+}
+
 export function referencedFiles(project: GuardianProject, text: string, already: string[] = [], max = 20): { path: string; content: string }[] {
   const have = new Set(already.map((p) => normalizePath(p)));
   const out: { path: string; content: string }[] = [];

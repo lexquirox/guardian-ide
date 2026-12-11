@@ -15,6 +15,7 @@ export * from './file-scan.js';
 export * from './endpoints.js';
 export * from './proposal.js';
 export * from './workspace.js';
+export * from './selection.js';
 export * from './inspect.js';
 export * from './chat.js';
 export * from './snapshot.js';

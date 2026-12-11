@@ -122,6 +122,8 @@ import {
   diagnose,
   endpointIndex,
   inspectFile,
+  selectionPrompt,
+  selectionRelations,
   findFiles,
   listTree,
   LOCKED_CONTROLS,
@@ -1074,6 +1076,15 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   async workspaceKeyLine(path: string, key: string) {
     const f = readWorkspaceFile(this.project, path);
     return yamlKeyLine(f.content, key) ?? null;
+  }
+
+  /** Relaciones del fragmento seleccionado (sin IA) y el pedido para el chat. */
+  async workspaceRelations(path: string, text: string, startLine: number) {
+    const f = readWorkspaceFile(this.project, path, { offset: 0 }); // valida ruta y bloqueos
+    const fragment = String(text ?? '').slice(0, 20_000);
+    if (!fragment.trim()) throw new Error('Selecciona el código que quieres analizar.');
+    const r = selectionRelations(this.project, path, fragment, Math.max(1, Math.floor(Number(startLine) || 1)), f.content);
+    return { ...r, prompt: selectionPrompt(r) };
   }
 
   async workspaceFind(query: string) {

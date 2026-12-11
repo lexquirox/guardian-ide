@@ -14,7 +14,7 @@ import { HighlightStyle, bracketMatching, foldGutter, indentOnInput, syntaxHighl
 import { tags as t } from '@lezer/highlight';
 import { lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
-import { Compartment, EditorState, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, StateField, type Extension } from '@codemirror/state';
 import {
   EditorView,
   crosshairCursor,
@@ -26,6 +26,8 @@ import {
   keymap,
   lineNumbers,
   rectangularSelection,
+  showTooltip,
+  type Tooltip,
 } from '@codemirror/view';
 import type { DiagnosticDto } from '@guardian/contracts';
 
@@ -69,6 +71,23 @@ const guardianHighlight = HighlightStyle.define([
   { tag: t.invalid, color: 'var(--color-danger)' },
 ]);
 
+/** Fragmento seleccionado, en líneas completas (para analizarlo con Guardian). */
+export interface EditorSelection {
+  text: string;
+  startLine: number;
+  endLine: number;
+}
+
+/** Selección expandida a líneas completas; undefined si no hay nada seleccionado. */
+function selectionOf(state: EditorState): EditorSelection | undefined {
+  const sel = state.selection.main;
+  if (sel.empty || !state.sliceDoc(sel.from, sel.to).trim()) return undefined;
+  const first = state.doc.lineAt(sel.from);
+  // Si la selección termina al inicio de una línea, esa línea no cuenta.
+  const last = state.doc.lineAt(sel.to > sel.from && state.doc.lineAt(sel.to).from === sel.to ? sel.to - 1 : sel.to);
+  return { text: state.sliceDoc(first.from, last.to), startLine: first.number, endLine: last.number };
+}
+
 /** Colores del editor tomados de los tokens (cambian con el tema). */
 const guardianTheme = EditorView.theme({
   '&': { height: '100%', color: 'var(--color-text)', backgroundColor: 'var(--color-surface)', fontSize: 'var(--font-sm)' },
@@ -91,6 +110,10 @@ const guardianTheme = EditorView.theme({
   '.cm-minimap-gutter': { borderLeft: '1px solid var(--color-border)' },
   '.cm-lintRange-warning': { backgroundImage: 'none', textDecoration: 'underline wavy var(--color-warning)', textUnderlineOffset: '3px' },
   '.cm-lintRange-error': { backgroundImage: 'none', textDecoration: 'underline wavy var(--color-danger)', textUnderlineOffset: '3px' },
+  '.cm-tooltip.cm-guardian-ask': { border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', background: 'var(--color-surface)', boxShadow: 'var(--shadow-md)', padding: '2px' },
+  '.cm-guardian-ask button': { display: 'inline-flex', alignItems: 'center', gap: 'var(--space-2)', minHeight: '28px', padding: '0 var(--space-3)', border: '0', borderRadius: 'var(--radius-sm)', background: 'var(--color-primary)', color: 'var(--color-primary-contrast)', font: 'inherit', fontSize: 'var(--font-xs)', fontWeight: '600', cursor: 'pointer' },
+  '.cm-guardian-ask button:hover': { background: 'var(--color-primary-strong)' },
+  '.cm-guardian-ask kbd': { fontFamily: 'inherit', fontSize: 'var(--font-xs)', opacity: '0.8' },
 });
 
 /**
@@ -114,8 +137,12 @@ export class CodeEditor implements OnDestroy {
   readonly diagnostics = input<DiagnosticDto[]>([]);
   readonly changed = output<string>();
   readonly save = output<void>();
-  /** Posición del cursor para la barra de estado. */
-  readonly cursor = output<{ line: number; col: number; selected: number }>();
+  /** Posición del cursor para la barra de estado (y la selección, para el contexto del chat). */
+  readonly cursor = output<{ line: number; col: number; selected: number; selection?: EditorSelection }>();
+  /** «Analizar con Guardian» sobre lo seleccionado (botón junto a la selección o ⌘⌥A). */
+  readonly analyze = output<EditorSelection>();
+  /** Muestra el botón «Analizar con Guardian» al seleccionar. */
+  readonly canAnalyze = input(false);
   /** Muestra el minimapa a la derecha (como VS Code). */
   readonly minimap = input(true);
   /** Archivos grandes abiertos por partes: se pueden leer, buscar y copiar, no editar. */
@@ -201,11 +228,58 @@ export class CodeEditor implements OnDestroy {
           if (u.docChanged || u.selectionSet) {
             const sel = u.state.selection.main;
             const line = u.state.doc.lineAt(sel.head);
-            this.cursor.emit({ line: line.number, col: sel.head - line.from + 1, selected: Math.abs(sel.to - sel.from) });
+            this.cursor.emit({ line: line.number, col: sel.head - line.from + 1, selected: Math.abs(sel.to - sel.from), selection: selectionOf(u.state) });
           }
         }),
+        ...(this.canAnalyze() ? [this.askTooltip(), keymap.of([{ key: 'Mod-Alt-a', preventDefault: true, run: (v) => this.ask(v.state) }])] : []),
         guardianTheme,
       ],
+    });
+  }
+
+  private ask(state: EditorState): boolean {
+    const s = selectionOf(state);
+    if (!s) return false;
+    this.analyze.emit(s);
+    return true;
+  }
+
+  /** Botón flotante junto a la selección, como en los IDE con asistente. */
+  private askTooltip(): Extension {
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const make = (state: EditorState): readonly Tooltip[] => {
+      const sel = state.selection.main;
+      if (sel.empty || !selectionOf(state)) return [];
+      return [
+        {
+          pos: sel.head,
+          above: sel.head === sel.from,
+          strictSide: false,
+          arrow: false,
+          create: (view) => {
+            const dom = document.createElement('div');
+            dom.className = 'cm-guardian-ask';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.title = 'Guardian explica qué hace, con qué se relaciona en el proyecto y qué impacta';
+            const label = document.createElement('span');
+            label.textContent = 'Analizar con Guardian';
+            const kbd = document.createElement('kbd');
+            kbd.textContent = mac ? '⌘⌥A' : 'Ctrl+Alt+A';
+            btn.append(label, kbd);
+            // mousedown sin foco: la selección no se pierde al pulsar.
+            btn.addEventListener('mousedown', (e) => e.preventDefault());
+            btn.addEventListener('click', () => this.ask(view.state));
+            dom.append(btn);
+            return { dom };
+          },
+        },
+      ];
+    };
+    return StateField.define<readonly Tooltip[]>({
+      create: make,
+      update: (value, tr) => (tr.docChanged || tr.selection ? make(tr.state) : value),
+      provide: (f) => showTooltip.computeN([f], (state) => state.field(f)),
     });
   }
 

@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 import type { DiagnosticDto, EndpointIndexDto, FileInspectionDto, GuardianFileGroupDto, TreeEntryDto } from '@guardian/contracts';
 import { GuardianClient, type ExternalEditor } from '../core/guardian-client';
 import { WorkContext } from '../core/work-context';
-import { CodeEditor } from '../shared/code-editor';
+import { CodeEditor, type EditorSelection } from '../shared/code-editor';
 import { FileIcon, MethodBadge } from '../shared/file-icon';
 import { Icon } from '../shared/icon';
 import { Inspector } from '../shared/inspector';
@@ -72,6 +72,12 @@ function readExplorerLayout(): ExplorerLayout {
   } catch {
     return d;
   }
+}
+
+/** Selección con número de línea (máx. 6000 caracteres, lo que acepta el chat). */
+function numbered(sel: EditorSelection): string {
+  const text = sel.text.split('\n').map((l, i) => `${sel.startLine + i}| ${l}`).join('\n');
+  return text.length > 6000 ? `${text.slice(0, 5950)}\n… (selección recortada)` : text;
 }
 
 @Component({
@@ -346,7 +352,9 @@ function readExplorerLayout(): ExplorerLayout {
                 [language]="t.language"
                 [diagnostics]="t.diagnostics"
                 (changed)="onEdit(t.path, $event)"
+                [canAnalyze]="true"
                 (cursor)="cursor.set($event)"
+                (analyze)="analyzeSelection(t.path, $event)"
                 (save)="saveActive()"
               />
             </div>
@@ -384,6 +392,11 @@ function readExplorerLayout(): ExplorerLayout {
             @if (t.inspection?.endpoints?.length) { <span class="sb">{{ t.inspection!.endpoints.length }} endpoint(s)</span> }
             <span class="spacer"></span>
             <span class="sb">Ln {{ cursor().line }}, Col {{ cursor().col }}@if (cursor().selected) { ({{ cursor().selected }} sel.) }</span>
+            @if (cursor().selection; as s) {
+              <button type="button" class="sb sb--btn" [disabled]="analyzing()" (click)="analyzeSelection(current()!.path, s)" title="Guardian explica qué hace, con qué se relaciona en el proyecto y qué impacta">
+                {{ analyzing() ? 'Buscando relaciones…' : 'Analizar selección con Guardian' }}
+              </button>
+            }
             <span class="sb">Espacios: 2</span>
             <span class="sb">UTF-8</span>
             <span class="sb">LF</span>
@@ -623,7 +636,8 @@ export class Archivos implements OnDestroy {
   protected readonly query = signal('');
   protected readonly results = signal<string[]>([]);
   protected readonly saving = signal(false);
-  protected readonly cursor = signal({ line: 1, col: 1, selected: 0 });
+  protected readonly cursor = signal<{ line: number; col: number; selected: number; selection?: EditorSelection }>({ line: 1, col: 1, selected: 0 });
+  protected readonly analyzing = signal(false);
   protected readonly message = signal<{ text: string; bad: boolean } | undefined>(undefined);
   protected readonly editor = viewChild(CodeEditor);
 
@@ -685,7 +699,8 @@ export class Archivos implements OnDestroy {
       if (!t) return this.work.clear(['file', 'line', 'snippet', 'endpoint']);
       const lines = t.content.split('\n');
       const from = Math.max(0, c.line - 13);
-      const snippet = lines.slice(from, c.line + 12).map((l, i) => `${from + i + 1}| ${l}`).join('\n');
+      // Con texto seleccionado, el chat recibe la selección; si no, las líneas alrededor del cursor.
+      const snippet = c.selection ? numbered(c.selection) : lines.slice(from, c.line + 12).map((l, i) => `${from + i + 1}| ${l}`).join('\n');
       const eps = t.inspection?.endpoints ?? [];
       const focus = this.focusLine();
       const ep = eps.find((e) => e.line === focus) ?? [...eps].reverse().find((e) => e.line <= c.line);
@@ -702,6 +717,24 @@ export class Archivos implements OnDestroy {
         .then((line) => (line ? this.openAt(r, line) : this.open(r)))
         .catch(() => this.open(r));
     });
+  }
+
+  /**
+   * «Analizar con Guardian»: Guardian busca en el proyecto (sin IA) dónde se usa lo seleccionado,
+   * qué usa, quién importa el archivo, endpoints y pruebas; luego lo envía al chat como pregunta
+   * con la selección como contexto. La IA explica qué hace, sus relaciones y el impacto de cambiarlo.
+   */
+  protected async analyzeSelection(path: string, sel: EditorSelection): Promise<void> {
+    if (this.analyzing()) return;
+    this.analyzing.set(true);
+    try {
+      const r = await this.client.workspace.relations(path, sel.text, sel.startLine);
+      this.work.askChat(r.prompt, { send: true, context: { file: path, line: sel.startLine, snippet: numbered(sel) } });
+    } catch (e) {
+      this.message.set({ text: (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), bad: true });
+    } finally {
+      this.analyzing.set(false);
+    }
   }
 
   private restoring = true;

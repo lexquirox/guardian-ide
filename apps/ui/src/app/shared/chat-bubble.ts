@@ -3,7 +3,7 @@ import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
-import type { AgentStatusDto, ChatListItemDto, ChatMessageDto, ChatSessionDto, PendingProposalDto } from '@guardian/contracts';
+import type { AgentStatusDto, ChatContextDto, ChatListItemDto, ChatMessageDto, ChatSessionDto, PendingProposalDto } from '@guardian/contracts';
 import { Attention } from '../core/attention';
 import { AttentionAlerts } from './attention-alerts';
 import { GuardianClient } from '../core/guardian-client';
@@ -691,6 +691,13 @@ export class ChatBubble implements OnDestroy {
         this.agentId.set(mark[1]);
       }
       this.draft.set(req.text.replace(/\s*<!--\s*guardian:agente\s+[a-z0-9-]+\s*-->/g, ''));
+      // «Analizar con Guardian»: se envía enseguida como pregunta (no cambia archivos).
+      if (req.send && !mark) {
+        this.mode.set('preguntar');
+        void this.refreshList();
+        setTimeout(() => void this.send(req.context), 30);
+        return;
+      }
       void this.refreshList();
       setTimeout(() => {
         this.grow();
@@ -1158,7 +1165,7 @@ export class ChatBubble implements OnDestroy {
     void this.router.navigate(['/archivos']);
   }
 
-  protected async send(): Promise<void> {
+  protected async send(contextOverride?: ChatContextDto): Promise<void> {
     if (this.mode() === 'cambio') return this.sendTask();
     const text = this.draft().trim();
     const images = this.pending();
@@ -1169,7 +1176,7 @@ export class ChatBubble implements OnDestroy {
     this.error.set('');
     const index = this.messages().length;
     // En el teléfono la ruta de la PWA no dice nada del proyecto: sin contexto de pantalla.
-    const context = this.withContext() && !this.page() ? { ...this.ctx(), route: this.url().split('?')[0] } : undefined;
+    const context = contextOverride ? { ...contextOverride, route: this.url().split('?')[0] } : this.withContext() && !this.page() ? { ...this.ctx(), route: this.url().split('?')[0] } : undefined;
 
     // Muestra el mensaje enseguida, antes de la respuesta.
     const optimistic: ChatMessageDto = { role: 'user', content: text, at: new Date().toISOString(), context };

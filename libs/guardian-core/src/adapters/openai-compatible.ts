@@ -12,11 +12,13 @@ export interface OpenAICompatibleOptions {
   label?: string;
   /** Id del proveedor para el registro de consumo (openai, gemini, ollama…). */
   providerId?: string;
+  /** Qué revisar cuando la clave se rechaza (401/403), p. ej. la región en Qwen. */
+  authHint?: string;
 }
 
 /**
  * Proveedor para cualquier API compatible con OpenAI Chat Completions:
- * OpenAI, Google Gemini (endpoint de compatibilidad), Ollama, LM Studio, DeepSeek, Groq…
+ * OpenAI, Google Gemini (endpoint de compatibilidad), Qwen (Model Studio), Ollama, LM Studio, DeepSeek, Groq…
  */
 export class OpenAICompatibleProvider implements LlmProvider {
   readonly info: LlmProvider['info'];
@@ -48,15 +50,27 @@ export class OpenAICompatibleProvider implements LlmProvider {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (this.o.getApiKey) headers.authorization = `Bearer ${await this.o.getApiKey()}`;
 
-    const res = await fetch(`${this.o.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ model: req.model || this.o.model, messages, [this.o.tokensParam ?? 'max_tokens']: this.o.maxTokens }),
-      signal: AbortSignal.timeout(180_000),
-    });
+    const body = { model: req.model || this.o.model, messages, [this.o.tokensParam ?? 'max_tokens']: this.o.maxTokens };
+    const send = (extra: Record<string, unknown> = {}) =>
+      fetch(`${this.o.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...body, ...extra }),
+        signal: AbortSignal.timeout(180_000),
+      });
+    let res = await send();
     if (!res.ok) {
-      const body = await res.text();
-      throw new Error(`${this.o.label ?? 'API'} ${res.status}: ${body.slice(0, 500)}`);
+      let text = await res.text();
+      // Los Qwen3 abiertos (y otros modelos «híbridos») piensan por defecto y sin streaming exigen
+      // enable_thinking=false: se reintenta una vez así. Los demás modelos no reciben el parámetro.
+      if (res.status === 400 && /enable_thinking/i.test(text)) {
+        res = await send({ enable_thinking: false });
+        if (!res.ok) text = await res.text();
+      }
+      if (!res.ok) {
+        const hint = (res.status === 401 || res.status === 403) && this.o.authHint ? ` ${this.o.authHint}` : '';
+        throw new Error(`${this.o.label ?? 'API'} ${res.status}: ${text.slice(0, 500)}${hint}`);
+      }
     }
     const data = (await res.json()) as {
       model?: string;

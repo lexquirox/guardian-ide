@@ -193,7 +193,8 @@ En el escritorio: **Ajustes → Asistente de IA**. Cada proveedor tiene botón *
 | Claude (API key) | Clave de Claude Console. Recomendado; el único válido si distribuyes la app. |
 | Claude Code (tu sesión) | Tu CLI oficial: el botón abre la Terminal con `claude`, escribes `/login` y luego **Verificar sesión**. Guardian lo usa con `claude -p` sin herramientas, en una carpeta temporal, y nunca ve tus credenciales. Uso personal. |
 | OpenAI · Google Gemini | API key |
-| Ollama (local) | Sin clave; el código no sale de tu equipo |
+| Qwen (qwen.ai) | API key de Qwen Cloud ([home.qwencloud.com](https://home.qwencloud.com/api-keys), antes Model Studio) y su región o plan (Internacional/Singapur, EE. UU., Hong Kong, China o Coding Plan): la clave solo sirve donde se creó. El login con la cuenta de qwen.ai ya no da acceso a la API. Modelos como `qwen-plus`, `qwen-max` o `qwen-flash`. |
+| Ollama (local) | Sin clave; el código no sale de tu equipo (también Qwen local: `qwen3`, `qwen2.5-coder`) |
 | Compatible con OpenAI | DeepSeek, Groq, LM Studio, OpenRouter… (URL https o localhost) |
 
 > Anthropic no permite que apps de terceros ofrezcan el inicio de sesión de Claude.ai a otras personas ni usen tokens de suscripción por ellas. Por eso Guardian no implementa ese login: usa tu propio Claude Code o una API key.

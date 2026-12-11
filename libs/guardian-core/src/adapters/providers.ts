@@ -3,7 +3,14 @@ import { AnthropicProvider } from './anthropic.js';
 import { ClaudeCodeProvider } from './claude-code.js';
 import { OpenAICompatibleProvider } from './openai-compatible.js';
 
-export type ProviderId = 'anthropic' | 'claude-code' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible';
+export type ProviderId = 'anthropic' | 'claude-code' | 'openai' | 'gemini' | 'qwen' | 'ollama' | 'openai-compatible';
+
+/** Región de un proveedor con varias (Qwen): cada una tiene su URL y sus propias claves. */
+export interface ProviderRegion {
+  id: string;
+  label: string;
+  baseUrl: string;
+}
 
 export interface ProviderPreset {
   id: ProviderId;
@@ -13,9 +20,11 @@ export interface ProviderPreset {
   auth: 'api-key' | 'session' | 'none';
   /** Nombre del secreto (Keychain / safeStorage) donde va la clave. */
   keyName?: string;
-  /** URL fija; solo "openai-compatible" acepta una propia. */
+  /** URL fija; solo "openai-compatible" acepta una propia. Con regiones, es la de la primera. */
   baseUrl?: string;
   customBaseUrl?: boolean;
+  /** Regiones a elegir (la clave solo sirve en la región donde se creó). */
+  regions?: readonly ProviderRegion[];
   defaultModel?: string;
   modelHint: string;
   docsUrl: string;
@@ -61,19 +70,38 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     docsUrl: 'https://ai.google.dev/gemini-api/docs/openai',
   },
   {
+    id: 'qwen',
+    label: 'Qwen (qwen.ai)',
+    description: 'Modelos Qwen con tu API key de Qwen Cloud (home.qwencloud.com, antes Alibaba Cloud Model Studio), por su endpoint compatible con OpenAI. El inicio de sesión con la cuenta de qwen.ai ya no da acceso a la API (su plan gratis terminó en abril de 2026): hace falta una clave. Cada clave sirve solo en la región o el plan donde la creaste.',
+    auth: 'api-key',
+    keyName: 'qwen_api_key',
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    regions: [
+      { id: 'singapur', label: 'Internacional (Singapur)', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
+      { id: 'virginia', label: 'Estados Unidos (Virginia)', baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1' },
+      { id: 'hong-kong', label: 'Hong Kong', baseUrl: 'https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1' },
+      { id: 'pekin', label: 'China continental (Pekín)', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+      // Suscripción para herramientas de programación (clave propia del plan, distinta de la de pago por uso).
+      { id: 'coding-plan', label: 'Coding Plan (suscripción, internacional)', baseUrl: 'https://coding-intl.dashscope.aliyuncs.com/v1' },
+    ],
+    defaultModel: 'qwen-plus',
+    modelHint: 'qwen-max, qwen-plus o qwen-flash, o el nombre exacto de la lista de modelos de tu región (p. ej. un Qwen Coder)',
+    docsUrl: 'https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope', // claves: https://home.qwencloud.com/api-keys
+  },
+  {
     id: 'ollama',
     label: 'Ollama (local)',
     description: 'Modelos en tu propia máquina, sin internet ni claves. El código no sale de tu equipo.',
     auth: 'none',
     baseUrl: 'http://localhost:11434/v1',
     defaultModel: 'llama3.1',
-    modelHint: 'Un modelo descargado con "ollama pull"',
+    modelHint: 'Un modelo descargado con "ollama pull" (p. ej. llama3.1, qwen3 o qwen2.5-coder)',
     docsUrl: 'https://github.com/ollama/ollama/blob/main/docs/openai.md',
   },
   {
     id: 'openai-compatible',
     label: 'Compatible con OpenAI',
-    description: 'DeepSeek, Groq, LM Studio, OpenRouter u otro servicio con API tipo OpenAI.',
+    description: 'DeepSeek, Groq, LM Studio, OpenRouter, Together u otro servicio con API tipo OpenAI (también Qwen alojado por terceros).',
     auth: 'api-key',
     keyName: 'compatible_api_key',
     customBaseUrl: true,
@@ -93,6 +121,13 @@ export function presetOf(id: string): ProviderPreset {
   const p = PROVIDER_PRESETS.find((x) => x.id === id);
   if (!p) throw new Error(`Proveedor desconocido: ${id}`);
   return p;
+}
+
+/** URL de la región elegida (o la primera si no hay o no es una de las suyas). */
+export function regionBaseUrl(preset: ProviderPreset, baseUrl?: string): string | undefined {
+  if (!preset.regions?.length) return preset.baseUrl;
+  const clean = (baseUrl ?? '').trim().replace(/\/+$/, '');
+  return preset.regions.find((r) => r.baseUrl === clean)?.baseUrl ?? preset.regions[0]!.baseUrl;
 }
 
 /** Solo https, o http hacia la propia máquina (modelos locales). */
@@ -124,7 +159,7 @@ export function createProvider(sel: ProviderSelection, getKey: (keyName: string)
   if (!model) throw new Error(`Indica el modelo para ${preset.label}.`);
   if (preset.id === 'anthropic') return new AnthropicProvider(() => getKey(preset.keyName!), model, maxTokens);
 
-  const baseUrl = preset.customBaseUrl ? assertSafeBaseUrl(sel.baseUrl ?? '') : preset.baseUrl!;
+  const baseUrl = preset.customBaseUrl ? assertSafeBaseUrl(sel.baseUrl ?? '') : regionBaseUrl(preset, sel.baseUrl)!;
   return new OpenAICompatibleProvider({
     baseUrl,
     model,
@@ -133,6 +168,7 @@ export function createProvider(sel: ProviderSelection, getKey: (keyName: string)
     providerId: preset.id,
     tokensParam: preset.id === 'openai' ? 'max_completion_tokens' : 'max_tokens',
     getApiKey: preset.auth === 'api-key' ? () => getKey(preset.keyName!) : undefined,
+    ...(preset.id === 'qwen' ? { authHint: 'Revisa la clave y que sea de la misma región o plan que elegiste: una clave de otra región (o del Coding Plan en pago por uso) responde 401 invalid_api_key.' } : {}),
   });
 }
 

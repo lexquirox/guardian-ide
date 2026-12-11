@@ -384,6 +384,8 @@ export interface LlmPresetDto {
   description: string;
   auth: 'api-key' | 'session' | 'none';
   customBaseUrl?: boolean;
+  /** Regiones a elegir (Qwen): la clave solo sirve en la región donde se creó. */
+  regions?: Array<{ id: string; label: string; baseUrl: string }>;
   defaultModel?: string;
   modelHint: string;
   docsUrl: string;
@@ -1385,6 +1387,8 @@ export interface WorkspaceApi {
   workspaceCreateControl(input: NewSecurityControlDto): Promise<{ path: string; id: string; line?: number }>;
   /** Línea (1-based) de una clave con puntos (resources.pid) en un YAML; null si no está. */
   workspaceKeyLine(path: string, key: string): Promise<number | null>;
+  /** «Analizar con Guardian»: relaciones de un fragmento en el proyecto (sin IA) y el pedido para el chat. */
+  workspaceRelations(path: string, text: string, startLine: number): Promise<SelectionRelationsDto>;
 }
 
 export interface GuardianFileGroupDto {
@@ -1394,6 +1398,26 @@ export interface GuardianFileGroupDto {
 }
 
 /** Chat de desarrollo. */
+/** Relaciones de un fragmento seleccionado en el editor (búsqueda real en el proyecto). */
+export interface SelectionHitDto {
+  path: string;
+  line: number;
+  text: string;
+}
+export interface SelectionRelationsDto {
+  file: string;
+  startLine: number;
+  endLine: number;
+  declared: { name: string; kind: string; line: number }[];
+  usedBy: { name: string; total: number; hits: SelectionHitDto[] }[];
+  uses: { name: string; definedAt?: SelectionHitDto }[];
+  importers: SelectionHitDto[];
+  endpoints: string[];
+  tests: SelectionHitDto[];
+  partial: boolean;
+  /** Pedido listo para el chat (incluye lo encontrado, con rutas para adjuntar los archivos). */
+  prompt: string;
+}
 export interface ChatContextDto {
   route?: string;
   file?: string;

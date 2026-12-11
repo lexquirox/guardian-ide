@@ -29,7 +29,7 @@ import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudi
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
 import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
-import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
+import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, regionBaseUrl, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
  * Las apps abiertas desde el Dock/escritorio heredan un PATH mínimo y no ven
@@ -1287,8 +1287,8 @@ ipcMain.handle('llm:status', async (e) => {
   const keys: Record<string, boolean> = {};
   for (const p of PROVIDER_PRESETS) if (p.keyName) keys[p.id] = !!getSecret(p.keyName);
   return {
-    presets: PROVIDER_PRESETS.map(({ id, label, description, auth, customBaseUrl, defaultModel, modelHint, docsUrl }) => ({
-      id, label, description, auth, customBaseUrl, defaultModel, modelHint, docsUrl,
+    presets: PROVIDER_PRESETS.map(({ id, label, description, auth, customBaseUrl, regions, defaultModel, modelHint, docsUrl }) => ({
+      id, label, description, auth, customBaseUrl, regions: regions ? [...regions] : undefined, defaultModel, modelHint, docsUrl,
     })),
     selected: readSettings().llm,
     keys,
@@ -1302,7 +1302,8 @@ ipcMain.handle('llm:save', async (e, dto: unknown) => {
   const preset = presetOf(d.id);
   const model = typeof d.model === 'string' ? d.model.trim().slice(0, 120) : undefined;
   if (model && !/^[\w.:/@-]+$/.test(model)) throw new Error('Nombre de modelo inválido.');
-  const baseUrl = preset.customBaseUrl ? assertSafeBaseUrl(String(d.baseUrl ?? '')) : undefined;
+  // Con regiones (Qwen) solo vale una de las suyas; las demás no guardan URL.
+  const baseUrl = preset.customBaseUrl ? assertSafeBaseUrl(String(d.baseUrl ?? '')) : preset.regions ? regionBaseUrl(preset, String(d.baseUrl ?? '')) : undefined;
   if (typeof d.apiKey === 'string' && d.apiKey.trim()) {
     if (!preset.keyName) throw new Error('Este proveedor no usa clave.');
     setSecret(preset.keyName, d.apiKey.trim());

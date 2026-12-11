@@ -14,6 +14,7 @@ const ICONS: Record<string, string> = {
   'claude-code': 'terminal',
   openai: 'layers',
   gemini: 'globe',
+  qwen: 'bolt',
   ollama: 'server',
   'openai-compatible': 'code',
 };
@@ -116,6 +117,16 @@ import { AboutCard } from '../shared/about-card';
                 <input [(ngModel)]="model" name="model" [placeholder]="p.defaultModel ?? p.modelHint" autocomplete="off" />
                 <span class="muted">{{ p.modelHint }}</span>
               </label>
+
+              @if (p.regions?.length) {
+                <label class="field">
+                  <span class="field__label">Región</span>
+                  <select [(ngModel)]="baseUrl" name="region">
+                    @for (r of p.regions; track r.id) { <option [value]="r.baseUrl">{{ r.label }}</option> }
+                  </select>
+                  <span class="muted">La misma región donde creaste la API key en Qwen Cloud (<a href="https://home.qwencloud.com/api-keys" target="_blank" rel="noopener">home.qwencloud.com</a>): una clave de otra región se rechaza (401).</span>
+                </label>
+              }
 
               @if (p.customBaseUrl) {
                 <label class="field">
@@ -346,7 +357,7 @@ export class Ajustes {
       const sel = s.selected ?? { id: 'anthropic' };
       this.pick.set(sel.id);
       this.model.set(sel.model ?? '');
-      this.baseUrl.set(sel.baseUrl ?? '');
+      this.baseUrl.set(sel.baseUrl ?? s.presets.find((p) => p.id === sel.id)?.regions?.[0]?.baseUrl ?? '');
     } catch (e) {
       this.loadError.set((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
     }
@@ -356,7 +367,7 @@ export class Ajustes {
     this.pick.set(p.id);
     const sel = this.status()?.selected;
     this.model.set(sel?.id === p.id ? (sel.model ?? '') : '');
-    this.baseUrl.set(sel?.id === p.id ? (sel.baseUrl ?? '') : '');
+    this.baseUrl.set(sel?.id === p.id ? (sel.baseUrl ?? p.regions?.[0]?.baseUrl ?? '') : (p.regions?.[0]?.baseUrl ?? ''));
     this.apiKey.set('');
     this.result.set(undefined);
     this.message.set('');

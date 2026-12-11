@@ -1,7 +1,7 @@
 export interface GuardianConfig {
   server: { host: string; port: number };
   provider: {
-    name: 'anthropic' | 'claude-code' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible';
+    name: 'anthropic' | 'claude-code' | 'openai' | 'gemini' | 'qwen' | 'ollama' | 'openai-compatible';
     model: string;
     baseUrl?: string;
     maxTokens: number;

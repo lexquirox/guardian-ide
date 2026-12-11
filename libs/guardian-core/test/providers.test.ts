@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkClaudeCode, ClaudeCodeProvider } from '../src/adapters/claude-code.js';
 import { OpenAICompatibleProvider } from '../src/adapters/openai-compatible.js';
-import { assertSafeBaseUrl, createProvider, PROVIDER_PRESETS, testProvider } from '../src/adapters/providers.js';
+import { assertSafeBaseUrl, createProvider, PROVIDER_PRESETS, regionBaseUrl, testProvider } from '../src/adapters/providers.js';
 
 async function fakeOpenAI(reply: string) {
   const seen: { path?: string; auth?: string; body?: any } = {};
@@ -157,4 +157,45 @@ case "$input" in *"<instrucciones>"*"motivo"*) echo '{"type":"result","subtype":
 `);
   const msgs = [{ role: 'user' as const, content: 'tarea' }, { role: 'assistant' as const, content: '{}' }, { role: 'user' as const, content: 'motivo' }];
   assert.equal(await new ClaudeCodeProvider({ binary: bin }).complete({ system: 's', messages: msgs, session: { resume: 'vieja' } }), 'COMPLETO');
+});
+
+test('Qwen: región elegida (solo las suyas), modelo por defecto y clave propia', () => {
+  const q = PROVIDER_PRESETS.find((p) => p.id === 'qwen')!;
+  assert.equal(q.keyName, 'qwen_api_key');
+  assert.ok(q.regions?.every((r) => r.baseUrl.startsWith('https://') && r.baseUrl.endsWith('/v1')));
+  assert.equal(regionBaseUrl(q, 'https://dashscope-us.aliyuncs.com/compatible-mode/v1/'), 'https://dashscope-us.aliyuncs.com/compatible-mode/v1');
+  assert.equal(regionBaseUrl(q, 'https://evil.example/v1'), q.regions![0]!.baseUrl, 'una URL ajena vuelve a la región por defecto');
+  assert.equal(regionBaseUrl(q), q.regions![0]!.baseUrl);
+  const p = createProvider({ id: 'qwen' }, async () => 'k');
+  assert.deepEqual(p.info, { name: 'qwen', model: 'qwen-plus' });
+});
+
+test('Qwen: reintenta con enable_thinking=false cuando el modelo lo exige y explica el 401 de región', async () => {
+  const bodies: any[] = [];
+  let status = 400;
+  const server = createServer(async (req: IncomingMessage, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    const b = JSON.parse(raw);
+    bodies.push(b);
+    res.setHeader('content-type', 'application/json');
+    if (status === 401) {
+      res.statusCode = 401;
+      return res.end(JSON.stringify({ error: { code: 'invalid_api_key' } }));
+    }
+    if (b.enable_thinking !== false) {
+      res.statusCode = 400;
+      return res.end(JSON.stringify({ error: { message: 'parameter.enable_thinking must be set to false for non-streaming calls' } }));
+    }
+    res.end(JSON.stringify({ choices: [{ message: { content: 'hola' } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  const p = new OpenAICompatibleProvider({ baseUrl: url, model: 'qwen3-32b', maxTokens: 50, getApiKey: async () => 'k', providerId: 'qwen', label: 'Qwen', authHint: 'Revisa la región.' });
+  assert.equal(await p.complete({ system: 's', messages: [{ role: 'user', content: 'x' }] }), 'hola');
+  assert.equal(bodies.length, 2);
+  assert.equal('enable_thinking' in bodies[0], false, 'la primera vez no se envía');
+  status = 401;
+  await assert.rejects(p.complete({ system: 's', messages: [{ role: 'user', content: 'x' }] }), /401.*Revisa la región/);
+  server.close();
 });
