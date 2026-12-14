@@ -1,4 +1,5 @@
 import { WorkState } from './work-state';
+import { GuardianClient } from '../core/guardian-client';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
@@ -252,12 +253,23 @@ const AREA: Record<DbFindingDto['area'], string> = { rendimiento: 'Rendimiento',
                       <button type="button" class="btn btn--sm" (click)="ask(f.task)"><app-icon name="spark" [size]="14" /> {{ f.status ? 'Encargar de nuevo' : 'Encargar a la IA' }}</button>
                     }
                     <details class="task"><summary>Ver el encargo</summary><p>{{ f.task }}</p></details>
+                    <button type="button" class="link dismiss" (click)="dismiss(f)" title="No aplica o no se corrige así: deja de mostrarse y de encargarse">Descartar</button>
                   </div>
                 </article>
               }
             </div>
           } @empty {
             <p class="muted">Sin hallazgos: el esquema cumple el estándar de base de datos de Guardian.</p>
+          }
+          @if (h.ignored?.length) {
+            <details class="ignored">
+              <summary>{{ h.ignored!.length }} hallazgo(s) descartado(s)</summary>
+              <ul class="plain">
+                @for (x of h.ignored!; track x.id) {
+                  <li>{{ x.title }} <span class="muted">· {{ x.at.slice(0, 10) }}{{ x.reason ? ' · ' + x.reason : '' }}</span> <button type="button" class="link" (click)="restore(x.id)">Restaurar</button></li>
+                }
+              </ul>
+            </details>
           }
         }
       }
@@ -332,6 +344,8 @@ const AREA: Record<DbFindingDto['area'], string> = { rendimiento: 'Rendimiento',
     </ng-template>
   `,
   styles: `
+    .dismiss { margin-left: auto; font-size: var(--font-xs); color: var(--color-text-muted); }
+    .ignored { margin-top: var(--space-3); font-size: var(--font-sm); color: var(--color-text-muted); }
     :host { display: grid; gap: var(--space-3); }
     .summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
     .stats { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: var(--font-sm); }
@@ -427,6 +441,9 @@ const AREA: Record<DbFindingDto['area'], string> = { rendimiento: 'Rendimiento',
 export class DbModelView {
   readonly model = input.required<DataModelDto>();
   readonly openSource = output<string>();
+  /** Se descartó o restauró un hallazgo: la pantalla vuelve a leer el modelo. */
+  readonly changed = output<void>();
+  private readonly client = inject(GuardianClient);
   private readonly router = inject(Router);
   private readonly diagram = viewChild(ErDiagram);
 
@@ -536,6 +553,17 @@ export class DbModelView {
 
   protected jump(name: string): void {
     if (this.isTable(name)) this.show(name);
+  }
+
+  protected async dismiss(f: DbFindingDto): Promise<void> {
+    // Sin diálogos del sistema (Electron no muestra prompt): se descarta y se puede restaurar abajo.
+    await this.client.dbFindingIgnore(f.id, f.title);
+    this.changed.emit();
+  }
+
+  protected async restore(id: string): Promise<void> {
+    await this.client.dbFindingRestore(id);
+    this.changed.emit();
   }
 
   protected openProposal(id: string): void {

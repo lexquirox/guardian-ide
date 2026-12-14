@@ -59,6 +59,7 @@ import type {
   WorkspaceApi,
   SelectionRelationsDto,
   WorkStatusDto,
+  IgnoredFindingDto,
   StrategicSummaryDto,
   HistoryTimelineDto,
   ArchitectureStatusDto,
@@ -643,6 +644,14 @@ export class GuardianClient implements GuardianApi {
   agentReuse(task: string): Promise<AgentReuseDto> {
     return this.ipc ? this.desktop('agentReuse', task) : this.http('POST', '/guardian/agents/reuse', { task });
   }
+  dbFindingIgnore(id: string, title: string, reason?: string): Promise<IgnoredFindingDto[]> {
+    return this.ipc ? this.desktop('dbFindingIgnore', id, title, reason) : this.http('POST', '/guardian/data/findings/ignore', { id, title, reason });
+  }
+
+  dbFindingRestore(id: string): Promise<IgnoredFindingDto[]> {
+    return this.ipc ? this.desktop('dbFindingRestore', id) : this.http('POST', '/guardian/data/findings/restore', { id });
+  }
+
   /** Estado del trabajo ya encargado para cada sugerencia (de cualquier sección). */
   workStatus(tasks: string[]): Promise<Record<string, WorkStatusDto | null>> {
     if (!tasks.length) return Promise.resolve({});

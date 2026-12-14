@@ -972,7 +972,7 @@ export interface DataModelDto {
   extensions?: string[];
   migrations?: string[];
   /** Revisión de rendimiento y arquitectura (leyendo el código, sin conectarse a la base). */
-  health?: { score: number; findings: DbFindingDto[]; strengths: string[] };
+  health?: { score: number; findings: DbFindingDto[]; strengths: string[]; ignored?: IgnoredFindingDto[] };
 }
 export interface BackendOverviewDto {
   api?: string;
@@ -1403,6 +1403,9 @@ export interface WorkspaceApi {
   workspaceRelations(path: string, text: string, startLine: number): Promise<SelectionRelationsDto>;
   /** Estado del trabajo encargado para cada sugerencia (texto del encargo → estado o null). */
   workStatus(tasks: string[]): Promise<Record<string, WorkStatusDto | null>>;
+  /** Descarta un hallazgo de la base (no se muestra ni se encarga) o lo restaura. */
+  dbFindingIgnore(id: string, title: string, reason?: string): Promise<IgnoredFindingDto[]>;
+  dbFindingRestore(id: string): Promise<IgnoredFindingDto[]>;
 }
 
 export interface GuardianFileGroupDto {
@@ -2403,6 +2406,12 @@ export interface AgentReuseDto {
   inProgress?: WorkStatusDto;
 }
 /** Estado del trabajo ya encargado que corresponde a una sugerencia (de cualquier sección). */
+export interface IgnoredFindingDto {
+  id: string;
+  title: string;
+  reason?: string;
+  at: string;
+}
 export interface WorkStatusDto {
   state: 'en-curso' | 'por-aprobar' | 'aplicada' | 'ya-cumplida';
   id: string;

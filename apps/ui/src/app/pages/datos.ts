@@ -52,7 +52,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
         @case ('modelo') {
           @if (model.value(); as m) {
             @if (m.tables.length || m.migrations?.length) {
-              <app-db-model-view [model]="m" (openSource)="openSource($event)" />
+              <app-db-model-view [model]="m" (openSource)="openSource($event)" (changed)="model.reload()" />
             } @else {
               <div class="empty">
                 <app-icon name="layers" [size]="32" />

@@ -164,6 +164,9 @@ import {
   findReusableTask,
   taskFingerprint,
   workStatus,
+  readIgnoredFindings,
+  ignoreFinding,
+  restoreFinding,
   getAgent,
   lastAgentReview,
   parseAgentDraft,
@@ -288,8 +291,20 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
   async dataModel() {
     const { model, health } = this.dbHealthNow();
     // Cada hallazgo con el estado de su encargo: pendiente de aprobar, o aplicado y sigue abierto.
-    const st = workStatus(this.project.root, health.findings.map((f) => f.task));
-    return { ...model, health: { ...health, findings: health.findings.map((f) => (st[f.task] ? { ...f, status: st[f.task]! } : f)) } };
+    // Descartados por la persona: no se muestran ni se encargan (se pueden restaurar).
+    const ignored = readIgnoredFindings(this.project.root);
+    const skip = new Set(ignored.map((x) => x.id));
+    const open = health.findings.filter((f) => !skip.has(f.id));
+    const st = workStatus(this.project.root, open.map((f) => f.task));
+    return { ...model, health: { ...health, findings: open.map((f) => (st[f.task] ? { ...f, status: st[f.task]! } : f)), ignored: ignored.filter((x) => health.findings.some((f) => f.id === x.id)) } };
+  }
+
+  async dbFindingIgnore(id: string, title: string, reason?: string) {
+    return ignoreFinding(this.project.root, String(id ?? ''), String(title ?? ''), reason ? String(reason) : undefined);
+  }
+
+  async dbFindingRestore(id: string) {
+    return restoreFinding(this.project.root, String(id ?? ''));
   }
 
   async backendOverview() {

@@ -56,6 +56,8 @@ export const ALLOWED_METHODS = [
   'workspaceKeyLine',
   'workspaceRelations',
   'workStatus',
+  'dbFindingIgnore',
+  'dbFindingRestore',
   'activity',
   'progress',
   'progressAdd',

@@ -451,6 +451,19 @@ export class GuardianController {
     return this.bad(() => this.guardian.agentDraft(parse(SkillDraftBody, body).description));
   }
 
+  @Post('data/findings/ignore')
+  @HttpCode(200)
+  dbFindingIgnore(@Body() body: unknown) {
+    const b = (body ?? {}) as { id?: unknown; title?: unknown; reason?: unknown };
+    return this.bad(() => this.guardian.dbFindingIgnore(String(b.id ?? ''), String(b.title ?? ''), typeof b.reason === 'string' ? b.reason : undefined));
+  }
+
+  @Post('data/findings/restore')
+  @HttpCode(200)
+  dbFindingRestore(@Body() body: unknown) {
+    return this.bad(() => this.guardian.dbFindingRestore(String((body as { id?: unknown })?.id ?? '')));
+  }
+
   @Post('work/status')
   @HttpCode(200)
   async workStatus(@Body() body: unknown) {

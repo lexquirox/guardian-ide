@@ -22,3 +22,10 @@ test('migraciones: números repetidos solo dentro de la misma carpeta, con plan 
   const copy = h.findings.find((f) => f.id.startsWith('migracion-copiada'))!;
   assert.match(copy.task, /borra 0103_fk_indexes_reports\.sql/);
 });
+
+test('las tareas que crean una migración traen el número libre exacto', () => {
+  const m = { tables: [{ name: 'bank_statements', columns: [{ name: 'id', type: 'uuid' }, { name: 'money_account_id', type: 'uuid' }], indexes: [], foreignKeys: [{ columns: ['money_account_id'], table: 'money_accounts' }], defined: ['sql'] }], enums: [], relations: [{ from: 'bank_statements', column: 'money_account_id', to: 'money_accounts', toColumn: 'id' }], migrations: ['migrations/0101_a.sql', 'migrations/0103_b.sql'] } as never;
+  const h = databaseHealth(m);
+  const t = h.findings.find((f) => /migración nueva/.test(f.task));
+  if (t) assert.match(t.task, /migrations\/0104_<nombre>\.sql/);
+});

@@ -285,6 +285,20 @@ export function databaseHealth(model: DataModel, opts: DbHealthOptions = {}): Db
   if ((model.views ?? []).some((v) => v.materialized)) strengths.push('Vistas materializadas para reportes');
 
   const order: Record<DbLevel, number> = { alta: 0, media: 1, baja: 2 };
+  // Las tareas que crean una migración llevan el número libre exacto: si la IA elige uno usado,
+  // Guardian la rechaza (número repetido) y se paga otro intento.
+  const main = [...byDir.entries()].sort((x, y) => y[1].length - x[1].length)[0];
+  if (main) {
+    const [dir, files] = main;
+    const nums = files.map((f) => Number(num(f)));
+    const width = Math.max(...files.map((f) => num(f).length));
+    const free = String(Math.max(...nums) + 1).padStart(width, '0');
+    for (const f of findings) {
+      if (/migraci[oó]n (nueva|sql versionada|versionada)/i.test(f.task) && !f.task.includes(`${dir}/`)) {
+        f.task += ` Créala como ${dir}/${free}_<nombre>.sql (${free} es el siguiente número libre de esa carpeta; no uses uno existente). Si encargas varios hallazgos, uno a la vez.`;
+      }
+    }
+  }
   findings.sort((a, b) => order[a.level] - order[b.level] || a.area.localeCompare(b.area) || a.title.localeCompare(b.title));
   const score = Math.max(0, 100 - findings.reduce((n, f) => n + WEIGHT[f.level], 0));
   return { score, findings, strengths };
