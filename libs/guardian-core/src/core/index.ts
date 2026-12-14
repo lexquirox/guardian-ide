@@ -19,6 +19,7 @@ export * from './selection.js';
 export * from './impact.js';
 export * from './work-ledger.js';
 export * from './db-ignore.js';
+export { findK6, k6Script } from './k6.js';
 export * from './inspect.js';
 export * from './chat.js';
 export * from './snapshot.js';

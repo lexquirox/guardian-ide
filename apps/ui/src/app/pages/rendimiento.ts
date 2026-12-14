@@ -40,6 +40,13 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
       }
     </header>
 
+    @if (data.value()?.config) {
+      <p class="engine muted">
+        @if (data.value()?.k6) { Generador de carga: <strong>k6</strong> (instalado). «Correr benchmark» crea el script, hace las 3 corridas e importa los resultados solo; si tus rutas viven bajo /api, corrige la URL sola. }
+        @else { Generador de carga: el de Guardian. Para medir con más usuarios sin saturar esta computadora, instala k6 (<code>brew install k6</code>) y Guardian lo usará solo. «Importar k6» es solo para resúmenes .json de corridas hechas fuera. }
+      </p>
+    }
+
     @if (error()) { <p class="load-error" role="alert">{{ error() }}</p> }
     @if (data.error()) { <p class="load-error" role="alert">No se pudo cargar: {{ loadError() }}</p> }
 
@@ -245,6 +252,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
     }
   `,
   styles: `
+    .engine { margin: 0; font-size: var(--font-sm); }
     :host { display: grid; gap: var(--space-4); }
     .head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }
     .head h1 { margin: 0 0 var(--space-1); }

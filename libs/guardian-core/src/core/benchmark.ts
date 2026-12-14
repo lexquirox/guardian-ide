@@ -8,6 +8,7 @@ import { parseVaultRef, readKeychainSecret, writeKeychainSecret } from '../adapt
 import { AuditLog } from './audit.js';
 import { auditFile } from './config.js';
 import type { GuardianProject } from './types.js';
+import { findK6, k6Script, runK6Once } from './k6.js';
 
 /**
  * Benchmark confiable: Guardian no solo mide, también decide si la medición vale.
@@ -154,6 +155,8 @@ export interface BenchmarkResult {
   id: string;
   at: string;
   source: 'guardian' | 'k6';
+  /** Generador de carga usado en una corrida de Guardian: el propio o k6 (si está instalado). */
+  engine?: 'guardian' | 'k6';
   target: { url: string; environment: string };
   environment: { platform: string; cpus: number; cpuModel: string; memGb: number; node: string; loadBefore: number; network: NetworkProfile & { name: string } };
   config: Pick<BenchmarkConfig, 'users' | 'durationSeconds' | 'warmupSeconds' | 'runs' | 'thresholds' | 'regressionPct' | 'maxVariancePct'>;
@@ -310,6 +313,10 @@ export interface BenchmarkHooks {
   fetchImpl?: typeof fetch;
   /** Cabeceras extra (p. ej. las del perfil de carga del propio Guardian). */
   headers?: Record<string, string>;
+  /** Generador: «guardian» fuerza el propio; por defecto k6 si está instalado. */
+  engine?: 'guardian' | 'k6';
+  /** Para pruebas: dónde está k6 (o undefined = no instalado). */
+  findK6?: () => string | undefined;
 }
 
 function pidSampler(pid: number): () => { rssMb: number; cpuPct?: number } | undefined {
@@ -642,7 +649,7 @@ export function lastProbe(root: string): { at: string; url: string; auth: boolea
 
 /** Corre el benchmark según .guardian/benchmark.yaml (o la config dada), lo juzga y lo guarda. */
 export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHooks = {}, override?: BenchmarkConfig): Promise<BenchmarkResult> {
-  const cfg = override ?? readBenchmarkConfig(project.root);
+  let cfg = override ?? readBenchmarkConfig(project.root);
   if (!cfg) throw new BenchmarkError('El proyecto no tiene .guardian/benchmark.yaml. Créalo desde Rendimiento.');
   if (cfg.target.environment === 'produccion') throw new BenchmarkError('No se corre carga contra producción: el rate-limit y los usuarios reales falsean el resultado (y los afectas). Usa staging.');
   // Con un servidor remoto la red es la real (tu conexión): simular otra encima la contaría dos veces.
@@ -655,7 +662,20 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
   const preflight = await probeScenarios(cfg, headers, hooks.fetchImpl);
   mkdirSync(dir(project.root), { recursive: true });
   writeFileSync(join(dir(project.root), 'probe.json'), JSON.stringify({ at: new Date().toISOString(), url: cfg.target.url, auth: !!cfg.target.authEnv, results: preflight }, null, 2));
-  const working = cfg.scenarios.filter((s) => preflight.find((p) => p.name === s.name)?.ok);
+  let working = cfg.scenarios.filter((s) => preflight.find((p) => p.name === s.name)?.ok);
+  // Rutas bajo /api (setGlobalPrefix): si con /api responden, se corrige la URL sola y se sigue.
+  if (!working.length && !/\/api\/?$/.test(cfg.target.url) && preflight.every((p) => p.status === 404)) {
+    const withApi = { ...cfg, target: { ...cfg.target, url: `${cfg.target.url.replace(/\/+$/, '')}/api` } };
+    const again = await probeScenarios(withApi, headers, hooks.fetchImpl);
+    const ok = withApi.scenarios.filter((s) => again.find((p) => p.name === s.name)?.ok);
+    if (ok.length) {
+      setBenchmarkUrl(project.root, withApi.target.url);
+      cfg = withApi;
+      preflight.splice(0, preflight.length, ...again);
+      working = ok;
+      writeFileSync(join(dir(project.root), 'probe.json'), JSON.stringify({ at: new Date().toISOString(), url: cfg.target.url, auth: !!cfg.target.authEnv, results: preflight }, null, 2));
+    }
+  }
   if (!working.length) {
     const codes = [...new Set(preflight.map((p) => (p.status ? String(p.status) : 'sin respuesta')))].join(', ');
     throw new BenchmarkError(`No se midió: ningún escenario respondió bien en la prueba previa (${codes}). ${preflight.find((p) => p.note)?.note ?? ''} Mira «Prueba de escenarios».`.trim());
@@ -666,13 +686,25 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
   const t0 = Date.now();
   const samples: ResourceSample[] = [];
   const runs: RunMetrics[] = [];
+  // Con k6 instalado (y sin red simulada, que solo hace el generador propio) la carga la genera k6:
+  // más usuarios sin saturar esta máquina. Sin k6, el generador de Guardian.
+  const k6 = hooks.engine === 'guardian' || process.env.GUARDIAN_BENCH_ENGINE === 'guardian' || networkMode === 'simulada' ? undefined : (hooks.findK6 ?? findK6)();
+  const script = k6 ? k6Script(loadCfg) : '';
   for (let i = 0; i < cfg.runs; i++) {
     if (hooks.signal?.aborted) break;
     if (i > 0) {
       hooks.onProgress?.({ run: i + 1, of: cfg.runs, phase: 'pausa', elapsedS: 0 });
       await sleep(2000);
     }
-    runs.push(await oneRun(loadCfg, net, headers, i, hooks, samples, t0));
+    if (k6) {
+      hooks.onProgress?.({ run: i + 1, of: cfg.runs, phase: cfg.warmupSeconds ? 'calentamiento' : 'midiendo', elapsedS: 0 });
+      const switchPhase = setTimeout(() => hooks.onProgress?.({ run: i + 1, of: cfg!.runs, phase: 'midiendo', elapsedS: cfg!.warmupSeconds }), cfg.warmupSeconds * 1000);
+      try {
+        runs.push(k6RunMetrics(await runK6Once(k6, script, { baseUrl: cfg.target.url, headers }, hooks.signal)));
+      } finally {
+        clearTimeout(switchPhase);
+      }
+    } else runs.push(await oneRun(loadCfg, net, headers, i, hooks, samples, t0));
   }
   if (!runs.length) throw new BenchmarkError('Benchmark cancelado.');
   const p95s = runs.map((r) => r.p95Ms);
@@ -690,6 +722,7 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
       id: randomUUID(),
       at: new Date().toISOString(),
       source: 'guardian',
+      engine: k6 ? 'k6' : 'guardian',
       target: { url: cfg.target.url, environment: cfg.target.environment },
       environment,
       config: { users: cfg.users, durationSeconds: cfg.durationSeconds, warmupSeconds: cfg.warmupSeconds, runs: cfg.runs, thresholds: cfg.thresholds, regressionPct: cfg.regressionPct, maxVariancePct: cfg.maxVariancePct },
@@ -716,10 +749,14 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
   return result;
 }
 
-/** Importa el resumen de k6 (`k6 run --summary-export resumen.json`) como una corrida. */
-export function importK6Summary(project: GuardianProject, json: string, meta: { url?: string; environment?: 'local' | 'staging' } = {}): BenchmarkResult {
-  const cfg = readBenchmarkConfig(project.root);
-  const data = JSON.parse(json) as { metrics?: Record<string, Record<string, number> & { values?: Record<string, number> }> };
+/** Métricas de un resumen de k6 (--summary-export o handleSummary). */
+export function k6RunMetrics(json: string): RunMetrics {
+  let data: { metrics?: Record<string, Record<string, number> & { values?: Record<string, number> }> };
+  try {
+    data = JSON.parse(json);
+  } catch {
+    throw new BenchmarkError('El archivo no es JSON. Elige el resumen que genera k6 con --summary-export (no el script .js).');
+  }
   const m = data.metrics ?? {};
   const v = (k: string) => (m[k]?.values ?? m[k] ?? {}) as Record<string, number>;
   const dur = v('http_req_duration');
@@ -728,18 +765,25 @@ export function importK6Summary(project: GuardianProject, json: string, meta: { 
   if (dur['p(95)'] === undefined) throw new BenchmarkError('El archivo no parece un resumen de k6 (falta http_req_duration con p(95)). Usa --summary-export.');
   const count = reqs.count ?? 0;
   const rate = failed.rate ?? failed.value ?? 0;
-  const run: RunMetrics = {
+  return {
     requests: count,
     rps: Math.round((reqs.rate ?? 0) * 10) / 10,
     p50Ms: Math.round((dur.med ?? dur['p(50)'] ?? 0) * 10) / 10,
     p95Ms: Math.round(dur['p(95)'] * 10) / 10,
     p99Ms: Math.round((dur['p(99)'] ?? dur.max ?? 0) * 10) / 10,
     maxMs: Math.round((dur.max ?? 0) * 10) / 10,
+    minMs: dur.min !== undefined ? Math.round(dur.min * 10) / 10 : undefined,
     errors: Math.round(count * rate),
     errorRate: Math.round(rate * 10000) / 10000,
     byStatus: {},
     byScenario: [],
   };
+}
+
+/** Importa el resumen de k6 (`k6 run --summary-export resumen.json`) como una corrida. */
+export function importK6Summary(project: GuardianProject, json: string, meta: { url?: string; environment?: 'local' | 'staging' } = {}): BenchmarkResult {
+  const cfg = readBenchmarkConfig(project.root);
+  const run = k6RunMetrics(json);
   const d = cfg ?? { ...DEFAULT_BENCHMARK, scenarios: [{ name: 'k6', weight: 1, method: 'GET', path: '/' }], target: { url: meta.url ?? '', environment: meta.environment ?? 'staging' } };
   const net = typeof d.network === 'string' ? { ...NETWORKS[d.network], name: d.network } : { ...d.network, name: 'propia' };
   const result = judgeBenchmark(
@@ -829,6 +873,8 @@ export interface BenchmarkOverview {
   latest?: BenchmarkResult;
   baseline?: BenchmarkResult;
   history: Pick<BenchmarkResult, 'id' | 'at' | 'source' | 'valid' | 'passed' | 'summary' | 'variancePct'>[];
+  /** k6 instalado: «Correr benchmark» lo usa solo (no hace falta importar nada). */
+  k6?: boolean;
 }
 
 export function benchmarkOverview(root: string): BenchmarkOverview {
@@ -846,6 +892,7 @@ export function benchmarkOverview(root: string): BenchmarkOverview {
     config,
     latest: all[0],
     baseline: readBaseline(root),
+    k6: !!findK6(),
     history: all.slice(0, 20).map((r) => ({ id: r.id, at: r.at, source: r.source, valid: r.valid, passed: r.passed, summary: { ...r.summary, byScenario: [], byStatus: {} }, variancePct: r.variancePct })),
   };
 }

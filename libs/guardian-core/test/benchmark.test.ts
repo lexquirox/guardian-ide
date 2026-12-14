@@ -248,3 +248,25 @@ test('puerta: una corrida vieja «válida» con casi todo en error sigue bloquea
   assert.equal(g.status, 'fail');
   assert.match(g.evidence[0]!, /no mide tu API.*100 %.*Rendimiento/);
 });
+
+test('k6: si está instalado, «Correr benchmark» genera el script, lo corre las veces configuradas e importa cada resumen', async () => {
+  const { chmodSync, mkdtempSync: mk, writeFileSync: wf } = await import('node:fs');
+  const { join: j } = await import('node:path');
+  const { tmpdir: t } = await import('node:os');
+  const { k6Script } = await import('../src/core/index.js');
+  // k6 falso: escribe un resumen como el real en la ruta de --summary-export.
+  const d = mk(j(t(), 'fake-k6-'));
+  const bin = j(d, 'k6');
+  wf(bin, `#!/bin/sh\nwhile [ "$1" != "--summary-export" ]; do shift; done\nprintf '%s' '{"metrics":{"http_req_duration":{"med":20,"p(95)":40,"p(99)":60,"max":90,"min":5},"http_reqs":{"count":1000,"rate":120},"http_req_failed":{"value":0}}}' > "$2"\n`);
+  chmodSync(bin, 0o755);
+  const p = project();
+  const r = await runBenchmark(p, { findK6: () => bin }, cfg({ runs: 3 }));
+  assert.equal(r.engine, 'k6');
+  assert.equal(r.runs.length, 3);
+  assert.equal(r.summary.p95Ms, 40);
+  assert.equal(r.summary.rps, 120);
+  const s = k6Script({ users: 50, warmupSeconds: 10, durationSeconds: 30, scenarios: [{ name: 'x', weight: 1, method: 'GET', path: '/a' }] });
+  assert.match(s, /target: 50/);
+  assert.match(s, /p\(99\)/);
+  assert.doesNotMatch(s, /Bearer|authorization/i, 'la sesión va por entorno, no en el script');
+});

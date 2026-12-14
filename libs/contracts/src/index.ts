@@ -216,6 +216,8 @@ export interface BenchmarkResultDto {
 
 export interface BenchmarkOverviewDto {
   configured: boolean;
+  /** k6 instalado: «Correr benchmark» lo usa solo. */
+  k6?: boolean;
   configError?: string;
   config?: {
     target: { url: string; environment: string; authEnv?: string };
