@@ -58,6 +58,7 @@ import type {
   TreeEntryDto,
   WorkspaceApi,
   SelectionRelationsDto,
+  WorkStatusDto,
   StrategicSummaryDto,
   HistoryTimelineDto,
   ArchitectureStatusDto,
@@ -642,6 +643,12 @@ export class GuardianClient implements GuardianApi {
   agentReuse(task: string): Promise<AgentReuseDto> {
     return this.ipc ? this.desktop('agentReuse', task) : this.http('POST', '/guardian/agents/reuse', { task });
   }
+  /** Estado del trabajo ya encargado para cada sugerencia (de cualquier sección). */
+  workStatus(tasks: string[]): Promise<Record<string, WorkStatusDto | null>> {
+    if (!tasks.length) return Promise.resolve({});
+    return this.ipc ? this.desktop('workStatus', tasks) : this.http('POST', '/guardian/work/status', { tasks });
+  }
+
   automationUpdate(input: { id: string; action: ChainActionDto; everyMinutes?: number }): Promise<ChainDto> {
     const { id, ...body } = input;
     return this.ipc ? this.desktop('automationUpdate', input) : this.http('PUT', `/guardian/automation/${encodeURIComponent(id)}`, body);

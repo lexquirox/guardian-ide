@@ -69,6 +69,11 @@ export const ProposalSchema = z
     requiresApproval: z.boolean(),
     /** Solicitudes siguientes (opcional): se ejecutan una a una cuando la anterior se completa. */
     followUps: z.array(FollowUpSchema).max(8).default([]),
+    /**
+     * La tarea ya está hecha en el código: changes vacío y la evidencia (archivos y qué lo cumple).
+     * Guardian no reintenta; la persona lo confirma y queda registrado para todas las secciones.
+     */
+    alreadyDone: z.object({ evidence: z.string().min(20), files: z.array(z.string().min(1)).min(1).max(20) }).strict().optional(),
   })
   .strict();
 
@@ -95,6 +100,8 @@ export interface ProposalCheck {
   uncoveredFiles: string[];
   /** Endpoints creados o modificados y qué prueba los llama. */
   endpoints?: EndpointCoverage[];
+  /** Efectos en el resto del app que la tarea sí pidió (cambio de permisos, reescritura…): no bloquean, pero exigen aprobación reforzada. */
+  impact?: { code: string; message: string; file?: string; line?: number }[];
 }
 
 export interface CheckOptions {
@@ -216,10 +223,18 @@ export function checkProposal(
   const uncoveredFiles: string[] = [];
 
   if (proposal.changes.length === 0) {
-    violations.push({
-      code: 'sin-cambios',
-      message: 'La propuesta no incluye cambios. Usa el contenido de los archivos de contexto (Guardian adjunta los que la tarea menciona) y entrega los cambios completos.',
-    });
+    if (proposal.alreadyDone) {
+      // «Ya está hecho»: la evidencia debe apuntar a archivos que existen (si no, no se cree).
+      const missing = proposal.alreadyDone.files.filter((f) => !isSafeRelativePath(f) || (opts.readFile ? opts.readFile(f) === undefined : false));
+      if (missing.length) {
+        violations.push({ code: 'ya-hecho-sin-evidencia', message: `alreadyDone cita archivos que no existen: ${missing.join(', ')}. Cita los archivos reales que ya cumplen la tarea, o entrega los cambios.` });
+      }
+    } else {
+      violations.push({
+        code: 'sin-cambios',
+        message: 'La propuesta no incluye cambios. Si la tarea YA está hecha en el código, entrega changes vacío y "alreadyDone": { "evidence": "qué lo cumple", "files": ["ruta"] }. Si no, usa el contenido de los archivos de contexto y entrega los cambios completos.',
+      });
+    }
   }
 
   // Solicitudes siguientes: sin secretos y con comprobaciones que Guardian pueda verificar.

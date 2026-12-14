@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { DatePipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import type { ProductionCheckDto, ProductionPolicyDto, ProductionReportDto } from '@guardian/contracts';
+import { WorkState, workBusy } from '../shared/work-state';
+import { safeResource } from '../core/safe-resource';
 import { CodeChanges } from '../core/code-changes';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
@@ -26,7 +28,7 @@ const STATUS: Record<ProductionCheckDto['status'], { label: string; icon: string
  */
 @Component({
   selector: 'app-produccion',
-  imports: [DatePipe, Icon, IconStudio, RouterLink, SecurityAuditPanel, LinkedText],
+  imports: [DatePipe, Icon, IconStudio, RouterLink, SecurityAuditPanel, LinkedText, WorkState],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="head">
@@ -63,7 +65,10 @@ const STATUS: Record<ProductionCheckDto['status'], { label: string; icon: string
             <ul class="evidence">@for (e of c.evidence; track $index) { <li><app-linked-text [text]="e" /></li> }</ul>
             <footer class="check__actions">
               @if (c.fix && c.status === 'fail') {
-                <button type="button" class="mini mini--primary" (click)="resolve(c)"><app-icon name="spark" [size]="12" /> Resolver con Guardian</button>
+                <app-work-state [status]="work()[fixTask(c)]" />
+                @if (!busy(work()[fixTask(c)])) {
+                  <button type="button" class="mini mini--primary" (click)="resolve(c)"><app-icon name="spark" [size]="12" /> {{ work()[fixTask(c)] ? 'Resolver de nuevo' : 'Resolver con Guardian' }}</button>
+                }
               }
               @if ((c.id === 'PROD-PWA-MANIFEST' || c.id === 'PROD-APP-ICONS') && c.status === 'fail' && client.isDesktop) {
                 <button type="button" class="mini" (click)="scrollToIcons()"><app-icon name="image" [size]="12" /> Generar íconos</button>
@@ -161,6 +166,13 @@ export class Produccion {
   protected readonly client = inject(GuardianClient);
   private readonly router = inject(Router);
   protected readonly report = signal<ProductionReportDto | undefined>(undefined);
+  /** Trabajo ya encargado para cada comprobación que falla (desde aquí u otra sección). */
+  private readonly workRes = safeResource({
+    params: () => ({ tasks: (this.report()?.checks ?? []).filter((c) => c.fix && c.status === 'fail').map((c) => this.fixTask(c)), v: this.client.codeVersion() }),
+    loader: ({ params }) => this.client.workStatus(params.tasks),
+  });
+  protected readonly work = computed(() => this.workRes.value() ?? {});
+  protected readonly busy = workBusy;
   protected readonly policy = signal<ProductionPolicyDto | undefined>(undefined);
   protected readonly loading = signal(false);
   protected readonly saving = signal(false);
@@ -214,8 +226,13 @@ export class Produccion {
     document.getElementById('auditoria')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  /** El encargo tal como se lanza (mismo texto → mismo registro de trabajo en todas las secciones). */
+  protected fixTask(c: ProductionCheckDto): string {
+    return `${c.fix}\n\n[progreso:prod:${c.id}]`;
+  }
+
   protected resolve(c: ProductionCheckDto): void {
-    if (c.fix) void this.router.navigate(['/nueva'], { queryParams: { tarea: `${c.fix}\n\n[progreso:prod:${c.id}]` } });
+    if (c.fix) void this.router.navigate(['/nueva'], { queryParams: { tarea: this.fixTask(c) } });
   }
 
   protected scrollToIcons(): void {

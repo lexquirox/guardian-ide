@@ -1,3 +1,4 @@
+import { findClientApps } from './impact.js';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { parseDocument, parse as parseYaml } from 'yaml';
@@ -82,7 +83,7 @@ export const PRODUCTION_REQUIREMENTS: Record<string, string> = {
   'PROD-APP-BUILT': 'La construcción de la app (Progreso) está al 100%: cada fase hecha y la web sin la plantilla de ejemplo de Angular.',
   'PROD-ACCOUNT-DELETE': 'Si hay usuarios: endpoint DELETE /users/me (o /account) que elimina o anonimiza la cuenta y sus datos personales, pide confirmación (contraseña o código), revoca sesiones y queda en el historial; con prueba e2e (200/204 y 401 sin token) y pantalla "Eliminar mi cuenta".',
   'PROD-AUDIT-HISTORY': 'Tabla/entidad de historial (audit_log: actor, acción, entidad, id, diff saneado antes/después, requestId, fecha) append-only, escrita en cada creación, cambio y borrado.',
-  'PROD-BOT-PROTECTION': 'Login, registro y recuperación de contraseña: widget de Cloudflare Turnstile (o reCAPTCHA) en el cliente y verificación en el servidor contra siteverify con la clave secreta inyectada por guardian run (nunca en .env ni en el código); token inválido → 400/403 sin revelar detalles.',
+  'PROD-BOT-PROTECTION': 'Login, registro y recuperación de contraseña: widget de Cloudflare Turnstile (o reCAPTCHA) en el cliente y verificación en el servidor contra siteverify con la clave secreta inyectada por guardian run (nunca en .env ni en el código); token inválido → 400/403 sin revelar detalles. Orden obligatorio: primero el widget y el envío del token en el app cliente (aunque viva en otra carpeta); el guard del servidor se activa solo cuando el app ya lo envía, o nadie podría iniciar sesión. No cambies CORS ni otras rutas de auth.',
   'PROD-EDGE': 'Producción detrás de Cloudflare: proxy activo, SSL Full (strict), WAF y rate-limit, túnel cloudflared o allowlist de IPs de Cloudflare, cabecera de borde verificada y IP real desde CF-Connecting-IP.',
   'PROD-PWA-MANIFEST': 'manifest.webmanifest con name, short_name, description, start_url, scope, display "standalone", theme_color, background_color e íconos PNG 192 y 512 y uno "maskable"; enlazado en index.html.',
   'PROD-APP-ICONS': 'Íconos: favicon, apple-touch-icon 180x180, PWA 192/512/maskable; en Capacitor, íconos y splash de Android/iOS (@capacitor/assets); en Electron, build/icon.png de 1024.',
@@ -213,7 +214,7 @@ function checkAuditHistory(s: ProjectSnapshot, src: Source[]): Omit<ProductionCh
   return { status: 'pass', evidence: [`Historial en ${schema.slice(0, 2).map((x) => x.file).join(', ')}; se escribe en ${writes.length} archivo(s).`], files: [...schema, ...writes].map((x) => x.file).slice(0, 6) };
 }
 
-function checkBotProtection(s: ProjectSnapshot, src: Source[], policy: ProductionPolicy): Omit<ProductionCheck, 'id' | 'title' | 'description'> {
+function checkBotProtection(s: ProjectSnapshot, src: Source[], policy: ProductionPolicy, root?: string): Omit<ProductionCheck, 'id' | 'title' | 'description'> {
   const auth = s.endpoints.filter((e) => e.method === 'POST' && /(login|signin|sign-in|register|signup|sign-up|registro|registrar|forgot|reset-password|recuperar|password\/reset)/i.test(e.path));
   if (!auth.length) return { status: 'na', evidence: ['No hay endpoints de login o registro.'] };
   const providers = new Set(policy.botProtection.map((p) => p.toLowerCase()));
@@ -233,8 +234,29 @@ function checkBotProtection(s: ProjectSnapshot, src: Source[], policy: Productio
   if (missing.length) {
     return { status: 'fail', evidence: [`Hay verificación en ${verifiers[0]!.file}, pero estos endpoints no la usan:`, ...missing.map((e) => `${e.method} ${e.path} (${e.file}:${e.line})`)], files: missing.map((e) => e.file), fix: task('PROD-BOT-PROTECTION') };
   }
-  const widget = src.some((x) => /challenges\.cloudflare\.com\/turnstile\/v0\/api\.js|google\.com\/recaptcha\/(api|enterprise)\.js|hcaptcha\.com\/1\/api\.js|ngx-turnstile|ng-recaptcha|react-turnstile|@marsidev\/react-turnstile|vue-recaptcha/i.test(x.content));
+  const WIDGET = /challenges\.cloudflare\.com\/turnstile\/v0\/api\.js|google\.com\/recaptcha\/(api|enterprise)\.js|hcaptcha\.com\/1\/api\.js|ngx-turnstile|ng-recaptcha|react-turnstile|@marsidev\/react-turnstile|vue-recaptcha|turnstile\.render|grecaptcha\.execute/i;
+  const widget = src.some((x) => WIDGET.test(x.content));
   const hasFrontend = src.some((x) => /(^|\/)index\.html$/.test(x.file));
+  // La API sin frontend propio: el app que la llama (otra carpeta) debe mostrar el widget y enviar el token.
+  if (!hasFrontend && root) {
+    let clients: ReturnType<typeof findClientApps> = [];
+    try {
+      clients = findClientApps(root, s.endpoints, undefined);
+    } catch {
+      /* sin acceso a las carpetas vecinas */
+    }
+    const without = clients.filter((c) => !WIDGET.test(c.text) && !/turnstile|recaptcha|hcaptcha|captcha/.test(c.text));
+    if (without.length) {
+      return {
+        status: 'fail',
+        evidence: [
+          `El servidor verifica (${verifiers[0]!.file}), pero el app que llama a esta API no envía el token: ${without.map((c) => c.dir).join(', ')}.`,
+          'Así nadie podría iniciar sesión ni registrarse. Agrega el widget y el envío del token en ese app antes de exigirlo en la API.',
+        ],
+        files: verifiers.map((x) => x.file).slice(0, 4),
+      };
+    }
+  }
   return {
     status: widget || !hasFrontend ? 'pass' : 'warn',
     evidence: [`Verificación en el servidor: ${verifiers.slice(0, 2).map((x) => x.file).join(', ')}.`, ...(widget || !hasFrontend ? [] : ['No encuentro el widget en el cliente (Turnstile/reCAPTCHA).'])],
@@ -468,7 +490,7 @@ export function checkProduction(project: GuardianProject, opts: { snapshot?: Pro
     const code: Record<string, () => Result> = {
       'PROD-ACCOUNT-DELETE': () => checkAccountDelete(snap, src),
       'PROD-AUDIT-HISTORY': () => checkAuditHistory(snap, src),
-      'PROD-BOT-PROTECTION': () => checkBotProtection(snap, src, policy),
+      'PROD-BOT-PROTECTION': () => checkBotProtection(snap, src, policy, root),
       'PROD-EDGE': () => checkEdge(root, src, policy),
       'PROD-PWA-MANIFEST': () => checkManifest(root, src),
       'PROD-APP-ICONS': () => checkIcons(root, src),

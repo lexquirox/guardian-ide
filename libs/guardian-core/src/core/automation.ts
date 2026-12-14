@@ -1,3 +1,4 @@
+import { relatedWork, workLedger } from './work-ledger.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -751,6 +752,24 @@ export async function tickChain(project: GuardianProject, provider: LlmProvider,
         chain.nextCheckAt = now.toISOString();
         log(`${step.title}: ${step.note}`);
         audit(root, 'automation.step', chain, { step: step.id, status: 'skipped', duplicateOf: `${dup.chain.id}/${dup.step.id}` });
+        saveTick(root, chain, base);
+        return { chain, aiCalled: false };
+      }
+    }
+
+    // El mismo trabajo ya se encargó desde otra sección (Adecuación, Producción, Datos, chat…):
+    // en marcha o por aprobar → no se paga otra vez; hecho esta semana y el paso no tiene
+    // comprobación propia → tampoco.
+    if (!step.fix?.length && step.attempts === 0) {
+      const other = relatedWork(workLedger(root), step.task, { since: new Date(now.getTime() - DUP_WINDOW_MS).toISOString() });
+      if (other && (other.state === 'en-curso' || other.state === 'por-aprobar' || !step.checks.length)) {
+        const label = other.state === 'en-curso' ? 'en marcha' : other.state === 'por-aprobar' ? 'por aprobar' : other.state === 'ya-cumplida' ? 'ya cumplida' : 'aplicada';
+        step.status = 'skipped';
+        step.note = `Ya está ${label} desde otra tarea: «${other.title}». Guardian no lo repite.`;
+        step.doneAt = now.toISOString();
+        chain.nextCheckAt = now.toISOString();
+        log(`${step.title}: ${step.note}`);
+        audit(root, 'automation.step', chain, { step: step.id, status: 'skipped', duplicateOf: other.id });
         saveTick(root, chain, base);
         return { chain, aiCalled: false };
       }

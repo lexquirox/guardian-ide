@@ -3358,5 +3358,9 @@
   "Analizar selección con Guardian": "Analyze selection with Guardian",
   "Buscando relaciones…": "Finding relations…",
   "Guardian explica qué hace, con qué se relaciona en el proyecto y qué impacta": "Guardian explains what it does, what it relates to in the project and what it affects",
-  "Selecciona el código que quieres analizar.": "Select the code you want to analyze."
+  "Selecciona el código que quieres analizar.": "Select the code you want to analyze.",
+  "Propuesta por aprobar": "Proposal awaiting approval",
+  "La propuesta se aplicó, pero al volver a leer las migraciones el problema sigue. El encargo ya describe lo que queda; encárgalo de nuevo.": "The proposal was applied, but re-reading the migrations shows the problem remains. The request already describes what is left; send it again.",
+  "Revisar la propuesta": "Review the proposal",
+  "Encargar de nuevo": "Send again"
 }

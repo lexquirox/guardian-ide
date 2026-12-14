@@ -1,3 +1,4 @@
+import { WorkState } from './work-state';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
@@ -16,7 +17,7 @@ const AREA: Record<DbFindingDto['area'], string> = { rendimiento: 'Rendimiento',
  */
 @Component({
   selector: 'app-db-model-view',
-  imports: [ErDiagram, Icon, NgTemplateOutlet],
+  imports: [ErDiagram, Icon, NgTemplateOutlet, WorkState],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @let m = model();
@@ -233,15 +234,23 @@ const AREA: Record<DbFindingDto['area'], string> = { rendimiento: 'Rendimiento',
                   <header class="row">
                     <span class="lvl" [attr.data-level]="f.level">{{ f.level === 'alta' ? 'Alta' : f.level === 'media' ? 'Media' : 'Baja' }}</span>
                     <strong>{{ f.title }}</strong>
+                    <app-work-state [status]="f.status" />
                   </header>
                   <p>{{ f.detail }}</p>
+                  @if (f.status?.state === 'aplicada' || f.status?.state === 'ya-cumplida') {
+                    <p class="muted">La propuesta se aplicó, pero al volver a leer las migraciones el problema sigue. El encargo ya describe lo que queda; encárgalo de nuevo.</p>
+                  }
                   <p class="chips">
                     @for (o of f.objects.slice(0, 8); track o) {
                       @if (isTable(o)) { <button type="button" class="chip" (click)="show(o)">{{ o }}</button> } @else { <code>{{ short(o) }}</code> }
                     }
                   </p>
                   <div class="row">
-                    <button type="button" class="btn btn--sm" (click)="ask(f.task)"><app-icon name="spark" [size]="14" /> Encargar a la IA</button>
+                    @if (f.status?.state === 'por-aprobar' && f.status.taskId) {
+                      <button type="button" class="btn btn--sm" (click)="openProposal(f.status.taskId)"><app-icon name="check" [size]="14" /> Revisar la propuesta</button>
+                    } @else if (f.status?.state !== 'en-curso') {
+                      <button type="button" class="btn btn--sm" (click)="ask(f.task)"><app-icon name="spark" [size]="14" /> {{ f.status ? 'Encargar de nuevo' : 'Encargar a la IA' }}</button>
+                    }
                     <details class="task"><summary>Ver el encargo</summary><p>{{ f.task }}</p></details>
                   </div>
                 </article>
@@ -409,6 +418,9 @@ const AREA: Record<DbFindingDto['area'], string> = { rendimiento: 'Rendimiento',
     .lvl[data-level='alta'] { background: var(--color-accent-soft); color: var(--color-danger); }
     .lvl[data-level='media'] { background: var(--color-warning-soft); color: var(--color-warning); }
     .task { font-size: var(--font-xs); }
+    .st { padding: 0 var(--space-2); border-radius: var(--radius-full); font-size: var(--font-xs); font-weight: 600; }
+    .st--wait { background: var(--color-info-soft); color: var(--color-info); }
+    .st--open { background: var(--color-warning-soft); color: var(--color-warning); }
     .task p { margin: var(--space-1) 0 0; color: var(--color-text-muted); }
   `,
 })
@@ -524,6 +536,10 @@ export class DbModelView {
 
   protected jump(name: string): void {
     if (this.isTable(name)) this.show(name);
+  }
+
+  protected openProposal(id: string): void {
+    void this.router.navigate(['/propuestas', id]);
   }
 
   protected ask(task: string): void {

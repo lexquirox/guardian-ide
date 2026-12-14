@@ -1,5 +1,5 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import type { AgentReuseDto, TaskJobDto, TaskRequestDto } from '@guardian/contracts';
+import type { AgentReuseDto, TaskJobDto, TaskRequestDto, WorkStatusDto } from '@guardian/contracts';
 import { Conversations } from './conversations';
 import { GuardianClient } from './guardian-client';
 
@@ -7,6 +7,13 @@ import { GuardianClient } from './guardian-client';
 export class TaskAlreadyDone extends Error {
   constructor(readonly reuse: AgentReuseDto) {
     super('Esta tarea ya se aplicó y sus archivos no cambiaron.');
+  }
+}
+
+/** El mismo trabajo (o uno que cubre lo mismo, desde otra sección) ya está en marcha o por aprobar. */
+export class TaskInProgress extends Error {
+  constructor(readonly status: WorkStatusDto) {
+    super(status.state === 'en-curso' ? `La IA ya está haciendo este trabajo${status.related ? ` (desde otra tarea: «${status.title}»)` : ''}. Espera a que termine.` : `Ya hay una propuesta por aprobar para este trabajo${status.related ? ` (de otra tarea: «${status.title}»)` : ''}. Revísala antes de encargarlo otra vez.`);
   }
 }
 
@@ -53,6 +60,7 @@ export class TaskRunner {
     // Reutilizar trabajo hecho: si la tarea ya se aplicó y nada cambió, se avisa antes de gastar IA.
     if (!opts.force) {
       const reuse = await this.client.agentReuse(req.task).catch(() => undefined);
+      if (reuse?.inProgress) throw new TaskInProgress(reuse.inProgress);
       if (reuse?.reusable) throw new TaskAlreadyDone(reuse);
     }
     const job = await this.client.taskStart(req);

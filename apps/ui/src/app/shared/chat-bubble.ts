@@ -16,7 +16,7 @@ import { MascotMoodService } from '../core/mascot-mood';
 import { TerminalSession } from '../core/terminal-session';
 import { ProposalCard } from './proposal-card';
 import { Conversations } from '../core/conversations';
-import { TaskAlreadyDone, TaskRunner } from '../core/task-runner';
+import { TaskAlreadyDone, TaskInProgress, TaskRunner } from '../core/task-runner';
 import { AgentAvatar } from './agent-avatar';
 import { AgentDock } from './agent-dock';
 import { agentState } from './agent-state';
@@ -310,6 +310,12 @@ const ROUTE_LABEL: Record<string, string> = {
           </div>
           @if (mode() === 'cambio') {
             <app-agent-pick class="agent-pick" [task]="draft()" [(selected)]="agentId" />
+          }
+          @if (busyElsewhere(); as b) {
+            <p class="tip" role="status">{{ b.text }}
+              @if (b.taskId) { <a class="act" [routerLink]="['/propuestas', b.taskId]">Ver la propuesta</a> }
+              <button type="button" class="act" (click)="busyElsewhere.set(undefined); sendAnyway()">Enviar igual</button>
+            </p>
           }
           @if (doneBefore(); as d) {
             <p class="tip" role="status">Esta tarea ya se aplicó ({{ d.at?.slice(0, 10) }}) y sus archivos no cambiaron: no hace falta volver a llamar a la IA.
@@ -622,6 +628,8 @@ export class ChatBubble implements OnDestroy {
   }
   /** La tarea ya se aplicó y sus archivos siguen igual (para no gastar IA de nuevo). */
   protected readonly doneBefore = signal<{ taskId?: string; at?: string } | undefined>(undefined);
+  /** El mismo trabajo ya está en marcha o por aprobar (desde aquí u otra sección). */
+  protected readonly busyElsewhere = signal<{ text: string; taskId?: string } | undefined>(undefined);
   protected readonly pending = signal<PendingImage[]>([]);
   /** Miniaturas de imágenes enviadas en esta sesión de la app (por índice de mensaje). */
   protected readonly localImages = signal<Record<number, string[]>>({});
@@ -1010,11 +1018,13 @@ export class ChatBubble implements OnDestroy {
       await this.runner.start({ task: withAgent(text, this.agentId()), files }, undefined, { force: this.forceNext });
       this.forceNext = false;
       this.doneBefore.set(undefined);
+      this.busyElsewhere.set(undefined);
       this.draft.set('');
       this.agentId.set(undefined);
       this.grow();
     } catch (e) {
       if (e instanceof TaskAlreadyDone) this.doneBefore.set({ taskId: e.reuse.taskId, at: e.reuse.at });
+      else if (e instanceof TaskInProgress) this.busyElsewhere.set({ text: e.message, taskId: e.status.taskId });
       else this.error.set((e as Error).message);
     } finally {
       this.busy.set(false);

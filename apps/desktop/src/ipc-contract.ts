@@ -55,6 +55,7 @@ export const ALLOWED_METHODS = [
   'apiLinkRemove',
   'workspaceKeyLine',
   'workspaceRelations',
+  'workStatus',
   'activity',
   'progress',
   'progressAdd',

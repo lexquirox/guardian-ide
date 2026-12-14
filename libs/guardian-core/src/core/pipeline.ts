@@ -10,6 +10,7 @@ import { loadProjectTests } from './endpoints.js';
 import { referencedFiles } from './workspace.js';
 import { checkProposal, projectReader, type ApprovalLevel, type Proposal } from './proposal.js';
 import { checkBrokenImports, checkImportTargets } from './import-check.js';
+import { checkAppImpact } from './impact.js';
 import { checkSkillProposal, resolveSkillStep, skillPromptBlock, stepScope } from './skills.js';
 import { agentBudgetBlock, agentPromptBlock, agentScope, checkAgentProposal, parseAgentMarker, resolveAgent } from './agents.js';
 import { componentsForTask, designPromptBlock, detectComponents, referencesFor } from './design.js';
@@ -129,6 +130,8 @@ export interface PendingRecord {
   uncoveredFiles: string[];
   /** Endpoints de la propuesta y las pruebas que los llaman. */
   endpoints?: { endpoint: string; protected: boolean; tests: string[]; authTested: boolean }[];
+  /** Efectos en el resto del app que la tarea pidió (aprobación reforzada). */
+  impact?: { code: string; message: string; file?: string; line?: number }[];
   status: 'pending' | 'approved' | 'rejected';
   decidedAt?: string;
   applied?: { at: string; files: string[]; backupDir: string; commit?: string };
@@ -392,6 +395,20 @@ export function validateProposalText(project: GuardianProject, raw: string, task
   else if (!architecture && check.proposal) check.violations.push(...checkImplicitArchitecture(project.root, check.proposal.changes));
   // Imports entre archivos: lo que la propuesta deja de exportar y otro archivo sigue usando.
   if (check.proposal) check.violations.push(...checkBrokenImports(project.root, check.proposal.changes), ...checkImportTargets(project.root, check.proposal.changes));
+  // Impacto en el resto del app: cliente que llama a la API, CORS, rutas repetidas, permisos,
+  // tipos compartidos, implementaciones vacías y paquetes no instalados.
+  if (check.proposal) {
+    try {
+      const impact = checkAppImpact(project.root, check.proposal.changes, { task });
+      check.violations.push(...impact.violations);
+      if (impact.notes.length) {
+        check.impact = impact.notes;
+        check.approvalLevel = 'elevated';
+      }
+    } catch {
+      /* un archivo ilegible no impide revisar el resto */
+    }
+  }
   const skill = opts.skillStep ?? !!resolveSkillStep(project.root, task);
   if (check.proposal && skill) check.violations.push(...checkSkillProposal(project.root, task, check.proposal.changes));
   if (check.proposal && parseAgentMarker(task)) check.violations.push(...checkAgentProposal(project.root, task, check.proposal.changes));
@@ -448,6 +465,7 @@ function recordPending(root: string, taskId: string, task: string, check: Return
     approvalLevel: check.approvalLevel,
     uncoveredFiles: check.uncoveredFiles,
     endpoints,
+    ...(check.impact?.length ? { impact: check.impact } : {}),
     status: 'pending',
     base,
     ...(source ? { source } : {}),

@@ -62,7 +62,23 @@ function covered(t: DataTable, columns: string[]): boolean {
   return candidates.some((cols) => cols.length >= columns.length && cols.slice(0, columns.length).every((c) => set.has(c)));
 }
 
-export function databaseHealth(model: DataModel): DbHealth {
+export interface DbHealthOptions {
+  /** Lee una migración (para detectar copias idénticas). */
+  readFile?: (file: string) => string | undefined;
+}
+
+/** SQL sin comentarios ni espacios: dos migraciones con el mismo cuerpo son la misma. */
+function sqlBody(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((l) => l.replace(/--.*$/, '').trim())
+    .filter(Boolean)
+    .join('\n')
+    .toLowerCase();
+}
+
+export function databaseHealth(model: DataModel, opts: DbHealthOptions = {}): DbHealth {
   const findings: DbFinding[] = [];
   const strengths: string[] = [];
   const add = (f: DbFinding) => findings.push(f);
@@ -190,15 +206,72 @@ export function databaseHealth(model: DataModel): DbHealth {
     if (fn.security === 'definer' && !fn.searchPath)
       add({ id: `definer-sin-search-path:${fn.name}`, level: 'alta', area: 'seguridad', title: `Función SECURITY DEFINER sin search_path: ${fn.name}`, detail: 'Un usuario puede crear objetos con el mismo nombre en otro esquema y ejecutarlos con los privilegios del dueño.', objects: [fn.name], task: `Añade SET search_path = pg_catalog, public a la función ${fn.name} (${fn.file}:${fn.line}) en una migración nueva (CREATE OR REPLACE).` });
   }
-  // Migraciones con la misma numeración: el orden de aplicación depende del nombre.
-  const byNumber = new Map<string, string[]>();
+  // Migraciones de una MISMA carpeta (cada carpeta la aplica su propio comando):
+  //  - copias: el mismo SQL en dos archivos (p. ej. un «renombre» que creó el nuevo y no borró el viejo);
+  //  - números repetidos: el orden de aplicación depende del nombre.
+  const byDir = new Map<string, string[]>();
   for (const f of model.migrations ?? []) {
-    const n = /(?:^|\/)(\d{3,})[_-][^/]*\.sql$/.exec(f)?.[1];
-    if (n) byNumber.set(n, [...(byNumber.get(n) ?? []), f]);
+    if (!/(?:^|\/)\d{3,}[_-][^/]*\.sql$/.test(f)) continue;
+    const dir = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.';
+    byDir.set(dir, [...(byDir.get(dir) ?? []), f]);
   }
-  for (const [n, list] of byNumber)
-    if (list.length > 1)
-      add({ id: `migracion-repetida:${n}`, level: 'media', area: 'mantenimiento', title: `${list.length} migraciones con el número ${n}`, detail: `${list.map((f) => f.split('/').pop()).join(', ')}: el orden de aplicación queda al azar del nombre y otra máquina puede aplicarlas distinto.`, objects: list, task: `Renumera las migraciones ${list.map((f) => f.split('/').pop()).join(', ')} con números consecutivos únicos según el orden en que deben aplicarse, y actualiza el registro de migraciones si ya se aplicaron.` });
+  const name = (f: string) => f.split('/').pop()!;
+  const num = (f: string) => /^(\d{3,})[_-]/.exec(name(f))![1]!;
+  for (const [dir, files] of byDir) {
+    files.sort((a, b) => name(a).localeCompare(name(b)));
+    const copies = new Set<string>();
+    if (opts.readFile) {
+      const bodies = new Map<string, string[]>();
+      for (const f of files) {
+        const body = sqlBody(opts.readFile(f) ?? '');
+        if (body.length > 20) bodies.set(body, [...(bodies.get(body) ?? []), f]);
+      }
+      for (const list of bodies.values()) {
+        if (list.length < 2) continue;
+        // Se conserva la de número menor (la que ya pudo aplicarse); las demás sobran.
+        const [keep, ...extra] = list;
+        for (const e of extra) copies.add(e);
+        add({
+          id: `migracion-copiada:${dir}:${name(keep!)}`,
+          level: 'media',
+          area: 'mantenimiento',
+          title: `${extra.length === 1 ? 'Una migración es copia' : `${extra.length} migraciones son copias`} de ${name(keep!)}`,
+          detail: `${extra.map(name).join(', ')} ${extra.length === 1 ? 'tiene' : 'tienen'} el mismo SQL que ${name(keep!)} (en ${dir}/). Suele ser un «renombre» que creó el archivo nuevo sin borrar el original: se aplicaría dos veces.`,
+          objects: [keep!, ...extra],
+          task: `En ${dir}/ borra ${extra.map(name).join(', ')} (action "delete"): ${extra.length === 1 ? 'es una copia exacta' : 'son copias exactas'} de ${name(keep!)}, que se conserva. No crees archivos nuevos ni cambies ${name(keep!)}.`,
+        });
+      }
+    }
+    const byNumber = new Map<string, string[]>();
+    for (const f of files) if (!copies.has(f)) byNumber.set(num(f), [...(byNumber.get(num(f)) ?? []), f]);
+    const used = new Set(files.filter((f) => !copies.has(f)).map(num));
+    const width = Math.max(...files.map((f) => num(f).length));
+    let next = Math.max(...[...used].map(Number)) + 1;
+    for (const [n, list] of byNumber) {
+      if (list.length < 2) continue;
+      // La primera (orden alfabético) conserva el número; las demás van a los siguientes libres.
+      const [, ...moved] = list;
+      const plan = moved.map((f) => {
+        while (used.has(String(next).padStart(width, '0'))) next++;
+        const to = `${String(next).padStart(width, '0')}${name(f).slice(n.length)}`;
+        used.add(String(next).padStart(width, '0'));
+        return { from: name(f), to };
+      });
+      add({
+        id: `migracion-repetida:${dir}:${n}`,
+        level: 'media',
+        area: 'mantenimiento',
+        title: `${list.length} migraciones con el número ${n}`,
+        detail: `${list.map(name).join(', ')} (en ${dir}/): el orden de aplicación queda al azar del nombre y otra máquina puede aplicarlas distinto.`,
+        objects: list,
+        task: [
+          `En ${dir}/ renombra ${plan.map((p) => `${p.from} → ${p.to}`).join(', ')}; ${name(list[0]!)} conserva el ${n}.`,
+          'Renombrar = en la MISMA propuesta crear el archivo nuevo con el mismo contenido (action "create") y borrar el original (action "delete"). No dejes copias ni uses otros números: esos están libres.',
+          'Si la migración ya se aplicó en alguna base, actualiza también su nombre en la tabla de control de migraciones del runner que la aplica.',
+        ].join(' '),
+      });
+    }
+  }
 
   // Fortalezas: lo que el esquema ya cumple.
   const sqlT = model.tables.filter((t) => t.defined?.includes('sql'));

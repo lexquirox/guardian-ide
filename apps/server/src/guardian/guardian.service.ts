@@ -162,6 +162,8 @@ import {
   agentSuggestPrompt,
   agentsOverview,
   findReusableTask,
+  taskFingerprint,
+  workStatus,
   getAgent,
   lastAgentReview,
   parseAgentDraft,
@@ -268,9 +270,26 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
     return skillsOverview(this.project.root);
   }
 
-  async dataModel() {
+  private dbHealthNow() {
     const model = projectDataModel(this.project.root, readArchitecture(this.project.root));
-    return { ...model, health: databaseHealth(model) };
+    const root = this.project.root;
+    const health = databaseHealth(model, {
+      readFile: (f) => {
+        try {
+          return readFileSync(join(root, f), 'utf8');
+        } catch {
+          return undefined;
+        }
+      },
+    });
+    return { model, health };
+  }
+
+  async dataModel() {
+    const { model, health } = this.dbHealthNow();
+    // Cada hallazgo con el estado de su encargo: pendiente de aprobar, o aplicado y sigue abierto.
+    const st = workStatus(this.project.root, health.findings.map((f) => f.task));
+    return { ...model, health: { ...health, findings: health.findings.map((f) => (st[f.task] ? { ...f, status: st[f.task]! } : f)) } };
   }
 
   async backendOverview() {
@@ -539,7 +558,20 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   }
 
   async agentReuse(task: string) {
-    return findReusableTask(this.project.root, String(task ?? ''));
+    const text = String(task ?? '');
+    // El mismo trabajo (aunque venga de otra sección) ya está en marcha o por aprobar: no se repite.
+    const busy = workStatus(this.project.root, [text])[text];
+    if (busy && (busy.state === 'en-curso' || busy.state === 'por-aprobar')) return { reusable: false, inProgress: busy };
+    // Si es el encargo de un hallazgo de la base que sigue abierto, se vuelve a encargar.
+    return findReusableTask(this.project.root, text, {
+      stillOpen: (t) => /migraci|tabla|índice|indice|columna|esquema|base de datos|RLS|SQL/i.test(t) && this.dbHealthNow().health.findings.some((f) => taskFingerprint(f.task) === taskFingerprint(t)),
+    });
+  }
+
+  /** Estado del trabajo ya encargado para cada sugerencia de cualquier sección. */
+  async workStatus(tasks: string[]) {
+    const list = (Array.isArray(tasks) ? tasks : []).filter((t) => typeof t === 'string' && t.length >= 10).slice(0, 200);
+    return workStatus(this.project.root, list);
   }
 
   async designOverview() {

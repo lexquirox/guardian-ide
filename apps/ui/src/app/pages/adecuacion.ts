@@ -3,6 +3,7 @@ import { safeResource } from '../core/safe-resource';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import type { AssessmentDto } from '@guardian/contracts';
+import { WorkState, workBusy } from '../shared/work-state';
 import { CodeChanges } from '../core/code-changes';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
@@ -14,7 +15,7 @@ import { Icon } from '../shared/icon';
  */
 @Component({
   selector: 'app-adecuacion',
-  imports: [FormsModule, Icon, RouterLink],
+  imports: [FormsModule, Icon, RouterLink, WorkState],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="head">
@@ -65,7 +66,10 @@ import { Icon } from '../shared/icon';
                   <summary><strong>{{ g.label }}</strong><span class="muted">{{ g.count }} en {{ g.files.length }} archivo(s)</span></summary>
                   <ul class="files">@for (f of g.files.slice(0, 20); track f) { <li><code>{{ f }}</code></li> }</ul>
                 </details>
-                <button class="btn btn-sm" type="button" (click)="createTask(g.task)">Crear tarea <app-icon name="arrow" [size]="16" /></button>
+                <span class="item__act">
+                  <app-work-state [status]="work()[g.task]" />
+                  @if (!busy(work()[g.task])) { <button class="btn btn-sm" type="button" (click)="createTask(g.task)">{{ work()[g.task] ? 'Encargar de nuevo' : 'Crear tarea' }} <app-icon name="arrow" [size]="16" /></button> }
+                </span>
               </li>
             } @empty {
               <li class="empty"><span class="bubble tone-success"><app-icon name="check" [size]="18" /></span> Sin hallazgos: el código ya cumple tus reglas.</li>
@@ -82,6 +86,26 @@ import { Icon } from '../shared/icon';
               } @empty { <li class="muted">Ninguno.</li> }
             </ul>
           </section>
+
+          @if (a.integrity; as it) {
+            <section class="card-xl">
+              <h2>Conexión del app</h2>
+              <p class="muted">
+                @if (it.clients.length) { App que llama a esta API: <code>{{ it.clients.join(', ') }}</code>. }
+                @else { No encontré un app cliente junto al proyecto: las cabeceras y llamadas del cliente no se pudieron cruzar. }
+              </p>
+              @if (it.blocking) { <p class="integrity__warn"><app-icon name="alert" [size]="14" /> {{ it.blocking }} hallazgo(s) impiden arrancar o usar el app: la puntuación queda limitada hasta corregirlos.</p> }
+              <ul class="rows">
+                @for (f of it.findings.slice(0, 10); track f.code + f.file + (f.line ?? 0)) {
+                  <li>
+                    @if (f.file.startsWith('../')) { <code>{{ f.file }}{{ f.line ? ':' + f.line : '' }}</code> }
+                    @else { <a [routerLink]="['/archivos']" [queryParams]="{ ruta: f.file }"><code>{{ f.file }}{{ f.line ? ':' + f.line : '' }}</code></a> }
+                    <span class="muted">{{ f.message }}</span>
+                  </li>
+                } @empty { <li class="muted">Rutas, módulos, paquetes y CORS coherentes con el resto del app.</li> }
+              </ul>
+            </section>
+          }
 
           @if (a.endpoints; as ep) {
             <section class="card-xl">
@@ -141,6 +165,8 @@ import { Icon } from '../shared/icon';
     </section>
   `,
   styles: `
+    .item__act { display: inline-flex; flex-direction: column; align-items: flex-end; gap: var(--space-1); }
+    .integrity__warn { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); color: var(--color-danger); font-size: var(--font-sm); }
     .auto { color: var(--color-success); }
     :host { display: grid; gap: var(--space-6); max-width: 1180px; margin: 0 auto; }
     .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
@@ -228,6 +254,13 @@ export class Adecuacion {
   private readonly router = inject(Router);
 
   protected readonly result = signal<AssessmentDto | undefined>(undefined);
+  /** Trabajo ya encargado para cada sugerencia (desde aquí u otra sección). */
+  private readonly workRes = safeResource({
+    params: () => ({ tasks: (this.result()?.groups ?? []).map((g) => g.task), v: this.client.codeVersion() }),
+    loader: ({ params }) => this.client.workStatus(params.tasks),
+  });
+  protected readonly work = computed(() => this.workRes.value() ?? {});
+  protected readonly busy = workBusy;
   protected readonly running = signal(false);
   protected readonly error = signal('');
   protected readonly versions = safeResource({ loader: () => this.client.guardianVersions() });

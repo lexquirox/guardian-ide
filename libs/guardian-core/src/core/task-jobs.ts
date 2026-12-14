@@ -27,6 +27,8 @@ export interface TaskJob {
   source?: LaneSource;
   /** Huella del encargo: evita lanzar dos veces la misma tarea. */
   fingerprint?: string;
+  /** El encargo (para relacionarlo con lo que sugieren otras secciones). */
+  task?: string;
   finishedAt?: string;
   events: TaskProgress[];
   result?: { status: TaskResult['status']; taskId: string; attempts: number; violations?: { code: string; message: string; file?: string }[]; followUps?: number };
@@ -71,7 +73,7 @@ export function startTaskJob(
     if (j.fingerprint === fingerprint && (j.status === 'queued' || j.status === 'running')) return withLane(j);
   }
 
-  const job: TaskJob = { id: randomUUID(), title: titleOf(task), status: 'queued', startedAt: new Date().toISOString(), events: [], source: opts.source ?? 'tarea', fingerprint };
+  const job: TaskJob = { id: randomUUID(), title: titleOf(task), status: 'queued', startedAt: new Date().toISOString(), events: [], source: opts.source ?? 'tarea', fingerprint, task: task.slice(0, 6000) };
   live.set(job.id, job);
   persist(project.root, job);
 

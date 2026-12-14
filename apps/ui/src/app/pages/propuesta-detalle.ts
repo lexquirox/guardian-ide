@@ -64,6 +64,26 @@ import { ProposalCard } from '../shared/proposal-card';
             @if (showTask()) { <pre class="task">{{ p.task }}</pre> }
           </section>
 
+          @if (p.proposal.alreadyDone && !p.proposal.changes.length) {
+            <section class="card card--impact">
+              <h2><app-icon name="check" [size]="16" /> Ya estaba hecho</h2>
+              <p>{{ p.proposal.alreadyDone.evidence }}</p>
+              <p class="muted">Archivos que lo cumplen: @for (f of p.proposal.alreadyDone.files; track f) { <code>{{ f }}</code> } — al aprobarla no cambia nada; queda registrada como hecha para todas las secciones.</p>
+            </section>
+          }
+
+          @if (p.impact?.length) {
+            <section class="card card--impact">
+              <h2><app-icon name="alert" [size]="16" /> Impacto en el resto del app</h2>
+              <p class="muted">La tarea lo pidió, por eso Guardian no la rechazó; revísalo antes de aprobar.</p>
+              <ul class="impact">
+                @for (n of p.impact; track n.code + (n.file ?? '') + (n.line ?? 0)) {
+                  <li>@if (n.file) { <code>{{ n.file }}{{ n.line ? ':' + n.line : '' }}</code> } {{ n.message }}</li>
+                }
+              </ul>
+            </section>
+          }
+
           <section class="card card--plan">
             <h2><app-icon name="layers" [size]="16" /> Plan</h2>
             <app-md [text]="readable(p.proposal.plan)" />
@@ -160,6 +180,8 @@ import { ProposalCard } from '../shared/proposal-card';
     }
   `,
   styles: `
+    .card--impact { border-color: var(--color-warning); }
+    .impact { display: grid; gap: var(--space-2); margin: 0; padding-left: var(--space-4); font-size: var(--font-sm); }
     :host { display: grid; gap: var(--space-4); max-width: 1320px; margin: 0 auto; }
     .back { display: inline-flex; align-items: center; gap: var(--space-1); width: fit-content; color: var(--color-text-muted); font-size: var(--font-sm); text-decoration: none; }
     button.back { padding: 0; border: 0; background: none; font: inherit; font-size: var(--font-sm); cursor: pointer; }

@@ -23,6 +23,8 @@ export interface ProposalDto {
   requiresApproval: boolean;
   /** Solicitudes siguientes que la IA dejó planificadas (Guardian las encadena). */
   followUps?: FollowUpDto[];
+  /** La IA indica que la tarea ya estaba hecha (sin cambios): evidencia y archivos. */
+  alreadyDone?: { evidence: string; files: string[] };
 }
 
 export interface PendingProposalDto {
@@ -34,6 +36,8 @@ export interface PendingProposalDto {
   uncoveredFiles: string[];
   /** Endpoints de la propuesta y las pruebas que los llaman (verificado por Guardian). */
   endpoints?: { endpoint: string; protected: boolean; tests: string[]; authTested: boolean }[];
+  /** Efectos en el resto del app que la tarea pidió (cambio de permisos, reescritura…): por eso la aprobación es reforzada. */
+  impact?: { code: string; message: string; file?: string; line?: number }[];
   status: 'pending' | 'approved' | 'rejected';
   applied?: { at: string; files: string[]; commit?: string };
   rolledBackAt?: string;
@@ -318,6 +322,12 @@ export interface AssessmentDto {
     tested: number;
     untested: { endpoint: string; file: string; line: number; protected: boolean }[];
     missingAuthTests: { endpoint: string; file: string; line: number }[];
+  };
+  /** Cómo está conectado el app (cliente ↔ API, rutas, módulos, paquetes, CORS). */
+  integrity?: {
+    clients: string[];
+    findings: { code: string; label: string; message: string; file: string; line?: number }[];
+    blocking: number;
   };
   truncated: boolean;
   reportPath: string;
@@ -946,6 +956,8 @@ export interface DbFindingDto {
   detail: string;
   objects: string[];
   task: string;
+  /** Trabajo ya encargado para este hallazgo (desde aquí u otra sección). */
+  status?: WorkStatusDto;
 }
 export interface DataModelDto {
   tables: DataTableDto[];
@@ -1389,6 +1401,8 @@ export interface WorkspaceApi {
   workspaceKeyLine(path: string, key: string): Promise<number | null>;
   /** «Analizar con Guardian»: relaciones de un fragmento en el proyecto (sin IA) y el pedido para el chat. */
   workspaceRelations(path: string, text: string, startLine: number): Promise<SelectionRelationsDto>;
+  /** Estado del trabajo encargado para cada sugerencia (texto del encargo → estado o null). */
+  workStatus(tasks: string[]): Promise<Record<string, WorkStatusDto | null>>;
 }
 
 export interface GuardianFileGroupDto {
@@ -2385,4 +2399,16 @@ export interface AgentReuseDto {
   taskId?: string;
   at?: string;
   files?: string[];
+  /** El mismo trabajo (o uno que cubre lo mismo, desde otra sección) ya está en marcha o por aprobar. */
+  inProgress?: WorkStatusDto;
+}
+/** Estado del trabajo ya encargado que corresponde a una sugerencia (de cualquier sección). */
+export interface WorkStatusDto {
+  state: 'en-curso' | 'por-aprobar' | 'aplicada' | 'ya-cumplida';
+  id: string;
+  taskId?: string;
+  title: string;
+  at: string;
+  /** Vino de otro encargo (otra sección), no de este mismo texto. */
+  related: boolean;
 }

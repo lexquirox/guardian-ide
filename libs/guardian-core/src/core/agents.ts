@@ -711,8 +711,11 @@ export function taskFingerprint(task: string): string {
  * ¿Esta misma tarea ya se aplicó y sus archivos siguen exactamente como quedaron? Entonces no
  * hace falta volver a llamar a la IA. Si alguien cambió un archivo después, sí.
  */
-export function findReusableTask(root: string, task: string): AgentReuseDto {
+export function findReusableTask(root: string, task: string, opts: { stillOpen?: (task: string) => boolean } = {}): AgentReuseDto {
   const fp = taskFingerprint(task);
+  // Encargo de un hallazgo que sigue abierto (p. ej. de Datos y API): aunque ya se aplicó una
+  // propuesta, el problema sigue, así que sí hay que volver a llamar a la IA.
+  if (opts.stillOpen?.(task)) return { reusable: false };
   const dir = pendingDir(root);
   if (fp.length < 10 || !existsSync(dir)) return { reusable: false };
   const candidates: { taskId: string; at: string; changes: { file: string; action: string; content?: string }[] }[] = [];
@@ -741,6 +744,36 @@ export function findReusableTask(root: string, task: string): AgentReuseDto {
     return typeof c.content === 'string' && h === sha(c.content);
   });
   return same ? { reusable: true, taskId: last.taskId, at: last.at, files: last.changes.map((c) => c.file) } : { reusable: false };
+}
+
+/** Estado de un encargo en las propuestas: pendiente de aprobar o aplicado (el más reciente). */
+export interface TaskStatus {
+  state: 'pendiente' | 'aplicada';
+  taskId: string;
+  at: string;
+}
+
+/** Para cada encargo (por su texto), su propuesta más reciente: pendiente o aplicada. */
+export function taskStatuses(root: string, tasks: string[]): Map<string, TaskStatus> {
+  const want = new Map(tasks.map((t) => [taskFingerprint(t), t]));
+  const out = new Map<string, TaskStatus>();
+  const dir = pendingDir(root);
+  if (!want.size || !existsSync(dir)) return out;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue;
+    try {
+      const r = JSON.parse(readFileSync(join(dir, name), 'utf8')) as { taskId: string; task: string; createdAt: string; status: string; applied?: { at: string }; rolledBackAt?: string; cancelledAt?: string };
+      const task = want.get(taskFingerprint(r.task));
+      if (!task || r.rolledBackAt || r.cancelledAt || r.status === 'rejected') continue;
+      const st: TaskStatus | undefined = r.applied ? { state: 'aplicada', taskId: r.taskId, at: r.applied.at } : r.status === 'pending' ? { state: 'pendiente', taskId: r.taskId, at: r.createdAt } : undefined;
+      if (!st) continue;
+      const prev = out.get(task);
+      if (!prev || st.at > prev.at) out.set(task, st);
+    } catch {
+      /* registro dañado */
+    }
+  }
+  return out;
 }
 
 interface StoredReview {

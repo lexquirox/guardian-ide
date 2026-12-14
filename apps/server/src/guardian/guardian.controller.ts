@@ -451,6 +451,14 @@ export class GuardianController {
     return this.bad(() => this.guardian.agentDraft(parse(SkillDraftBody, body).description));
   }
 
+  @Post('work/status')
+  @HttpCode(200)
+  async workStatus(@Body() body: unknown) {
+    const tasks = (body as { tasks?: unknown })?.tasks;
+    if (!Array.isArray(tasks) || tasks.length > 200 || !tasks.every((t) => typeof t === 'string' && t.length <= 8000)) throw new BadRequestException({ error: 'tasks inválido.' });
+    return this.guardian.workStatus(tasks as string[]);
+  }
+
   @Post('agents/reuse')
   @HttpCode(200)
   async agentReuse(@Body() body: unknown) {

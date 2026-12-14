@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
+import { CodeChanges } from '../core/code-changes';
 import { safeResource } from '../core/safe-resource';
 import { Router, RouterLink } from '@angular/router';
 import { GuardianClient } from '../core/guardian-client';
@@ -147,7 +148,8 @@ export class Datos {
   private readonly picked = signal<Tab | undefined>(undefined);
   protected readonly tab = computed<Tab>(() => this.picked() ?? (TABS.some((t) => t.id === this.seccion()) ? (this.seccion() as Tab) : 'modelo'));
 
-  protected readonly model = safeResource({ loader: () => this.client.dataModel() });
+  // Se recalcula cuando se aplica o revierte una propuesta (aquí, en el chat o en una cadena).
+  protected readonly model = safeResource({ params: () => this.client.codeVersion(), loader: () => this.client.dataModel() });
   protected readonly backend = safeResource({ loader: () => this.client.backendOverview() });
   protected readonly api = safeResource({ loader: () => this.client.openApi() });
   private readonly skills = safeResource({ loader: () => this.client.skillsOverview() });
@@ -155,6 +157,10 @@ export class Datos {
     const s = this.skills.value()?.skills.find((x) => x.id === 'api-integraciones');
     return s ? { installed: s.installed, done: s.done, total: s.total } : undefined;
   });
+
+  constructor() {
+    inject(CodeChanges).watch(inject(DestroyRef));
+  }
 
   protected go(t: Tab): void {
     this.picked.set(t);

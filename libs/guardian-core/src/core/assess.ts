@@ -5,6 +5,7 @@ import { auditFile } from './config.js';
 import { isCodeFile } from './controls.js';
 import { DEFAULT_ENDPOINT_TESTING, projectEndpointCoverage } from './endpoints.js';
 import { scanFile } from './file-scan.js';
+import { INTEGRITY_BLOCKING, projectIntegrity, type IntegrityFinding } from './impact.js';
 import { normalizePath } from './paths.js';
 import { rulesForPaths } from './rules.js';
 import type { GuardianProject, Violation } from './types.js';
@@ -47,6 +48,14 @@ export interface Assessment {
     tested: number;
     untested: { endpoint: string; file: string; line: number; protected: boolean }[];
     missingAuthTests: { endpoint: string; file: string; line: number }[];
+  };
+  /** Cómo está conectado el app: lo que impide arrancarlo o usarlo aunque cada archivo pase las reglas. */
+  integrity: {
+    /** Apps cliente encontradas que llaman a esta API (carpetas relativas). */
+    clients: string[];
+    findings: IntegrityFinding[];
+    /** Hay hallazgos que impiden arrancar o usar el app: la puntuación queda limitada. */
+    blocking: number;
   };
   truncated: boolean;
   reportPath: string;
@@ -93,11 +102,19 @@ function labelFor(code: string, project: GuardianProject): string {
     'design:easing': 'Curvas de animación fuera de los tokens',
     'endpoint-sin-prueba': 'Endpoints sin pruebas que los llamen',
     'endpoint-sin-prueba-auth': 'Endpoints protegidos sin prueba 401/403',
+    'integridad:ruta-duplicada': 'Rutas definidas en dos controladores (la API no arranca)',
+    'integridad:nombre-duplicado': 'Módulos o servicios duplicados',
+    'integridad:paquete-no-instalado': 'Código que importa paquetes no instalados u otro framework',
+    'integridad:implementacion-vacia': 'Métodos que siempre devuelven vacío',
+    'integridad:cors': 'CORS sin cabeceras que el app usa',
+    'integridad:llamada-sin-endpoint': 'El app llama a endpoints que la API no tiene',
   };
   return map[code] ?? code;
 }
 
 function weight(code: string): number {
+  if (INTEGRITY_BLOCKING.has(code)) return 8;
+  if (code.startsWith('integridad:')) return 4;
   if (code === 'secreto-detectado' || code === 'ruta-prohibida') return 5;
   if (code.startsWith('control:') || code.startsWith('patron-bloqueado:') || code === 'endpoint-sin-prueba') return 3;
   if (code === 'endpoint-sin-prueba-auth') return 2;
@@ -168,6 +185,22 @@ export function assessProject(project: GuardianProject, opts: { maxFiles?: numbe
     byFile.set(c.endpoint.file, (byFile.get(c.endpoint.file) ?? 0) + 1);
     weighted += 2;
   }
+  // Integridad: cómo está conectado el app (cliente ↔ API, rutas, módulos, paquetes, CORS).
+  let integrity: Assessment['integrity'] = { clients: [], findings: [], blocking: 0 };
+  try {
+    const r = projectIntegrity(project.root);
+    integrity = { clients: r.clients, findings: r.findings, blocking: r.findings.filter((f) => INTEGRITY_BLOCKING.has(f.code)).length };
+    for (const f of r.findings) {
+      const g = byGroup.get(f.code) ?? { count: 0, files: new Set<string>() };
+      g.count++;
+      g.files.add(f.file);
+      byGroup.set(f.code, g);
+      if (!f.file.startsWith('../')) byFile.set(f.file, (byFile.get(f.file) ?? 0) + 1);
+      weighted += weight(f.code);
+    }
+  } catch {
+    /* sin acceso a alguna carpeta: el resto del diagnóstico sigue */
+  }
   const epList = (list: typeof cov) => list.map((c) => `- ${c.endpoint.method} ${c.endpoint.path} (${c.endpoint.file}:${c.endpoint.line})`);
 
   const groups: AssessmentGroup[] = [...byGroup.entries()]
@@ -186,6 +219,15 @@ export function assessProject(project: GuardianProject, opts: { maxFiles?: numbe
         ...(control ? ['', '## Requisitos del control', ...control.requirements.map((r) => `- ${r}`)] : []),
         ...(code === 'endpoint-sin-prueba'
           ? ['', '## Endpoints sin prueba', ...epList(untested).slice(0, 25), '', 'Cada prueba debe hacer la petición real (supertest/inject) y verificar la respuesta; los protegidos, también el 401/403.']
+          : []),
+        ...(code.startsWith('integridad:')
+          ? [
+              '',
+              '## Casos',
+              ...integrity.findings.filter((f) => f.code === code).slice(0, 25).map((f) => `- ${f.file}${f.line ? `:${f.line}` : ''}: ${f.message}`),
+              '',
+              'Corrige el original en vez de crear otra versión: si algo está duplicado o es de otro framework, deja uno solo (el que usa el resto del app) y aparta el otro. Antes de cambiar, revisa quién lo usa (Archivos → Analizar con Guardian).',
+            ]
           : []),
         ...(code === 'endpoint-sin-prueba-auth'
           ? ['', '## Endpoints protegidos sin prueba de acceso denegado', ...epList(missingAuth).slice(0, 25)]
@@ -215,7 +257,9 @@ export function assessProject(project: GuardianProject, opts: { maxFiles?: numbe
 
   const clean = files.length ? (files.length - byFile.size) / files.length : 1;
   const penalty = Math.min(40, Math.round(weighted / Math.max(1, files.length) * 10));
-  const score = Math.max(0, Math.min(100, Math.round(clean * 100) - penalty));
+  // Lo que impide arrancar o usar el app no se compensa con archivos limpios.
+  const raw = Math.max(0, Math.min(100, Math.round(clean * 100) - penalty));
+  const score = integrity.blocking ? Math.min(raw, 59) : raw;
 
   const createdAt = new Date().toISOString();
   const stamp = createdAt.replace(/[:.]/g, '-');
@@ -233,6 +277,7 @@ export function assessProject(project: GuardianProject, opts: { maxFiles?: numbe
     groups,
     topFiles,
     uncoveredFolders,
+    integrity,
     endpoints: {
       total: cov.length,
       tested: cov.filter((c) => c.tested).length,
