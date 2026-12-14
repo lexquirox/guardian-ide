@@ -63,6 +63,11 @@ export class RemoteLink {
   private phones: Phone[] = [];
   private retry = 0;
   private retryTimer: NodeJS.Timeout | undefined;
+  /** Latido: detecta la conexión «muerta» (cambio de red o de IP, Wi‑Fi que se cae, Mac que despierta). */
+  private beat: NodeJS.Timeout | undefined;
+  private lastSeen = 0;
+  /** El relay responde a «ping» (versiones viejas no): solo entonces se exige respuesta. */
+  private pongs = false;
   private waitingCode: ((r: { code: string; expiresAt: string } | Error) => void) | undefined;
   private stopped = true;
   /** Últimas acciones pedidas desde el teléfono (se ven en Ajustes). */
@@ -198,10 +203,23 @@ export class RemoteLink {
     this.ws = ws;
     ws.addEventListener('open', () => {
       ws.send(JSON.stringify({ type: 'hello', deviceId: creds.deviceId, secret: creds.secret, name: deviceName() }));
+      this.lastSeen = Date.now();
+      clearInterval(this.beat);
+      this.beat = setInterval(() => {
+        if (this.ws !== ws) return clearInterval(this.beat);
+        // Sin noticias del relay en 50 s: la conexión quedó colgada (otra red); se rehace.
+        if (this.pongs && Date.now() - this.lastSeen > 50_000) return this.kick('La conexión con el relay dejó de responder.');
+        this.send({ type: 'ping' });
+      }, 20_000);
+      this.beat.unref?.();
     });
-    ws.addEventListener('message', (ev) => void this.onMessage(ws, String(ev.data)));
+    ws.addEventListener('message', (ev) => {
+      this.lastSeen = Date.now();
+      void this.onMessage(ws, String(ev.data));
+    });
     ws.addEventListener('close', (ev) => {
       if (this.ws !== ws) return;
+      clearInterval(this.beat);
       this.ws = undefined;
       if (this.stopped) return;
       const reason = ev.code === 4401 ? 'El relay rechazó las credenciales de este equipo.' : ev.code === 4409 ? 'Se conectó otra ventana de Guardian.' : 'Sin conexión con el relay.';
@@ -214,6 +232,28 @@ export class RemoteLink {
     ws.addEventListener('error', () => {
       /* el cierre llega después y reprograma */
     });
+  }
+
+  /**
+   * Rehace la conexión ya (sin esperar el reintento con espera creciente): la red cambió, la Mac
+   * despertó o el latido no obtuvo respuesta. La conexión vieja puede estar «colgada» y no avisar.
+   */
+  kick(reason = 'La red cambió: reconectando.'): void {
+    if (this.stopped) return;
+    const old = this.ws;
+    this.ws = undefined;
+    clearInterval(this.beat);
+    clearTimeout(this.retryTimer);
+    try {
+      old?.close(4000, 'reconectar');
+    } catch {
+      /* ya estaba cerrada */
+    }
+    this.retry = 0;
+    this.set('conectando', reason);
+    this.retryTimer = setTimeout(() => {
+      if (!this.stopped) this.connect();
+    }, 500);
   }
 
   private schedule(reason: string): void {
@@ -237,6 +277,9 @@ export class RemoteLink {
         this.retry = 0;
         this.phones = (msg.phones as Phone[]) ?? [];
         return this.set('conectado');
+      case 'pong':
+        this.pongs = true;
+        return;
       case 'phones':
         this.phones = (msg.phones as Phone[]) ?? [];
         return this.deps.notify(this.status());

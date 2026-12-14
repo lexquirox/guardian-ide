@@ -3,10 +3,12 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { networkInterfaces } from 'node:os';
 import {
   app,
   BrowserWindow,
   dialog,
+  powerMonitor,
   ipcMain,
   Menu,
   protocol,
@@ -262,6 +264,14 @@ function fromApp(e: IpcMainInvokeEvent): boolean {
 }
 
 // ── Control desde el teléfono (relay) ────────────────────────────────────
+/** Direcciones de red actuales (cambian al moverte de red o al cambiar la IP). */
+function networkSignature(): string {
+  return Object.entries(networkInterfaces())
+    .flatMap(([n, list]) => (list ?? []).filter((i) => !i.internal && i.family === 'IPv4').map((i) => `${n}:${i.address}`))
+    .sort()
+    .join('|');
+}
+
 const remote = new RemoteLink({
   call: (method, args) => {
     trail('telefono', method);
@@ -1522,6 +1532,18 @@ void app.whenReady().then(() => {
 
   buildMenu();
   remote.boot();
+  // Control desde el teléfono: al despertar la Mac o cambiar de red (otra IP, otra Wi‑Fi, cable↔Wi‑Fi)
+  // la conexión con el relay se rehace al instante, sin esperar a que caduque.
+  powerMonitor.on('resume', () => remote.kick('La computadora despertó: reconectando.'));
+  powerMonitor.on('unlock-screen', () => remote.kick('Reconectando.'));
+  let netSig = networkSignature();
+  setInterval(() => {
+    const now = networkSignature();
+    if (now !== netSig) {
+      netSig = now;
+      remote.kick();
+    }
+  }, 10_000).unref?.();
   // No se reabre el último proyecto en silencio: la bienvenida muestra los proyectos
   // abiertos recientemente y tú eliges con cuál trabajar.
   createMainWindow();

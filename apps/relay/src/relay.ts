@@ -385,6 +385,10 @@ export function createRelay(opts: RelayOptions): Relay {
       }
 
       switch (msg.type) {
+        // Latido del escritorio: confirma que la conexión sigue viva en los dos sentidos.
+        case 'ping':
+          send(ws, { type: 'pong' });
+          return;
         case 'pair-start': {
           for (const [c, p] of pairings) if (p.deviceId === deviceId || p.expiresAt < Date.now()) pairings.delete(c);
           let code = '';
