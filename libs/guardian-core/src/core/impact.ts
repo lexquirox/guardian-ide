@@ -661,6 +661,9 @@ export function checkAppImpact(root: string, changes: ImpactChange[], opts: Impa
 
   // 10) Migraciones y renombres: número ya usado en la carpeta, o un «renombre» que deja la copia.
   violations.push(...checkRenames(root, changes, task));
+  // 11) Higiene: código sin conectar, IDs numéricos en una base UUID, migraciones que nadie corre,
+  //     instrucciones peligrosas en documentos y pruebas de carga contra producción.
+  violations.push(...checkHygiene(root, changes, code));
 
   return { violations, notes, clients: clients.map((c) => c.dir) };
 }
@@ -721,6 +724,77 @@ export function checkRenames(root: string, changes: ImpactChange[], task = ''): 
   return out;
 }
 
+/** ¿Las claves primarias del proyecto son UUID? (Prisma: @default(uuid()) / @db.Uuid frente a autoincrement()). */
+export function idStyle(root: string): 'uuid' | 'numeric' | undefined {
+  for (const f of ['prisma/schema.prisma', 'schema.prisma']) {
+    try {
+      const t = readFileSync(resolve(root, f), 'utf8');
+      const uuid = (t.match(/@default\((?:uuid|cuid|dbgenerated\("gen_random_uuid\(\)"\))\(?\)?\)|@db\.Uuid/g) ?? []).length;
+      const num = (t.match(/@default\(autoincrement\(\)\)/g) ?? []).length;
+      if (uuid || num) return uuid >= num ? 'uuid' : 'numeric';
+    } catch {
+      /* sin Prisma */
+    }
+  }
+  return undefined;
+}
+
+const PROD_HOST_OK = /(^|[.-])(localhost|127\.0\.0\.1|staging|stage|stg|dev|test|qa|preview|sandbox)([.-]|$)/i;
+
+/** Lo que una revisión humana detecta en seguida y las reglas por archivo no. */
+export function checkHygiene(root: string, changes: ImpactChange[], code: { file: string; content: string }[] = []): Violation[] {
+  const out: Violation[] = [];
+  const prisma = existsSync(resolve(root, 'prisma', 'migrations'));
+  const ids = idStyle(root);
+  const changed = new Set(changes.map((c) => normalizePath(c.file)));
+  const others = code.filter((f) => !changed.has(f.file));
+  for (const c of changes) {
+    if (c.action === 'delete' || c.content === undefined) continue;
+    const file = normalizePath(c.file);
+    const text = c.content;
+    const test = isTestFile(file);
+    // Migraciones fuera del runner del proyecto.
+    if (prisma && /\.sql$/i.test(file) && !/(^|\/)prisma\/migrations\/[^/]+\/migration\.sql$/.test(file) && !/(^|\/)(seeds?|fixtures?|test|tests)\//.test(file)) {
+      out.push({ code: 'impacto:migracion-fuera-del-runner', file, message: `El proyecto aplica sus migraciones con Prisma: ${file} no lo ejecuta nadie (el despliegue corre «prisma migrate deploy»). Créala como prisma/migrations/<AAAAMMDDHHMMSS>_<nombre>/migration.sql y refleja el cambio en schema.prisma.` });
+    }
+    // Instrucciones peligrosas en documentos y scripts.
+    if (/\.(md|txt|sh|ya?ml)$/i.test(file) || /runbook|readme/i.test(file)) {
+      const bad = [
+        [/\brm\s+(-\w+\s+)*[^\n]*\.env\b|borra(r)?\s+(el\s+)?(archivo\s+)?`?\.env|elimina(r)?\s+(el\s+)?`?\.env|delete\s+(the\s+)?\.env/i, 'borrar el .env (la API se queda sin configuración en el servidor)'],
+        [/drop\s+database|drop\s+schema\s+public|prisma\s+migrate\s+reset|db\s+push\s+--force-reset|truncate\s+table/i, 'borrar o reiniciar la base de datos'],
+        [/rm\s+-rf\s+(\/|~|\$HOME|\*)(\s|$)/i, 'borrar carpetas del sistema'],
+        [/chmod\s+(-R\s+)?777/i, 'dar permisos 777'],
+      ] as const;
+      for (const [re, what] of bad) {
+        const m = re.exec(text);
+        if (m) out.push({ code: 'impacto:instruccion-peligrosa', file, line: text.slice(0, m.index).split('\n').length, message: `El documento indica ${what} («${m[0].trim().slice(0, 60)}»). Alguien puede seguirlo en el servidor: quítalo o limítalo a desarrollo local con una advertencia explícita.` });
+      }
+    }
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+    // Pruebas de carga que por defecto apuntan a producción.
+    if (/from\s+['"]k6(\/|['"])|require\(['"](autocannon|artillery|loadtest)['"]\)|from\s+['"](autocannon|artillery)['"]/.test(text)) {
+      const urls = [...text.matchAll(/https?:\/\/([\w.-]+)/g)].map((m) => m[1]!).filter((h) => !PROD_HOST_OK.test(h) && !/example\.(com|org)$/.test(h));
+      if (urls.length) out.push({ code: 'impacto:carga-a-produccion', file, message: `La prueba de carga apunta por defecto a ${[...new Set(urls)].join(', ')}, que parece producción. Una corrida por error afecta a usuarios reales: que la URL venga de una variable (sin valor por defecto) o apunte a staging/localhost.` });
+    }
+    if (test) continue;
+    // IDs numéricos en una base con UUID.
+    if (ids === 'uuid') {
+      const m = /ParseIntPipe|parseInt\(\s*[\w.]*[iI]d\b|Number\(\s*[\w.]*[iI]d\s*\)|@IsInt\(\)\s*\n\s*\w*[iI]d\b|:\s*number\s*;\s*\/\/?\s*id|\b\w*Id\s*:\s*number\b/.exec(text);
+      if (m) out.push({ code: 'impacto:id-numerico', file, line: text.slice(0, m.index).split('\n').length, message: `Trata un identificador como número («${m[0].trim().slice(0, 40)}»), pero las claves del proyecto son UUID (schema.prisma). Con IDs reales fallaría o bloquearía todo: usa string y ParseUUIDPipe/IsUUID.` });
+    }
+    // Código Nest nuevo que nadie conecta (no está en ningún módulo ni se importa).
+    const isNew = c.action === 'create' || !existsSync(resolve(root, file));
+    if (isNew && /@(Injectable|Controller|Module)\s*\(/.test(text)) {
+      for (const m of text.matchAll(/export\s+class\s+([A-Z]\w*)/g)) {
+        const name = m[1]!;
+        const used = [...others, ...changes.filter((x) => normalizePath(x.file) !== file && x.content).map((x) => ({ file: x.file, content: x.content! }))].some((f) => new RegExp(`\\b${name}\\b`).test(f.content));
+        if (!used) out.push({ code: 'impacto:sin-conectar', file, message: `${name} no lo registra ningún módulo ni lo importa otro archivo: sería código muerto (y si alguien lo conecta después, nadie revisó si encaja). Regístralo donde corresponde en esta misma propuesta o no lo crees.` });
+      }
+    }
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Integridad del proyecto (Adecuación)                                */
 /* ------------------------------------------------------------------ */
@@ -776,6 +850,31 @@ export function projectIntegrity(root: string, opts: { clients?: ClientApp[] } =
       const needed = browserHeaders(clients, code);
       const missingH = [...needed].filter((h) => !cors.headers.includes(h) && h !== 'accept-language');
       if (missingH.length) findings.push({ code: 'integridad:cors', label: 'CORS sin cabeceras que el app usa', file: f.file, line: cors.line, message: `faltan ${missingH.join(', ')}` });
+    }
+  }
+
+  // Carpetas de otros proyectos dentro de este (copias de la API dentro del app, server/, infra/…).
+  try {
+    const own = basename(resolve(root));
+    const siblings = new Set(readdirSync(dirname(resolve(root))).filter((n) => n !== own));
+    for (const n of readdirSync(root)) {
+      if (SKIP.has(n) || n.startsWith('.')) continue;
+      const full = join(root, n);
+      if (!statSync(full).isDirectory()) continue;
+      if (siblings.has(n) || existsSync(join(full, 'package.json'))) {
+        findings.push({ code: 'integridad:carpeta-ajena', label: 'Carpetas de otro proyecto dentro de este', file: n, message: siblings.has(n) ? `«${n}» tiene el nombre de un proyecto vecino: parece una copia que no le pertenece a este` : `«${n}» es otro proyecto (tiene su propio package.json) dentro de este` });
+      }
+    }
+  } catch {
+    /* sin acceso a la carpeta padre */
+  }
+
+  // Código Nest que nadie conecta (guards, servicios o módulos que ningún archivo usa).
+  for (const f of code) {
+    if (isTestFile(f.file) || GENERATED.test(f.file) || !/@(Injectable|Module)\s*\(/.test(f.content)) continue;
+    for (const m of f.content.matchAll(/export\s+class\s+([A-Z]\w*)/g)) {
+      const re = new RegExp(`\\b${m[1]}\\b`);
+      if (!code.some((o) => o.file !== f.file && re.test(o.content))) findings.push({ code: 'integridad:sin-conectar', label: 'Código que nadie usa (sin conectar)', file: f.file, message: `${m[1]} no lo usa ningún otro archivo` });
     }
   }
 

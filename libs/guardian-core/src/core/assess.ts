@@ -108,6 +108,8 @@ function labelFor(code: string, project: GuardianProject): string {
     'integridad:implementacion-vacia': 'Métodos que siempre devuelven vacío',
     'integridad:cors': 'CORS sin cabeceras que el app usa',
     'integridad:llamada-sin-endpoint': 'El app llama a endpoints que la API no tiene',
+    'integridad:carpeta-ajena': 'Carpetas de otro proyecto dentro de este',
+    'integridad:sin-conectar': 'Código que nadie usa (sin conectar)',
   };
   return map[code] ?? code;
 }

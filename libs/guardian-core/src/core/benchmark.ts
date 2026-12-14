@@ -52,6 +52,8 @@ export interface BenchmarkConfig {
     environment: 'local' | 'staging' | 'produccion';
     /** Variable de entorno con la cabecera Authorization (la inyecta «guardian run» desde el vault). Nunca el valor aquí. */
     authEnv?: string;
+    /** La URL es staging aunque su nombre no lo diga (p. ej. un dominio propio): lo confirma la persona. */
+    confirmedStaging?: boolean;
   };
   network: NetworkName | NetworkProfile;
   users: number;
@@ -196,7 +198,7 @@ export function readBenchmarkConfig(root: string): BenchmarkConfig | undefined {
   const d = DEFAULT_BENCHMARK;
   const t = raw.thresholds ?? ({} as Partial<BenchmarkConfig['thresholds']>);
   return {
-    target: { url: url.replace(/\/+$/, ''), environment: env, authEnv: raw.target?.authEnv },
+    target: { url: url.replace(/\/+$/, ''), environment: env, authEnv: raw.target?.authEnv, confirmedStaging: raw.target?.confirmedStaging === true },
     network: typeof raw.network === 'string' ? (raw.network in NETWORKS ? raw.network : d.network) : raw.network && typeof raw.network === 'object' ? { latencyMs: num(raw.network.latencyMs, 0, 0, 5000), jitterMs: num(raw.network.jitterMs, 0, 0, 5000), lossPct: num(raw.network.lossPct, 0, 0, 50) } : d.network,
     users: num(raw.users, d.users, 1, 500),
     durationSeconds: num(raw.durationSeconds, d.durationSeconds, 1, 600),
@@ -648,10 +650,22 @@ export function lastProbe(root: string): { at: string; url: string; auth: boolea
 }
 
 /** Corre el benchmark según .guardian/benchmark.yaml (o la config dada), lo juzga y lo guarda. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
 export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHooks = {}, override?: BenchmarkConfig): Promise<BenchmarkResult> {
   let cfg = override ?? readBenchmarkConfig(project.root);
   if (!cfg) throw new BenchmarkError('El proyecto no tiene .guardian/benchmark.yaml. Créalo desde Rendimiento.');
   if (cfg.target.environment === 'produccion') throw new BenchmarkError('No se corre carga contra producción: el rate-limit y los usuarios reales falsean el resultado (y los afectas). Usa staging.');
+  // «staging» declarado, pero la URL parece la de producción (sin staging/dev/test en el nombre).
+  if (cfg.target.environment === 'staging' && !cfg.target.confirmedStaging && !isLocal(cfg.target.url) && !/(^|[.-])(staging|stage|stg|dev|test|qa|preview|sandbox)([.-]|$)/i.test(hostOf(cfg.target.url))) {
+    throw new BenchmarkError(`${hostOf(cfg.target.url)} parece producción (no dice staging, dev ni test). La carga afectaría a usuarios reales. Usa la URL de staging, o si de verdad es staging agrega «confirmedStaging: true» en target de .guardian/benchmark.yaml.`);
+  }
   // Con un servidor remoto la red es la real (tu conexión): simular otra encima la contaría dos veces.
   const remote = !isLocal(cfg.target.url);
   const simulated = typeof cfg.network === 'string' ? { ...NETWORKS[cfg.network], name: cfg.network } : { ...cfg.network, name: 'propia' };

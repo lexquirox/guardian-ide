@@ -285,17 +285,43 @@ export function databaseHealth(model: DataModel, opts: DbHealthOptions = {}): Db
   if ((model.views ?? []).some((v) => v.materialized)) strengths.push('Vistas materializadas para reportes');
 
   const order: Record<DbLevel, number> = { alta: 0, media: 1, baja: 2 };
-  // Las tareas que crean una migración llevan el número libre exacto: si la IA elige uno usado,
-  // Guardian la rechaza (número repetido) y se paga otro intento.
-  const main = [...byDir.entries()].sort((x, y) => y[1].length - x[1].length)[0];
-  if (main) {
-    const [dir, files] = main;
-    const nums = files.map((f) => Number(num(f)));
-    const width = Math.max(...files.map((f) => num(f).length));
-    const free = String(Math.max(...nums) + 1).padStart(width, '0');
+  // ¿Quién aplica las migraciones? Con Prisma solo cuentan prisma/migrations/<fecha>_<nombre>/migration.sql
+  // (lo que corre `prisma migrate deploy`); los .sql sueltos no los ejecuta nadie.
+  const prismaMigs = (model.migrations ?? []).filter((f) => /(^|\/)prisma\/migrations\/[^/]+\/migration\.sql$/.test(f));
+  if (prismaMigs.length) {
+    const loose = [...byDir.entries()].filter(([d]) => !/(^|\/)prisma\/migrations/.test(d));
+    if (loose.length)
+      add({
+        id: `migraciones-sueltas:${loose.map(([d]) => d).join(',')}`,
+        level: 'media',
+        area: 'mantenimiento',
+        title: `${loose.reduce((n, [, f]) => n + f.length, 0)} migración(es) SQL que nadie ejecuta`,
+        detail: `El proyecto aplica sus migraciones con Prisma (prisma/migrations). Los .sql de ${loose.map(([d]) => `${d}/`).join(', ')} no los corre el despliegue: esos índices o cambios no existen en la base.`,
+        objects: loose.flatMap(([, f]) => f),
+        task: `Pasa a Prisma lo que siga haciendo falta de ${loose.map(([d]) => `${d}/`).join(', ')}: una migración por cambio en prisma/migrations/<AAAAMMDDHHMMSS>_<nombre>/migration.sql (fecha posterior a la última) y el cambio en schema.prisma. Luego borra esos .sql sueltos (action "delete"). Si ya no hacen falta, solo bórralos.`,
+      });
+    // Los números repetidos o copias entre .sql sueltos quedan dentro de «nadie las ejecuta».
+    for (let i = findings.length - 1; i >= 0; i--) if (/^migracion-(repetida|copiada):/.test(findings[i]!.id) && !findings[i]!.id.includes('prisma/migrations')) findings.splice(i, 1);
+    const last = prismaMigs.map((f) => f.split('/').slice(-2, -1)[0]!).sort().pop() ?? '';
     for (const f of findings) {
-      if (/migraci[oó]n (nueva|sql versionada|versionada)/i.test(f.task) && !f.task.includes(`${dir}/`)) {
-        f.task += ` Créala como ${dir}/${free}_<nombre>.sql (${free} es el siguiente número libre de esa carpeta; no uses uno existente). Si encargas varios hallazgos, uno a la vez.`;
+      f.task = f.task.replace(/en el esquema de Drizzle|en Drizzle(?: \([^)]*\))?/g, 'en schema.prisma').replace(/esquema de Drizzle/g, 'schema.prisma').replace(/Drizzle/g, 'schema.prisma');
+      if (/migraci[oó]n/i.test(f.task) && !f.id.startsWith('migraciones-sueltas') && !f.id.startsWith('migracion-')) {
+        f.task += ` Con Prisma: crea prisma/migrations/<AAAAMMDDHHMMSS>_<nombre>/migration.sql con fecha posterior a ${last || 'la última'} y refleja el cambio en schema.prisma. No crees .sql sueltos fuera de prisma/migrations: el despliegue no los ejecuta. Para CREATE INDEX CONCURRENTLY, la migración debe ir sola (Prisma no la envuelve en transacción si es la única sentencia).`;
+      }
+    }
+  } else {
+    // Las tareas que crean una migración llevan el número libre exacto: si la IA elige uno usado,
+    // Guardian la rechaza (número repetido) y se paga otro intento.
+    const main = [...byDir.entries()].sort((x, y) => y[1].length - x[1].length)[0];
+    if (main) {
+      const [dir, files] = main;
+      const nums = files.map((f) => Number(num(f)));
+      const width = Math.max(...files.map((f) => num(f).length));
+      const free = String(Math.max(...nums) + 1).padStart(width, '0');
+      for (const f of findings) {
+        if (/migraci[oó]n (nueva|sql versionada|versionada)/i.test(f.task) && !f.task.includes(`${dir}/`)) {
+          f.task += ` Créala como ${dir}/${free}_<nombre>.sql (${free} es el siguiente número libre de esa carpeta; no uses uno existente). Si encargas varios hallazgos, uno a la vez.`;
+        }
       }
     }
   }
