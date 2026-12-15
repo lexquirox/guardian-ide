@@ -258,6 +258,23 @@ export interface BenchmarkOverviewDto {
   endpoints?: { method: string; path: string; protected?: boolean }[];
   /** Antes de medir, en orden: qué está listo y qué falta (con tarea si el arreglo es de la app). */
   readiness?: { id: string; ok: boolean | 'aviso'; title: string; detail: string; task?: string }[];
+  /** Revisión de toda la API, endpoint por endpoint. */
+  sweep?: {
+    running?: { done: number; total: number };
+    last?: {
+      at: string;
+      url: string;
+      auth: boolean;
+      total: number;
+      paceMs: number;
+      rows: { method: string; path: string; file?: string; status: number; p50Ms: number; p95Ms: number; maxMs: number; samples: number; verdict: 'ok' | 'lento' | 'error' | 'sesion' | 'no-existe' | 'rechazado' }[];
+      skipped: { method: string; path: string; reason: string }[];
+      tasks: { id: string; title: string; task: string }[];
+    };
+    params: string[];
+    values: Record<string, string>;
+    error?: string;
+  };
   latest?: BenchmarkResultDto;
   baseline?: BenchmarkResultDto;
   history: { id: string; at: string; source: 'guardian' | 'k6'; valid: boolean; passed: boolean; summary: BenchmarkRunDto; variancePct: number }[];
@@ -1268,6 +1285,9 @@ export interface GuardianApi {
   benchmarkK6Export(): Promise<{ path: string; command: string }>;
   benchmarkK6Script(text: string): Promise<BenchmarkOverviewDto & { warnings: string[] }>;
   benchmarkK6Clear(): Promise<BenchmarkOverviewDto>;
+  benchmarkSweep(): Promise<BenchmarkOverviewDto>;
+  benchmarkSweepCancel(): Promise<BenchmarkOverviewDto>;
+  benchmarkParams(params: Record<string, string>): Promise<BenchmarkOverviewDto>;
   setCostSettings(update: CostSettingsUpdateDto): Promise<CostSettingsDto>;
   pipelineStatus(): Promise<PipelineStatusDto>;
   taskCancel(id: string): Promise<TaskJobDto>;

@@ -71,6 +71,12 @@ import {
   exportK6Script,
   importK6Script,
   clearK6Script,
+  sweepApi,
+  sweepParams,
+  lastSweep,
+  saveBenchmarkParams,
+  benchHeaders,
+  readBenchmarkConfig,
   importK6Summary,
   initBenchmark,
   projectSnapshot,
@@ -1208,6 +1214,7 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
     return {
       ...o,
       endpoints,
+      sweep: { running: this.sweep ? { done: this.sweep.done, total: this.sweep.total } : undefined, last: lastSweep(this.project.root), params: sweepParams(endpoints), values: o.config?.params ?? {}, error: this.sweepError },
       readiness: benchmarkReadiness(this.project.root, o.config, { authReady: auth?.ready, probe, engine: o.engine }),
       running: this.bench ? { startedAt: this.bench.startedAt, progress: this.bench.progress } : undefined,
       lastError: this.benchError,
@@ -1242,6 +1249,37 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
 
   async benchmarkSettings(input: Parameters<typeof saveBenchmarkSettings>[1]) {
     saveBenchmarkSettings(this.project.root, input ?? {});
+    return this.benchmark();
+  }
+
+  private sweep?: { done: number; total: number; controller: AbortController };
+  private sweepError?: string;
+
+  /** Revisa cada endpoint GET de la API (sin carga) en segundo plano. */
+  async benchmarkSweep() {
+    if (this.sweep) return this.benchmark();
+    const cfg = readBenchmarkConfig(this.project.root);
+    if (!cfg) throw new Error('Crea primero la configuración del benchmark.');
+    const endpoints = projectSnapshot(this.project).endpoints.map((e: { method: string; path: string; file: string }) => ({ method: e.method, path: e.path, file: e.file }));
+    const headers = await benchHeaders(this.project, cfg, {});
+    const job = { done: 0, total: endpoints.length, controller: new AbortController() };
+    this.sweep = job;
+    this.sweepError = undefined;
+    void sweepApi(this.project.root, endpoints, headers, { signal: job.controller.signal, onProgress: (d, t) => ((job.done = d), (job.total = t)) })
+      .catch((e: Error) => (this.sweepError = e.message))
+      .finally(() => {
+        if (this.sweep === job) this.sweep = undefined;
+      });
+    return this.benchmark();
+  }
+
+  async benchmarkSweepCancel() {
+    this.sweep?.controller.abort();
+    return this.benchmark();
+  }
+
+  async benchmarkParams(params: Record<string, string>) {
+    saveBenchmarkParams(this.project.root, params ?? {});
     return this.benchmark();
   }
 

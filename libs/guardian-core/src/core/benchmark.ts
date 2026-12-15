@@ -80,6 +80,8 @@ export interface BenchmarkConfig {
   engine?: 'auto' | 'k6' | 'guardian';
   /** Script de k6 propio (importado), relativo al proyecto. Sin él, Guardian lo genera desde los escenarios. */
   k6Script?: string;
+  /** Valores de staging para las rutas con parámetros (schoolId: 123…), para revisar toda la API. */
+  params?: Record<string, string>;
 }
 
 export const DEFAULT_BENCHMARK: Omit<BenchmarkConfig, 'target' | 'scenarios'> = {
@@ -221,6 +223,7 @@ export function readBenchmarkConfig(root: string): BenchmarkConfig | undefined {
     environmentProfile: raw.environmentProfile,
     resources: raw.resources,
     maxAgeDays: num(raw.maxAgeDays, d.maxAgeDays, 1, 365),
+    params: raw.params && typeof raw.params === 'object' ? Object.fromEntries(Object.entries(raw.params).filter(([k, v]) => /^\w+$/.test(k) && (typeof v === 'string' || typeof v === 'number')).map(([k, v]) => [k, String(v)])) : undefined,
     engine: raw.engine === 'k6' || raw.engine === 'guardian' ? raw.engine : 'auto',
     k6Script: typeof raw.k6Script === 'string' && /^\.guardian\/benchmarks\/[\w.-]+\.js$/.test(raw.k6Script) ? raw.k6Script : undefined,
   };
@@ -639,7 +642,7 @@ export async function probeScenarios(cfg: BenchmarkConfig, headers: Record<strin
 }
 
 /** Cabeceras del benchmark (con la sesión de prueba si está configurada). */
-async function benchHeaders(project: GuardianProject, cfg: BenchmarkConfig, hooks: BenchmarkHooks): Promise<Record<string, string>> {
+export async function benchHeaders(project: GuardianProject, cfg: BenchmarkConfig, hooks: BenchmarkHooks): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'user-agent': 'guardian-benchmark', ...(hooks.headers ?? {}) };
   if (cfg.target.authEnv) {
     const a = await resolveBenchAuth(project, cfg.target.authEnv, hooks.env ?? process.env);

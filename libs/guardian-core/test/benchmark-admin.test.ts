@@ -49,3 +49,26 @@ test('preparación: detecta el rate-limit que cortaría la prueba y propone tare
   assert.match(rl.task!, /BENCHMARK_MODE/);
   assert.equal(nextEngine(readBenchmarkConfig(r)!, true).use, 'guardian');
 });
+
+test('revisar toda la API: mide cada GET, salta escrituras y parámetros sin valor, y crea tareas por endpoint lento', async () => {
+  const { sweepApi, sweepParams, saveBenchmarkParams } = await import('../src/core/benchmark-admin.js');
+  const r = proj();
+  writeFileSync(join(r, 'src/app.module.ts'), '');
+  const eps = [{ method: 'GET', path: '/rapido' }, { method: 'GET', path: '/lento' }, { method: 'GET', path: '/roto' }, { method: 'GET', path: '/escuelas/:schoolId/notas' }, { method: 'POST', path: '/notas' }];
+  assert.deepEqual(sweepParams(eps), ['schoolId']);
+  const fake = (async (url: string) => {
+    if (url.endsWith('/lento')) await new Promise((x) => setTimeout(x, 40));
+    return new Response('{}', { status: url.endsWith('/roto') ? 500 : 200 });
+  }) as unknown as typeof fetch;
+  saveBenchmarkSettings(r, { thresholds: { p95Ms: 20 } });
+  let res = await sweepApi(r, eps, {}, { fetchImpl: fake, samples: 2 });
+  assert.equal(res.rows.length, 3);
+  assert.equal(res.rows[0]!.verdict, 'error');
+  assert.equal(res.rows[1]!.path, '/lento');
+  assert.equal(res.rows[1]!.verdict, 'lento');
+  assert.equal(res.skipped.length, 2);
+  assert.ok(res.tasks.some((t) => t.id === 'lento:GET /lento'));
+  saveBenchmarkParams(r, { schoolId: '42' });
+  res = await sweepApi(r, eps, {}, { fetchImpl: fake, samples: 2 });
+  assert.equal(res.rows.length, 4);
+});

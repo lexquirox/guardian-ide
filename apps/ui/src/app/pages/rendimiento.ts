@@ -10,7 +10,8 @@ import { Icon } from '../shared/icon';
 import { ConfigLink, LinkedText } from '../shared/config-link';
 
 const LEVEL: Record<BenchmarkIssueDto['level'], string> = { invalida: 'Invalida la medición', falla: 'No cumple', aviso: 'Aviso' };
-type Tab = 'preparar' | 'configurar' | 'sesion' | 'resultados';
+type Tab = 'preparar' | 'api' | 'configurar' | 'sesion' | 'resultados';
+type Verdict = 'ok' | 'lento' | 'error' | 'sesion' | 'no-existe' | 'rechazado';
 interface ScenRow { method: string; path: string; weight: number; bodyText: string }
 interface Form { url: string; environment: 'local' | 'staging'; engine: 'auto' | 'k6' | 'guardian'; network: 'ninguna' | 'wifi' | '4g' | '3g'; users: number; durationSeconds: number; warmupSeconds: number; runs: number; datasetRecords: number; p95Ms: number; p99Ms: number; minRps: number; scenarios: ScenRow[] }
 const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)', midiendo: 'Midiendo', pausa: 'Pausa entre corridas' };
@@ -131,6 +132,87 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
           </section>
         }
 
+        @if (tab() === 'api') {
+          <section class="card form" aria-labelledby="api-title">
+            <header class="probe__head">
+              <h2 id="api-title">Revisar toda la API, endpoint por endpoint</h2>
+              @if (o.sweep?.running; as sr) {
+                <button type="button" class="btn" (click)="sweepCancel()" [disabled]="busy()">Detener</button>
+              } @else {
+                <button type="button" class="btn btn--primary" (click)="sweep()" [disabled]="busy() || !!o.running"><app-icon name="test" [size]="16" /> {{ o.sweep?.last ? 'Revisar de nuevo' : 'Revisar toda la API' }}</button>
+              }
+            </header>
+            <p class="small muted">Guardian pide cada endpoint de lectura (GET) unas pocas veces, sin carga, y los ordena del peor al mejor. Así sabes cuáles necesitan atención sin elegirlos a mano. Respeta el rate-limit de tu API (espacia las peticiones) y no toca las escrituras, porque cambiarían datos. Usa la sesión de prueba si la guardaste.</p>
+            @if (o.sweep?.params?.length) {
+              <div class="params">
+                <p class="small"><strong>Valores de staging para las rutas con parámetros.</strong> Pon un id real (por ejemplo, de una escuela de prueba) para que esas rutas también se revisen.</p>
+                <div class="grid">
+                  @for (n of o.sweep!.params; track n) {
+                    <label class="field"><span class="mono">:{{ n }}</span><input [value]="paramVal(n, o.sweep!.values)" (input)="setParam(n, val($event))" placeholder="id de prueba" /></label>
+                  }
+                </div>
+                <div class="row end"><button type="button" class="btn" (click)="saveParams()" [disabled]="busy() || !paramsDirty()">Guardar valores</button></div>
+              </div>
+            }
+            @if (o.sweep?.running; as sr) {
+              <div role="status" class="running">
+                <strong>Revisando {{ sr.done }} de {{ sr.total }} endpoints…</strong>
+                <div class="meter"><span class="meter__fill" [style.width.%]="sr.total ? (sr.done / sr.total) * 100 : 2"></span></div>
+              </div>
+            }
+            @if (o.sweep?.error) { <p class="load-error" role="alert">{{ o.sweep?.error }}</p> }
+            @if (o.sweep?.last; as sw) {
+              <div class="chips">
+                <span class="small muted">Revisado {{ sw.at | date: 'short' }} · {{ sw.rows.length }} medidos de {{ sw.total }} · {{ sw.auth ? 'con sesión' : 'sin sesión' }}{{ sw.paceMs ? ' · espaciado ' + sw.paceMs + ' ms por el rate-limit' : '' }}</span>
+                @for (v of verdicts; track v.id) { @if (count(sw.rows, v.id)) { <span [class]="'tag tag--' + v.tone">{{ count(sw.rows, v.id) }} {{ v.label }}</span> } }
+              </div>
+              @if (sw.tasks.length) {
+                <h3>Lo que Guardian puede mejorar</h3>
+                <ul class="steps">
+                  @for (t of sw.tasks; track t.id) {
+                    <li class="step step--bad"><div class="step__body"><strong>{{ t.title }}</strong>
+                      <div class="step__actions">
+                        <app-work-state [status]="work()[t.task]" />
+                        @if (!workBusy(work()[t.task])) { <button type="button" class="mini mini--primary" (click)="resolve(t.task)"><app-icon name="spark" [size]="12" /> {{ work()[t.task] ? 'Encargar de nuevo' : 'Resolver con Guardian' }}</button> }
+                        @if (work()[t.task]?.state === 'aplicada') { <span class="small muted">Aplicado: revisa de nuevo para confirmarlo.</span> }
+                      </div></div></li>
+                  }
+                </ul>
+              } @else if (sw.rows.length) {
+                <p class="small">Ningún endpoint pasa de {{ c.thresholds.p95Ms }} ms ni da error 5xx.</p>
+              }
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">Endpoint</th><th scope="col" class="n">Respuesta</th><th scope="col" class="n">p50</th><th scope="col" class="n">p95</th><th scope="col">Resultado</th></tr></thead>
+                  <tbody>
+                    @for (r of sw.rows; track r.method + r.path) {
+                      <tr>
+                        <td class="mono ellipsis" [title]="r.file ?? ''">{{ r.method }} {{ r.path }}</td>
+                        <td class="n"><span [class]="'tag tag--' + (r.status >= 200 && r.status < 400 ? 'ok' : 'bad')">{{ r.status || 'sin respuesta' }}</span></td>
+                        <td class="n">{{ r.samples ? d(r.p50Ms) + ' ms' : '—' }}</td>
+                        <td class="n">{{ r.samples ? d(r.p95Ms) + ' ms' : '—' }}</td>
+                        <td class="small"><span [class]="'tag tag--' + tone(r.verdict)">{{ verdictLabel(r.verdict) }}</span></td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+              <div class="row end">
+                <span class="small muted">Para la prueba de carga, usa los endpoints que más importan:</span>
+                <button type="button" class="btn" (click)="useSweep(sw.rows, o.sweep!.values)" [disabled]="busy() || !measurable(sw.rows).length">Usar los {{ measurable(sw.rows).length }} más lentos como escenarios</button>
+              </div>
+              @if (sw.skipped.length) {
+                <details>
+                  <summary class="small">{{ sw.skipped.length }} endpoint(s) sin revisar y por qué</summary>
+                  <ul class="small skipped">@for (x of sw.skipped; track x.method + x.path) { <li><span class="mono">{{ x.method }} {{ x.path }}</span> · {{ x.reason }}</li> }</ul>
+                </details>
+              }
+            } @else if (!o.sweep?.running) {
+              <p class="small">Aún no se revisó. {{ (o.endpoints ?? []).length }} endpoints detectados en tu API.</p>
+            }
+          </section>
+        }
+
         @if (tab() === 'configurar') {
           <section class="card form" aria-labelledby="cfg-title">
             <h2 id="cfg-title">Dónde y cuánto se mide</h2>
@@ -163,7 +245,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
             @if (o.engine; as e) { <p class="small muted">Próxima corrida: <strong>{{ e.use === 'k6' ? 'k6' : 'Guardian' }}</strong>. {{ e.reason }}</p> }
 
             <h3>Escenarios (qué se pide y en qué proporción)</h3>
-            <p class="small muted">Cada usuario elige un escenario al azar según su peso. Mezcla lecturas y escrituras como en el uso real. Las rutas con parámetros necesitan un valor real de staging (p. ej. /schools/123/…).</p>
+            <p class="small muted">Cada usuario elige un escenario al azar según su peso. Mezcla lecturas y escrituras como en el uso real. Para elegirlos con datos, usa «Toda la API»: revisa cada endpoint y te deja usar los más lentos aquí.</p>
             <div class="table-wrap">
               <table class="scen">
                 <thead><tr><th scope="col">Método</th><th scope="col">Ruta</th><th scope="col" class="n">Peso</th><th scope="col" class="n">%</th><th scope="col">Body (JSON)</th><th scope="col"><span class="sr-only">Quitar</span></th></tr></thead>
@@ -388,6 +470,8 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
     .scen .w { width: 80px; }
     .end { justify-content: flex-end; align-items: center; }
     .howto { margin: 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
+    .params { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-surface-alt); }
+    .skipped { margin: var(--space-2) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     :host { display: grid; gap: var(--space-4); }
     .head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }
@@ -483,9 +567,10 @@ export class Rendimiento {
   protected readonly data = safeResource({ params: () => ({ p: this.client.projectVersion(), v: this.client.codeVersion() }), loader: () => this.client.benchmark() });
   protected readonly tabs: { id: Tab; label: string }[] = [
     { id: 'preparar', label: '1 · Antes de medir' },
-    { id: 'configurar', label: '2 · Configuración' },
-    { id: 'sesion', label: '3 · Sesión de prueba' },
-    { id: 'resultados', label: '4 · Resultados' },
+    { id: 'api', label: '2 · Toda la API' },
+    { id: 'configurar', label: '3 · Prueba de carga' },
+    { id: 'sesion', label: '4 · Sesión de prueba' },
+    { id: 'resultados', label: '5 · Resultados' },
   ];
   protected readonly tab = signal<Tab>('preparar');
   protected readonly methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
@@ -494,7 +579,7 @@ export class Rendimiento {
   protected readonly blocked = computed(() => (this.data.value()?.readiness ?? []).some((i) => i.ok === false && (i.id === 'escenarios' || i.id === 'rate-limit')));
   private readonly tasks = computed(() => {
     const o = this.data.value();
-    return [...(o?.readiness ?? []).map((i) => i.task), ...(o?.latest?.issues ?? []).map((i) => i.task)].filter((t): t is string => !!t);
+    return [...(o?.readiness ?? []).map((i) => i.task), ...(o?.latest?.issues ?? []).map((i) => i.task), ...(o?.sweep?.last?.tasks ?? []).map((t) => t.task)].filter((t): t is string => !!t);
   });
   private readonly workRes = safeResource({ params: () => ({ tasks: this.tasks(), v: this.client.codeVersion() }), loader: ({ params }) => (params.tasks.length ? this.client.workStatus(params.tasks) : Promise.resolve({})) });
   protected readonly work = computed<Record<string, WorkStatusDto | null>>(() => this.workRes.value() ?? {});
@@ -527,7 +612,7 @@ export class Rendimiento {
     // Mientras mide, se consulta el avance cada 2 s.
     let timer: ReturnType<typeof setInterval> | undefined;
     effect(() => {
-      const running = !!this.data.value()?.running;
+      const running = !!this.data.value()?.running || !!this.data.value()?.sweep?.running;
       if (running && !timer) timer = setInterval(() => this.data.reload(), 2000);
       if (!running && timer) {
         clearInterval(timer);
@@ -626,6 +711,66 @@ export class Rendimiento {
   }
   protected stepState(ok: boolean | 'aviso'): string {
     return ok === true ? 'ok' : ok === 'aviso' ? 'warn' : 'bad';
+  }
+
+  // ── Toda la API ──
+  protected readonly verdicts: { id: Verdict; label: string; tone: string }[] = [
+    { id: 'error', label: 'con error', tone: 'bad' },
+    { id: 'lento', label: 'lentos', tone: 'bad' },
+    { id: 'rechazado', label: 'rechazados', tone: 'warn' },
+    { id: 'sesion', label: 'piden sesión', tone: 'warn' },
+    { id: 'no-existe', label: 'no existen (404)', tone: 'warn' },
+    { id: 'ok', label: 'bien', tone: 'ok' },
+  ];
+  private readonly params = signal<Record<string, string> | undefined>(undefined);
+  protected readonly paramsDirty = computed(() => !!this.params());
+  protected paramVal(n: string, saved: Record<string, string>): string {
+    return this.params()?.[n] ?? saved[n] ?? '';
+  }
+  protected setParam(n: string, v: string) {
+    this.params.set({ ...(this.data.value()?.sweep?.values ?? {}), ...(this.params() ?? {}), [n]: v });
+  }
+  protected saveParams() {
+    const p = this.params();
+    if (!p) return;
+    return this.act(async () => {
+      await this.client.benchmarkParams(p);
+      this.params.set(undefined);
+    });
+  }
+  protected sweep() {
+    return this.act(async () => {
+      if (this.params()) {
+        await this.client.benchmarkParams(this.params()!);
+        this.params.set(undefined);
+      }
+      await this.client.benchmarkSweep();
+    });
+  }
+  protected sweepCancel() {
+    return this.act(() => this.client.benchmarkSweepCancel());
+  }
+  protected count(rows: { verdict: Verdict }[], v: Verdict): number {
+    return rows.filter((r) => r.verdict === v).length;
+  }
+  protected tone(v: Verdict): string {
+    return this.verdicts.find((x) => x.id === v)?.tone ?? 'warn';
+  }
+  protected verdictLabel(v: Verdict): string {
+    return { ok: 'Bien', lento: 'Lento', error: 'Error', sesion: 'Pide sesión', 'no-existe': 'No existe', rechazado: 'Rechazado' }[v];
+  }
+  protected measurable<T extends { verdict: Verdict }>(rows: T[]): T[] {
+    return rows.filter((r) => r.verdict === 'ok' || r.verdict === 'lento').slice(0, 12);
+  }
+  /** Escenarios de carga con los endpoints más lentos que responden bien (peso igual; los parámetros con sus valores). */
+  protected useSweep(rows: { method: string; path: string; verdict: Verdict; p95Ms: number }[], values: Record<string, string>) {
+    const list = this.measurable(rows).map((r) => ({ method: r.method, path: r.path.replace(/[:{](\w+)\}?/g, (_, n: string) => values[n] ?? n), weight: 10 }));
+    return this.act(async () => {
+      await this.client.benchmarkSettings({ scenarios: list });
+      this.dirty.set(false);
+      await this.client.benchmarkProbe();
+      this.tab.set('configurar');
+    });
   }
 
   // ── k6 ──

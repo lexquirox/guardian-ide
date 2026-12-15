@@ -57,6 +57,7 @@ const BenchBaselineBody = z.object({ id: z.string().uuid() }).strict();
 const BenchAuthBody = z.object({ value: z.string().min(1).max(8000) }).strict();
 const BenchUrlBody = z.object({ url: z.string().min(8).max(500) }).strict();
 const BenchK6Body = z.object({ json: z.string().min(2).max(2_000_000) }).strict();
+const BenchParamsBody = z.object({ params: z.record(z.string().max(60), z.string().max(200)) }).strict();
 const BenchK6ScriptBody = z.object({ text: z.string().min(10).max(500_000) }).strict();
 const BenchSettingsBody = z
   .object({
@@ -726,6 +727,21 @@ export class GuardianController {
   @Post('benchmark/settings')
   async benchmarkSettings(@Body() body: unknown) {
     return this.bad(() => this.guardian.benchmarkSettings(parse(BenchSettingsBody, body)));
+  }
+
+  @Post('benchmark/sweep')
+  async benchmarkSweep() {
+    return this.bad(() => this.guardian.benchmarkSweep());
+  }
+
+  @Post('benchmark/sweep/cancel')
+  async benchmarkSweepCancel() {
+    return this.bad(() => this.guardian.benchmarkSweepCancel());
+  }
+
+  @Post('benchmark/params')
+  async benchmarkParams(@Body() body: unknown) {
+    return this.bad(() => this.guardian.benchmarkParams(parse(BenchParamsBody, body).params));
   }
 
   @Post('benchmark/k6/export')

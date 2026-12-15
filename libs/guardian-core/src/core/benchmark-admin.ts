@@ -253,3 +253,149 @@ export function benchmarkReadiness(
   if (ctx.engine) items.push({ id: 'motor', ok: true, title: `${rl ? 6 : 5}. Motor`, detail: ctx.engine.reason });
   return items;
 }
+
+// ── Revisar toda la API: cada endpoint, uno por uno, para saber cuál necesita atención ──
+
+export interface SweepRow {
+  method: string;
+  path: string;
+  file?: string;
+  status: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+  samples: number;
+  verdict: 'ok' | 'lento' | 'error' | 'sesion' | 'no-existe' | 'rechazado';
+}
+export interface SweepResult {
+  at: string;
+  url: string;
+  auth: boolean;
+  total: number;
+  rows: SweepRow[];
+  skipped: { method: string; path: string; reason: string }[];
+  /** Tareas para Guardian (endpoints lentos, con error). */
+  tasks: { id: string; title: string; task: string }[];
+  paceMs: number;
+}
+
+const SWEEP_FILE = '.guardian/benchmarks/sweep.json';
+
+export function lastSweep(root: string): SweepResult | undefined {
+  try {
+    return JSON.parse(readFileSync(join(root, SWEEP_FILE), 'utf8')) as SweepResult;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Nombres de parámetros (:schoolId, {id}) que usan los endpoints GET. */
+export function sweepParams(endpoints: { method: string; path: string }[]): string[] {
+  const names = new Set<string>();
+  for (const e of endpoints) if (e.method === 'GET') for (const m of e.path.matchAll(/[:{](\w+)\}?/g)) names.add(m[1]!);
+  return [...names].sort();
+}
+
+export function saveBenchmarkParams(root: string, params: Record<string, string>): void {
+  const file = benchmarkConfigFile(root);
+  if (!existsSync(file)) throw new BenchmarkError('Crea primero la configuración del benchmark.');
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (!/^\w+$/.test(k)) continue;
+    const s = String(v ?? '').trim();
+    if (!s) continue;
+    if (s.length > 200 || /[\s/?#]/.test(s)) throw new BenchmarkError(`Valor no válido para ${k}: sin espacios ni «/».`);
+    clean[k] = s;
+  }
+  const doc = parseDocument(readFileSync(file, 'utf8'));
+  if (Object.keys(clean).length) doc.set('params', clean);
+  else doc.delete('params');
+  writeFileSync(file, doc.toString());
+}
+
+const pct = (xs: number[], p: number) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? Math.round(s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)]! * 10) / 10 : 0;
+};
+
+/**
+ * Pide cada endpoint GET de la API unas pocas veces (sin carga) y ordena del peor al mejor.
+ * Respeta el rate-limit del proyecto (espacia las peticiones) para que la revisión no lo dispare.
+ * Las escrituras no se tocan: podrían cambiar datos de staging.
+ */
+export async function sweepApi(
+  root: string,
+  endpoints: { method: string; path: string; file?: string }[],
+  headers: Record<string, string>,
+  opts: { samples?: number; fetchImpl?: typeof fetch; signal?: AbortSignal; onProgress?: (done: number, total: number) => void; paceMs?: number } = {},
+): Promise<SweepResult> {
+  const cfg = readBenchmarkConfig(root);
+  if (!cfg) throw new BenchmarkError('Crea primero la configuración del benchmark.');
+  const f = opts.fetchImpl ?? fetch;
+  const samples = Math.max(2, Math.min(20, opts.samples ?? 5));
+  const params = cfg.params ?? {};
+  const skipped: SweepResult['skipped'] = [];
+  const todo: { method: string; path: string; url: string; file?: string }[] = [];
+  const seen = new Set<string>();
+  for (const e of endpoints) {
+    const key = `${e.method} ${e.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (e.method !== 'GET') {
+      skipped.push({ method: e.method, path: e.path, reason: 'Escritura: no se prueba sola (cambiaría datos). Agrégala como escenario con un body de prueba.' });
+      continue;
+    }
+    const missing = [...e.path.matchAll(/[:{](\w+)\}?/g)].map((m) => m[1]!).filter((n) => !params[n]);
+    if (missing.length) {
+      skipped.push({ method: e.method, path: e.path, reason: `Falta un valor de staging para ${missing.map((m) => ':' + m).join(', ')}.` });
+      continue;
+    }
+    const path = e.path.replace(/[:{](\w+)\}?/g, (_, n: string) => encodeURIComponent(params[n]!));
+    todo.push({ method: 'GET', path: e.path, url: cfg.target.url + (path.startsWith('/') ? path : '/' + path), file: e.file });
+  }
+  // Ritmo: por debajo del 80 % del rate-limit si no tiene excepción para benchmark.
+  const rl = findRateLimit(root);
+  const paceMs = opts.paceMs ?? (rl && !rl.skippable ? Math.ceil((rl.perSeconds * 1000) / (rl.limit * 0.8)) : 0);
+  const rows: SweepRow[] = [];
+  const total = todo.length;
+  for (let i = 0; i < todo.length; i++) {
+    if (opts.signal?.aborted) break;
+    const t = todo[i]!;
+    const times: number[] = [];
+    let status = 0;
+    for (let k = 0; k <= samples; k++) {
+      if (opts.signal?.aborted) break;
+      const t0 = performance.now();
+      try {
+        const r = await f(t.url, { headers: { 'user-agent': 'guardian-sweep', ...headers }, signal: AbortSignal.timeout(15_000) });
+        await r.arrayBuffer().catch(() => undefined);
+        status = r.status;
+      } catch {
+        status = 0;
+      }
+      const ms = performance.now() - t0;
+      if (k > 0) times.push(ms); // la primera calienta
+      if (status === 0 || status === 404 || status === 401 || status === 403 || status === 429) break;
+      if (paceMs) await new Promise((r) => setTimeout(r, paceMs));
+    }
+    const p95 = pct(times, 95);
+    const verdict: SweepRow['verdict'] = status === 401 || status === 403 ? 'sesion' : status === 404 ? 'no-existe' : status === 0 || status >= 500 ? 'error' : status >= 400 ? 'rechazado' : p95 > cfg.thresholds.p95Ms ? 'lento' : 'ok';
+    rows.push({ method: t.method, path: t.path, file: t.file, status, p50Ms: pct(times, 50), p95Ms: p95, maxMs: times.length ? Math.round(Math.max(...times) * 10) / 10 : 0, samples: times.length, verdict });
+    opts.onProgress?.(i + 1, total);
+  }
+  const order: Record<SweepRow['verdict'], number> = { error: 0, lento: 1, rechazado: 2, sesion: 3, 'no-existe': 4, ok: 5 };
+  rows.sort((a, b) => order[a.verdict] - order[b.verdict] || b.p95Ms - a.p95Ms);
+  const tasks: SweepResult['tasks'] = [];
+  const where = (r: SweepRow) => `${r.method} ${r.path}${r.file ? ` (${r.file})` : ''}`;
+  const slow = rows.filter((r) => r.verdict === 'lento');
+  // Una tarea por endpoint lento (los 10 peores): así cada arreglo se aprueba y se mide por separado.
+  for (const r of slow.slice(0, 10))
+    tasks.push({ id: `lento:${r.method} ${r.path}`, title: `Acelerar ${r.method} ${r.path} (p95 ${r.p95Ms} ms)`, task: `Mejora el tiempo de respuesta de ${where(r)}: p95 ${r.p95Ms} ms en la revisión de rendimiento (máximo ${cfg.thresholds.p95Ms} ms). Busca consultas N+1, índices que falten (con migración), columnas que no se usan, paginación y lo que pueda cachearse. No cambies la respuesta. [rendimiento:endpoint:${r.method} ${r.path}]` });
+  const errs = rows.filter((r) => r.verdict === 'error' && r.status >= 500);
+  if (errs.length) tasks.push({ id: 'error-5xx', title: `Corregir ${errs.length} endpoint(s) que responden 5xx`, task: `Estos endpoints responden error ${[...new Set(errs.map((e) => e.status))].join('/')} con una petición normal: ${errs.map(where).join('; ')}. Encuentra la causa (revisa excepciones no controladas y datos nulos), corrígela y agrega una prueba por endpoint.` });
+  const result: SweepResult = { at: new Date().toISOString(), url: cfg.target.url, auth: Object.keys(headers).length > 0, total: endpoints.length, rows, skipped, tasks, paceMs };
+  mkdirSync(join(root, BENCH_DIR), { recursive: true });
+  writeFileSync(join(root, SWEEP_FILE), JSON.stringify(result, null, 2));
+  new AuditLog(auditFile(root)).append('benchmark.sweep', 'benchmark', { measured: rows.length, skipped: skipped.length, slow: slow.length });
+  return result;
+}

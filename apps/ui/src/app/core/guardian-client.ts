@@ -485,6 +485,18 @@ export class GuardianClient implements GuardianApi {
     return this.ipc ? this.desktop('benchmarkK6Script', text) : this.http('POST', '/guardian/benchmark/k6/script', { text });
   }
 
+  benchmarkSweep(): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkSweep') : this.http('POST', '/guardian/benchmark/sweep', {});
+  }
+
+  benchmarkSweepCancel(): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkSweepCancel') : this.http('POST', '/guardian/benchmark/sweep/cancel', {});
+  }
+
+  benchmarkParams(params: Record<string, string>): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkParams', params) : this.http('POST', '/guardian/benchmark/params', { params });
+  }
+
   benchmarkK6Clear(): Promise<BenchmarkOverviewDto> {
     return this.ipc ? this.desktop('benchmarkK6Clear') : this.http('POST', '/guardian/benchmark/k6/clear', {});
   }
