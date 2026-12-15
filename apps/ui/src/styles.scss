@@ -94,3 +94,5 @@ label { display: grid; gap: var(--space-1); font-size: var(--font-sm); }
 .content :where(h1, h2, h3, h4, p, li, dd, dt, summary, label, strong, em, span, a, td, th, figcaption, small, button) { overflow-wrap: anywhere; }
 .content :where(pre) { max-width: 100%; overflow-x: auto; }
 .content :where(img, video, svg, canvas, table) { max-width: 100%; }
+/* El componente de cada página (hijo directo) tampoco puede ensanchar la pantalla. */
+.content > * { min-width: 0; max-width: 100%; }

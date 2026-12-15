@@ -2,7 +2,7 @@ import type { AgentAvatarDto } from '@guardian/contracts';
 import { languagePromptBlock } from './language.js';
 import { buildProgress } from './build-progress.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditLog } from './audit.js';
@@ -144,9 +144,53 @@ function sessionFile(root: string, id: string): string {
   return join(chatDir(root), `${id}.json`);
 }
 
+/** Días que se guarda una conversación: lo anterior ya se resolvió o vive en propuestas, progreso e historial. */
+export const CHAT_KEEP_DAYS = 5;
+
+/**
+ * Borra las conversaciones sin actividad en los últimos días y, dentro de las que siguen, los mensajes
+ * más viejos (y sus imágenes). Una tarea que sigue abierta (enviada o en propuesta) no se borra.
+ */
+export function pruneChats(root: string, days = CHAT_KEEP_DAYS, now = Date.now()): { removedChats: number; removedMessages: number } {
+  const dir = chatDir(root);
+  if (!existsSync(dir)) return { removedChats: 0, removedMessages: 0 };
+  const limit = new Date(now - days * 86_400_000).toISOString();
+  let removedChats = 0;
+  let removedMessages = 0;
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    const file = join(dir, f);
+    let s: ChatSession;
+    try {
+      s = JSON.parse(readFileSync(file, 'utf8')) as ChatSession;
+    } catch {
+      continue;
+    }
+    const open = (m: StoredChatMessage) => m.task && (m.task.status === 'enviada' || m.task.status === 'propuesta');
+    const keep = s.messages.filter((m) => m.at >= limit || open(m));
+    const dropped = s.messages.filter((m) => !keep.includes(m));
+    for (const m of dropped) for (const img of m.images ?? []) rmSync(join(dir, s.id, img.file), { force: true });
+    if (!keep.length) {
+      rmSync(file, { force: true });
+      rmSync(join(dir, s.id), { recursive: true, force: true });
+      removedChats++;
+      removedMessages += s.messages.length;
+    } else if (dropped.length) {
+      s.messages = keep;
+      // La sesión del CLI recuerda lo borrado: se empieza una nueva para no arrastrarlo.
+      delete s.providerSession;
+      delete s.snapshotHash;
+      writeFileSync(file, JSON.stringify(s, null, 2));
+      removedMessages += dropped.length;
+    }
+  }
+  return { removedChats, removedMessages };
+}
+
 export function listChats(project: GuardianProject): { id: string; title: string; updatedAt: string; messages: number }[] {
   const dir = chatDir(project.root);
   if (!existsSync(dir)) return [];
+  pruneChats(project.root);
   return readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as ChatSession)

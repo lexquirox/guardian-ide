@@ -178,6 +178,11 @@ const ROUTE_LABEL: Record<string, string> = {
               </div>
             </div>
           }
+          @if (earlier()) {
+            <button type="button" class="earlier" (click)="showEarlier.set(true)">{{ earlier() }} mensaje(s) de días anteriores · Ver</button>
+          } @else if (showEarlier() && allMessages().length) {
+            <button type="button" class="earlier" (click)="showEarlier.set(false)">Mostrar solo lo de hoy</button>
+          }
           @for (m of messages(); track $index) {
             @if (m.task; as t) {
               @let by = m.role === 'assistant' ? (m.agent ?? agentOfTask($index)) : undefined;
@@ -423,6 +428,8 @@ const ROUTE_LABEL: Record<string, string> = {
     .history { max-height: 220px; margin: 0; padding: var(--space-2); overflow: auto; list-style: none; border-bottom: 1px solid var(--color-border); background: var(--color-surface-alt); }
     .history__item { display: grid; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
     .history__item:hover, .history__item.is-active { background: var(--color-surface); }
+    .earlier { justify-self: center; align-self: center; font: inherit; font-size: var(--font-xs); padding: var(--space-1) var(--space-3); border-radius: var(--radius-full); border: 1px dashed var(--color-border); background: transparent; color: var(--color-text-muted); cursor: pointer; }
+    .earlier:hover { color: var(--color-text); border-color: var(--color-primary); }
     .messages { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-4); padding: var(--space-4); overflow: auto; }
     .head, .history, .composer { flex: none; }
     .hello { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-6) var(--space-2); text-align: center; }
@@ -645,7 +652,23 @@ export class ChatBubble implements OnDestroy {
   private recognizer?: InstanceType<SpeechCtor>;
 
   private readonly url = toSignal(this.router.events.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd), map((e) => e.urlAfterRedirects)), { initialValue: this.router.url });
-  protected readonly messages = computed<ChatMessageDto[]>(() => this.session()?.messages ?? []);
+  /** Mostrar también los días anteriores (por defecto, solo lo de hoy y las tareas abiertas). */
+  protected readonly showEarlier = signal(false);
+  protected readonly allMessages = computed<ChatMessageDto[]>(() => this.session()?.messages ?? []);
+  /** Desde dónde se muestra: el primer mensaje de hoy o la primera tarea aún abierta, lo que venga antes. */
+  private readonly start = computed(() => {
+    const all = this.allMessages();
+    if (this.showEarlier()) return 0;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const from = today.toISOString();
+    const i = all.findIndex((m) => m.at >= from || (m.task && (m.task.status === 'enviada' || m.task.status === 'propuesta')));
+    // Una tarea se muestra con su encargo (el mensaje anterior).
+    if (i > 0 && all[i]!.role === 'assistant' && all[i]!.task && all[i - 1]?.task) return i - 1;
+    return i < 0 ? all.length : i;
+  });
+  protected readonly earlier = computed(() => this.start());
+  protected readonly messages = computed<ChatMessageDto[]>(() => this.allMessages().slice(this.start()));
   protected readonly ctx = computed(() => this.work.current());
   protected readonly routeLabel = computed(() => ROUTE_LABEL[this.url().split(/[/?#]/)[1] ?? ''] ?? (this.url().split('?')[0] || '/'));
   protected readonly suggestions = computed(() => {
@@ -797,6 +820,7 @@ export class ChatBubble implements OnDestroy {
 
   protected async load(id: string): Promise<void> {
     try {
+      this.showEarlier.set(false);
       this.session.set(await this.client.chatGet(id));
       this.conversations.select(id);
       this.localImages.set({});
