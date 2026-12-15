@@ -57,10 +57,10 @@ test('revisar toda la API: mide cada GET, salta escrituras y parámetros sin val
   const eps = [{ method: 'GET', path: '/rapido' }, { method: 'GET', path: '/lento' }, { method: 'GET', path: '/roto' }, { method: 'GET', path: '/escuelas/:schoolId/notas' }, { method: 'POST', path: '/notas' }];
   assert.deepEqual(sweepParams(eps), ['schoolId']);
   const fake = (async (url: string) => {
-    if (url.endsWith('/lento')) await new Promise((x) => setTimeout(x, 40));
+    if (url.endsWith('/lento')) await new Promise((x) => setTimeout(x, 400));
     return new Response('{}', { status: url.endsWith('/roto') ? 500 : 200 });
   }) as unknown as typeof fetch;
-  saveBenchmarkSettings(r, { thresholds: { p95Ms: 20 } });
+  saveBenchmarkSettings(r, { thresholds: { p95Ms: 200 } });
   let res = await sweepApi(r, eps, {}, { fetchImpl: fake, samples: 2 });
   assert.equal(res.rows.length, 3);
   assert.equal(res.rows[0]!.verdict, 'error');
