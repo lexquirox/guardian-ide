@@ -86,3 +86,11 @@ label { display: grid; gap: var(--space-1); font-size: var(--font-sm); }
 }
 @keyframes screen-in { from { opacity: 0; transform: translateX(24px); } }
 @keyframes screen-out { to { opacity: 0; } }
+
+/* Pantallas angostas (teléfono): ningún bloque más ancho que la pantalla, y los textos largos
+   sin espacios (nombres de índices, rutas, comandos) parten la línea en lugar de desbordar. */
+.content { min-width: 0; overflow-x: hidden; }
+.content :where(section, article, div, li, header, footer, form, details, figure, aside, label) { min-width: 0; }
+.content :where(h1, h2, h3, h4, p, li, dd, dt, summary, label, strong, em, span, a, td, th, figcaption, small, button) { overflow-wrap: anywhere; }
+.content :where(pre) { max-width: 100%; overflow-x: auto; }
+.content :where(img, video, svg, canvas, table) { max-width: 100%; }

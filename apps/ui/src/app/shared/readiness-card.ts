@@ -127,7 +127,7 @@ function message(e: unknown): string {
     .ready__icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--radius-full); background: var(--color-primary-soft); color: var(--color-primary); }
     .ready--lista .ready__icon { background: var(--color-success-soft); color: var(--color-success); }
     .ready--esperando-ti .ready__icon, .ready--falta .ready__icon { background: var(--color-warning-soft); color: var(--color-warning); }
-    .ready__text { flex: 1 1 320px; min-width: 0; display: grid; gap: var(--space-1); }
+    .ready__text { flex: 1 1 min(100%, 320px); min-width: 0; display: grid; gap: var(--space-1); }
     .ready__state { font-size: var(--font-xs); font-weight: 700; text-transform: uppercase; color: var(--color-text-muted); }
     h2 { margin: 0; font-size: var(--font-lg); }
     p { margin: 0; }
