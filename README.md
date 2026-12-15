@@ -16,7 +16,7 @@ IDE gratuito que pone reglas, revisión y aprobación humana entre la IA y tu c�
 ![Plataformas](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux%20·%20Android-gray)
 ![Estado](https://img.shields.io/badge/estado-beta-orange)
 
-[Descargar](https://guardian.info-mat.com) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Agentes](#agentes-por-rol-el-equipo-del-proyecto) · [Empezar](#empezar) · [Contribuir](#contribuir)
+[Descargar](https://guardian.info-mat.com) · [Video (70 s)](https://guardian.info-mat.com/video/guardian-demo.mp4) · [Novedades](#novedades) · [Cómo funciona](#cómo-funciona) · [Qué revisa](#qué-revisa-guardian) · [Agentes](#agentes-por-rol-el-equipo-del-proyecto) · [Empezar](#empezar) · [Contribuir](#contribuir)
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/app-inicio-dark.webp" /><img src="docs/img/app-inicio.webp" alt="Guardian IDE: pantalla de inicio con el progreso de un proyecto" /></picture>
 
@@ -30,6 +30,23 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 
 > Porque no desarrollamos sitios web: desarrollamos negocios.
 
+## Novedades
+
+> 🎥 [Mira el recorrido en video (70 s)](https://guardian.info-mat.com/video/guardian-demo.mp4)
+
+La IA por sí sola, por más especializada, todavía no entrega software de calidad: una app puede verse bien y fallar en producción por endpoints lentos, rutas sin proteger o malas prácticas. Las últimas versiones llevan la verificación de Guardian a un nivel quirúrgico en cada sección:
+
+- **Dos modos, todo en su lugar.** *Desarrollo* (conversación y tareas, propuestas, progreso, automatización, skills y agentes, arquitectura, diseño, datos y API) y *Auditoría* (auditoría del código, pen testing, seguridad, rendimiento, pase a producción y despliegue).
+- **Rendimiento por pasos.** Antes de medir revisa en orden la URL, la sesión de prueba, que cada escenario responda, el **rate-limit** (detecta el que respondería 429 a casi todo y propone un modo benchmark solo para staging), el volumen de datos y el motor.
+- **Toda la API, endpoint por endpoint.** Pide cada endpoint GET unas pocas veces, sin carga, y los ordena del peor al mejor. Cada endpoint lento o con error 5xx se vuelve una tarea para Guardian con su archivo exacto. Las rutas con parámetros usan valores de staging que pones una sola vez.
+- **Prueba de carga sin tocar archivos.** URL, usuarios, duración, umbrales y escenarios desde la pantalla; motor **k6** o el de Guardian (que simula WiFi, 4G y 3G); exporta e importa scripts de k6 y bloquea cargas contra hosts que parecen producción.
+- **Del hallazgo a la tarea.** Auditoría, pen testing, datos, producción y rendimiento comparten **una sola cola de trabajo**: lo que ya se hizo o está en curso en una sección no se vuelve a sugerir en otra, y si la tarea ya estaba hecha la IA lo demuestra con evidencia en lugar de repetirla.
+- **Menos tokens.** Guardian sabe dónde te quedaste, qué falló y qué sigue, y le hace a la IA la pregunta correcta con solo el contexto necesario. Sin llenar el proyecto de archivos markdown.
+- **Revisión de impacto más precisa.** Rechaza propuestas que: crean migraciones fuera del runner (p. ej. `.sql` sueltos en un proyecto Prisma) o con un número ya usado, dejan código Nest sin conectar a ningún módulo, tratan como número IDs que son UUID, escriben instrucciones peligrosas en documentos (`borra el .env`, `DROP DATABASE`, `prisma migrate reset`) o dejan pruebas de carga apuntando a producción.
+- **Integridad del proyecto.** Detecta carpetas de otro proyecto copiadas dentro de una app, código que nadie usa y migraciones que ningún despliegue ejecuta.
+- **Teléfono que no se desconecta.** El control remoto se reconecta solo al cambiar de red o al despertar la computadora.
+- **Modelos de IA.** Claude Code, Claude (API), OpenAI, Google Gemini, Qwen (incluido el Coding Plan), Ollama en local y cualquier servidor compatible con OpenAI.
+
 ## Cómo funciona
 
 ```text
@@ -38,7 +55,7 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
                                                     pruebas, diseño)      o rechazas: nada se toca
 ```
 
-1. **Conecta tu IA.** Usa la sesión que ya tienes (Claude Code) o tu proveedor (Anthropic, compatibles con OpenAI). Tus claves viven en el llavero del sistema, nunca en `.env`.
+1. **Conecta tu IA.** Usa la sesión que ya tienes (Claude Code) o tu proveedor: Anthropic, OpenAI, Google Gemini, Qwen, Ollama en local o cualquier servidor compatible con OpenAI. Tus claves viven en el llavero del sistema, nunca en `.env`.
 2. **Trabaja como siempre.** Pide tareas, conversa en el chat, automatiza cadenas de pasos o asigna **agentes por rol** que revisan solos lo que cambia.
 3. **Decide.** Cada cambio llega como **propuesta** con sus archivos, los controles que pasó y los que no. Apruebas, rechazas o pides una corrección.
 
@@ -50,7 +67,10 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 | 🧪 **Pruebas** | Ningún endpoint sin su prueba. Las rutas protegidas se verifican con respuestas 401/403 reales. |
 | 📐 **Tus reglas** | Reglas de negocio, arquitectura y diseño del proyecto, editables desde el IDE y aplicadas a cada cambio. |
 | 🔑 **Secretos** | Keychain, `safeStorage` o referencias `vault://`. Si la IA intenta escribir un secreto en el código, la propuesta se rechaza. |
-| ⚡ **Rendimiento** | Benchmarks que no se dejan engañar: p95, p99, fugas de memoria y regresiones contra tu línea base, con reglas de validez. |
+| ⚡ **Rendimiento** | Revisa toda la API endpoint por endpoint y mide la carga con k6 o el motor propio. Antes de medir detecta lo que invalidaría el resultado (rate-limit, sesión, datos). p95, p99, fugas de memoria y regresiones contra tu línea base. |
+| 🛡️ **Pen testing** | Ataca tu propia app (cabeceras, CORS, endpoints sin sesión, IDOR, inyección, límite de intentos, archivos expuestos) y propone un plan de ataque con IA, solo contra servidores que confirmas tuyos. |
+| 🗂️ **Progreso** | Una sola cola de trabajo para todas las secciones: qué está en curso, qué falta y qué ya se hizo, sin repetir tareas ni gastar tokens releyendo el código. |
+| 📱 **Teléfono** | Chatea, encarga, aprueba y automatiza desde tu iPhone o Android; todo se ejecuta en tu computadora. |
 | 🚀 **Producción** | Pase a producción con evidencia: no se publica hasta que todo está en verde. |
 | 🤖 **Agentes** | 18 roles de un equipo de software (producto, diseño, arquitectura, frontend, backend, QA, seguridad, DevOps, datos y ML). Cada agente trabaja solo dentro de su alcance y Guardian rechaza lo que se salga. |
 | 💸 **Costo de IA** | Estrategias de modelo (calidad, equilibrado, ahorro) y presupuestos por tarea, por día y por agente. |
@@ -583,7 +603,14 @@ Cada despliegue queda en la auditoría de Guardian. La base de datos se migra co
 
 ## Rendimiento y estrés
 
-En la app, **Rendimiento** crea `.guardian/benchmark.yaml` con escenarios sacados de tus endpoints. Antes de cargar, **prueba cada escenario** con una petición: los que responden con error (401, 404…) no se miden, porque solo dirían lo rápido que el servidor dice «no». Luego mide con calentamiento y tres corridas; la medición solo vale si las corridas se repiten (variación ≤ 10 %) y menos de la mitad de las respuestas son errores. Muestra p50, p95, p99, req/s y errores por escenario, y compara con la línea base. Para rutas protegidas guardas una **sesión de prueba** en el llavero (`GUARDIAN_BENCH_AUTH`); en local se simula la red (WiFi, 4G, 3G) y contra un servidor remoto se usa la red real.
+En la app, **Rendimiento** se organiza en pasos:
+
+1. **Antes de medir.** Lista en orden lo que puede falsear el resultado, con botón para resolverlo: dónde se mide, sesión de prueba, que cada escenario responda, rate-limit de la API, volumen de datos y motor. «Correr benchmark» queda bloqueado mientras el rate-limit o los escenarios fallen.
+2. **Toda la API.** Pide cada endpoint GET unas pocas veces, sin carga, respetando el rate-limit (o sin pausas si la API corre con `BENCHMARK_MODE=1` en staging). Ordena del peor al mejor: con error, lento, rechazado, pide sesión, no existe o bien. Cada endpoint lento se convierte en una tarea; los más lentos pasan a ser los escenarios de la prueba de carga con un clic. Las escrituras no se tocan solas.
+3. **Prueba de carga.** URL, entorno, motor (automático, k6 o Guardian), red simulada, usuarios, duración, calentamiento, corridas, umbrales y escenarios con peso, desde la pantalla (`.guardian/benchmark.yaml`). Exporta el script de k6 que usa Guardian o importa el tuyo (se rechaza si apunta a producción o trae un token escrito).
+4. **Sesión de prueba.** El token o cookie de un usuario de prueba va al llavero (`GUARDIAN_BENCH_AUTH`), nunca a archivos.
+5. **Resultados.** Tres corridas con calentamiento; la medición solo vale si se repite (variación ≤ 10 %) y casi no hay errores. p50, p95, p99, req/s y errores por escenario, comparados con la línea base, y cada hallazgo (endpoints lentos, 5xx, fugas de memoria) con «Resolver con Guardian».
+
 
 Desde la terminal:
 
