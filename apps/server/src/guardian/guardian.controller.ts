@@ -57,6 +57,23 @@ const BenchBaselineBody = z.object({ id: z.string().uuid() }).strict();
 const BenchAuthBody = z.object({ value: z.string().min(1).max(8000) }).strict();
 const BenchUrlBody = z.object({ url: z.string().min(8).max(500) }).strict();
 const BenchK6Body = z.object({ json: z.string().min(2).max(2_000_000) }).strict();
+const BenchK6ScriptBody = z.object({ text: z.string().min(10).max(500_000) }).strict();
+const BenchSettingsBody = z
+  .object({
+    url: z.string().max(500).optional(),
+    environment: z.enum(['local', 'staging']).optional(),
+    confirmedStaging: z.boolean().optional(),
+    engine: z.enum(['auto', 'k6', 'guardian']).optional(),
+    network: z.enum(['ninguna', 'wifi', '4g', '3g']).optional(),
+    users: z.number().optional(),
+    durationSeconds: z.number().optional(),
+    warmupSeconds: z.number().optional(),
+    runs: z.number().optional(),
+    thresholds: z.object({ p95Ms: z.number().optional(), p99Ms: z.number().optional(), maxErrorRate: z.number().optional(), minRps: z.number().optional() }).strict().optional(),
+    datasetRecords: z.number().optional(),
+    scenarios: z.array(z.object({ name: z.string().max(120).optional(), weight: z.number(), method: z.string().max(10), path: z.string().max(300), body: z.unknown().optional() }).strict()).max(40).optional(),
+  })
+  .strict();
 
 const money = z.number().min(0).max(100_000).nullable().optional();
 const CostBody = z
@@ -704,6 +721,26 @@ export class GuardianController {
   @Post('benchmark/url')
   async benchmarkUrl(@Body() body: unknown) {
     return this.bad(() => this.guardian.benchmarkUrl(parse(BenchUrlBody, body)));
+  }
+
+  @Post('benchmark/settings')
+  async benchmarkSettings(@Body() body: unknown) {
+    return this.bad(() => this.guardian.benchmarkSettings(parse(BenchSettingsBody, body)));
+  }
+
+  @Post('benchmark/k6/export')
+  async benchmarkK6Export() {
+    return this.bad(() => this.guardian.benchmarkK6Export());
+  }
+
+  @Post('benchmark/k6/script')
+  async benchmarkK6Script(@Body() body: unknown) {
+    return this.bad(() => this.guardian.benchmarkK6Script(parse(BenchK6ScriptBody, body).text));
+  }
+
+  @Post('benchmark/k6/clear')
+  async benchmarkK6Clear() {
+    return this.bad(() => this.guardian.benchmarkK6Clear());
   }
 
   @Post('benchmark/k6')

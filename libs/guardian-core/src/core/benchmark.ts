@@ -76,6 +76,10 @@ export interface BenchmarkConfig {
   resources?: { pid?: number };
   /** Días que un resultado sigue vigente para el pase a producción. */
   maxAgeDays: number;
+  /** Quién genera la carga: auto (k6 si está instalado y no hay red simulada), k6 o guardian. */
+  engine?: 'auto' | 'k6' | 'guardian';
+  /** Script de k6 propio (importado), relativo al proyecto. Sin él, Guardian lo genera desde los escenarios. */
+  k6Script?: string;
 }
 
 export const DEFAULT_BENCHMARK: Omit<BenchmarkConfig, 'target' | 'scenarios'> = {
@@ -111,10 +115,14 @@ export interface BenchmarkIssue {
     | 'trafico-unico'
     | 'respuestas-error'
     | 'escenarios-fallidos'
-    | 'red-real';
+    | 'red-real'
+    | 'rate-limit'
+    | 'red-no-simulada';
   /** invalida: la medición no sirve · falla: midió bien y no cumple · aviso: tenlo en cuenta. */
   level: 'invalida' | 'falla' | 'aviso';
   message: string;
+  /** Tarea para Guardian cuando el arreglo está en la app (no en la medición). */
+  task?: string;
 }
 
 export interface RunMetrics {
@@ -213,6 +221,8 @@ export function readBenchmarkConfig(root: string): BenchmarkConfig | undefined {
     environmentProfile: raw.environmentProfile,
     resources: raw.resources,
     maxAgeDays: num(raw.maxAgeDays, d.maxAgeDays, 1, 365),
+    engine: raw.engine === 'k6' || raw.engine === 'guardian' ? raw.engine : 'auto',
+    k6Script: typeof raw.k6Script === 'string' && /^\.guardian\/benchmarks\/[\w.-]+\.js$/.test(raw.k6Script) ? raw.k6Script : undefined,
   };
 }
 
@@ -477,14 +487,16 @@ export function judgeBenchmark(r: Omit<BenchmarkResult, 'issues' | 'valid' | 'pa
       .join(', ');
     const top = Object.entries(s.byStatus).sort((a, b) => b[1] - a[1])[0]?.[0];
     const note = top ? statusNote(top === 'sin-respuesta' ? 0 : Number(top), r.target.url) : undefined;
-    issues.push({ code: 'respuestas-error', level: 'invalida', message: `${(s.errorRate * 100).toFixed(0)} % de las respuestas fueron errores (${codes || 'sin detalle'}): se midió lo rápido que el servidor responde «no», no tu app.${note ? ` ${note}` : ''}` });
+    if (top === '429') issues.push({ code: 'rate-limit', level: 'invalida', message: `El rate-limit de tu API cortó la prueba: ${(s.errorRate * 100).toFixed(0)} % de las respuestas fueron 429 (${codes}). La prueba previa salió bien porque eran pocas peticiones; con ${r.config.users} usuarios el límite se agota en segundos. Así no se mide tu app, se mide el «demasiadas peticiones».`, task: RATE_LIMIT_TASK });
+    else issues.push({ code: 'respuestas-error', level: 'invalida', message: `${(s.errorRate * 100).toFixed(0)} % de las respuestas fueron errores (${codes || 'sin detalle'}): se midió lo rápido que el servidor responde «no», no tu app.${note ? ` ${note}` : ''}`, task: top && Number(top) >= 500 ? `Corrige los errores ${top} que da la API bajo carga en: ${slowest(s, 3, (x) => (x.byStatus?.[top] ?? 0) > 0)}. Revisa conexiones a la base (pool), timeouts y excepciones no controladas; agrega una prueba que reproduzca el error.` : undefined });
   }
   // Cumplimiento
-  if (s.p95Ms > t.p95Ms) issues.push({ code: 'p95', level: 'falla', message: `p95 ${s.p95Ms} ms (máximo ${t.p95Ms} ms).` });
-  if (s.p99Ms > t.p99Ms) issues.push({ code: 'p99', level: 'falla', message: `p99 ${s.p99Ms} ms (máximo ${t.p99Ms} ms).` });
+  const speedTask = `Mejora el tiempo de respuesta de los endpoints más lentos del benchmark: ${slowest(s, 3)}. Busca consultas N+1, índices que falten (con migración), selects de columnas innecesarias y trabajo que pueda cachearse o paginarse. No cambies lo que devuelven.`;
+  if (s.p95Ms > t.p95Ms) issues.push({ code: 'p95', level: 'falla', message: `p95 ${s.p95Ms} ms (máximo ${t.p95Ms} ms). Los más lentos: ${slowest(s, 3)}.`, task: speedTask });
+  if (s.p99Ms > t.p99Ms) issues.push({ code: 'p99', level: 'falla', message: `p99 ${s.p99Ms} ms (máximo ${t.p99Ms} ms).`, task: s.p95Ms > t.p95Ms ? undefined : speedTask });
   if (s.errorRate > t.maxErrorRate) issues.push({ code: 'errores', level: 'falla', message: `Errores ${(s.errorRate * 100).toFixed(2)} % (máximo ${(t.maxErrorRate * 100).toFixed(2)} %): una respuesta rápida con errores no sirve.` });
   if (s.rps < t.minRps) issues.push({ code: 'rps', level: 'falla', message: `${s.rps} req/s (mínimo ${t.minRps}).` });
-  if (looksLikeLeak(r.resources, r.memoryGrowthPct)) issues.push({ code: 'fuga-memoria', level: 'falla', message: `La memoria del servidor subió ${r.memoryGrowthPct} % sin liberarse: posible fuga.` });
+  if (looksLikeLeak(r.resources, r.memoryGrowthPct)) issues.push({ code: 'fuga-memoria', level: 'falla', message: `La memoria del servidor subió ${r.memoryGrowthPct} % sin liberarse: posible fuga.`, task: 'Busca la fuga de memoria de la API: cachés en memoria sin límite, listeners o intervalos que no se liberan, arrays globales que crecen por petición. Corrígela sin cambiar el comportamiento.' });
   let base: BenchmarkResult['baseline'];
   if (baseline && baseline.id !== r.id) {
     const dp95 = baseline.summary.p95Ms ? Math.round(((s.p95Ms - baseline.summary.p95Ms) / baseline.summary.p95Ms) * 1000) / 10 : 0;
@@ -563,6 +575,14 @@ export async function setBenchAuth(project: GuardianProject, value: string): Pro
     writeFileSync(file, out);
   }
   new AuditLog(auditFile(root)).append('benchmark.auth', 'benchmark', { secret: `vault://${account}` });
+}
+
+export const RATE_LIMIT_TASK = 'Permite medir el rendimiento en staging sin que el rate-limit corte la prueba: en la configuración del rate-limit (p. ej. ThrottlerModule en app.module.ts) agrega una excepción que solo se active cuando BENCHMARK_MODE=1 y NODE_ENV no sea production (en producción el límite sigue igual). Documenta BENCHMARK_MODE en .env.example con un comentario. No quites el rate-limit ni cambies sus límites.';
+
+/** Los escenarios más lentos (por p95), para mensajes y tareas. */
+function slowest(s: RunMetrics, n: number, keep: (x: RunMetrics['byScenario'][number]) => boolean = () => true): string {
+  const list = [...(s.byScenario ?? [])].filter(keep).sort((a, b) => b.p95Ms - a.p95Ms).slice(0, n);
+  return list.length ? list.map((x) => `${x.name} (p95 ${x.p95Ms} ms)`).join(', ') : 'los escenarios medidos';
 }
 
 /** Qué significa un código de respuesta en un benchmark y qué hacer. */
@@ -702,8 +722,23 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
   const runs: RunMetrics[] = [];
   // Con k6 instalado (y sin red simulada, que solo hace el generador propio) la carga la genera k6:
   // más usuarios sin saturar esta máquina. Sin k6, el generador de Guardian.
-  const k6 = hooks.engine === 'guardian' || process.env.GUARDIAN_BENCH_ENGINE === 'guardian' || networkMode === 'simulada' ? undefined : (hooks.findK6 ?? findK6)();
-  const script = k6 ? k6Script(loadCfg) : '';
+  const wanted = hooks.engine ?? (process.env.GUARDIAN_BENCH_ENGINE === 'guardian' ? 'guardian' : cfg.engine ?? 'auto');
+  let k6: string | undefined;
+  if (wanted === 'k6') {
+    k6 = (hooks.findK6 ?? findK6)();
+    if (!k6) throw new BenchmarkError('Elegiste k6 como motor pero no está instalado. Instálalo (brew install k6) o elige «Guardian» en Configuración.');
+  } else if (wanted === 'auto' && networkMode !== 'simulada') k6 = (hooks.findK6 ?? findK6)();
+  if (!k6 && cfg.k6Script && wanted !== 'guardian') throw new BenchmarkError('Hay un script de k6 importado pero k6 no está instalado: instálalo (brew install k6) o quita el script.');
+  let script = '';
+  if (k6) {
+    if (cfg.k6Script) {
+      try {
+        script = readFileSync(join(project.root, cfg.k6Script), 'utf8');
+      } catch {
+        throw new BenchmarkError(`No se encontró el script de k6 ${cfg.k6Script}: impórtalo de nuevo o quítalo.`);
+      }
+    } else script = k6Script(loadCfg);
+  }
   for (let i = 0; i < cfg.runs; i++) {
     if (hooks.signal?.aborted) break;
     if (i > 0) {
@@ -719,6 +754,9 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
         clearTimeout(switchPhase);
       }
     } else runs.push(await oneRun(loadCfg, net, headers, i, hooks, samples, t0));
+    // Si el rate-limit cortó la corrida, repetirla no aporta: se informa ya.
+    const last = runs[runs.length - 1]!;
+    if (last.requests && (last.byStatus['429'] ?? 0) / last.requests > 0.5) break;
   }
   if (!runs.length) throw new BenchmarkError('Benchmark cancelado.');
   const p95s = runs.map((r) => r.p95Ms);
@@ -757,6 +795,8 @@ export async function runBenchmark(project: GuardianProject, hooks: BenchmarkHoo
       level: 'aviso',
       message: `No se midieron ${failing.length} escenario(s) que fallaron en la prueba previa: ${failing.map((s) => `${s.name} (${preflight.find((p) => p.name === s.name)?.status || 'sin respuesta'})`).join(', ')}. El tráfico medido no es la mezcla completa.`,
     });
+  if (k6 && networkMode === 'simulada') result.issues.push({ code: 'red-no-simulada', level: 'aviso', message: `k6 no simula la red «${typeof cfg.network === 'string' ? cfg.network : 'propia'}»: se midió en red local, así que el resultado es optimista. Para simular red usa el motor de Guardian.` });
+  if (cfg.k6Script && k6) result.issues.push({ code: 'red-no-simulada', level: 'aviso', message: `Se usó tu script de k6 (${cfg.k6Script}): sus escenarios y etapas mandan sobre los de la configuración.` });
   if (remote && typeof cfg.network === 'string' && cfg.network !== 'ninguna')
     result.issues.push({ code: 'red-real', level: 'aviso', message: `El servidor es remoto: se midió con tu conexión real (la red «${cfg.network}» solo se simula contra localhost). La petición más rápida tardó ${summary.minMs ?? '?'} ms: ese piso es tu red, no el servidor.` });
   saveResult(project.root, result);
@@ -889,6 +929,8 @@ export interface BenchmarkOverview {
   history: Pick<BenchmarkResult, 'id' | 'at' | 'source' | 'valid' | 'passed' | 'summary' | 'variancePct'>[];
   /** k6 instalado: «Correr benchmark» lo usa solo (no hace falta importar nada). */
   k6?: boolean;
+  /** Motor que usará la próxima corrida y por qué. */
+  engine?: { use: 'k6' | 'guardian'; reason: string };
 }
 
 export function benchmarkOverview(root: string): BenchmarkOverview {
@@ -900,15 +942,27 @@ export function benchmarkOverview(root: string): BenchmarkOverview {
     configError = (e as Error).message;
   }
   const all = listBenchmarks(root);
+  const hasK6 = !!findK6();
   return {
     configured: !!config || !!configError,
     configError,
     config,
     latest: all[0],
     baseline: readBaseline(root),
-    k6: !!findK6(),
+    k6: hasK6,
+    engine: config ? nextEngine(config, hasK6) : undefined,
     history: all.slice(0, 20).map((r) => ({ id: r.id, at: r.at, source: r.source, valid: r.valid, passed: r.passed, summary: { ...r.summary, byScenario: [], byStatus: {} }, variancePct: r.variancePct })),
   };
+}
+
+/** Qué motor usará «Correr benchmark», con la razón en palabras. */
+export function nextEngine(cfg: BenchmarkConfig, hasK6: boolean): { use: 'k6' | 'guardian'; reason: string } {
+  const simulated = isLocal(cfg.target.url) && cfg.network !== 'ninguna';
+  if (cfg.engine === 'guardian') return { use: 'guardian', reason: 'Elegiste el motor de Guardian (simula la red; hasta unos cientos de usuarios).' };
+  if (cfg.engine === 'k6') return hasK6 ? { use: 'k6', reason: cfg.k6Script ? `Elegiste k6 con tu script (${cfg.k6Script}).` : 'Elegiste k6: Guardian genera el script desde tus escenarios en cada corrida.' } : { use: 'guardian', reason: 'Elegiste k6 pero no está instalado (brew install k6): la corrida fallará hasta instalarlo.' };
+  if (!hasK6) return { use: 'guardian', reason: 'k6 no está instalado: usa el motor de Guardian. Instala k6 para más usuarios.' };
+  if (simulated) return { use: 'guardian', reason: `Automático: con red «${typeof cfg.network === 'string' ? cfg.network : 'propia'}» simulada usa Guardian (k6 no simula red). Pon la red en «ninguna» o elige k6 para usar k6.` };
+  return { use: 'k6', reason: cfg.k6Script ? `Automático: k6 con tu script (${cfg.k6Script}).` : 'Automático: k6 instalado; Guardian genera el script desde tus escenarios.' };
 }
 
 /** Crea .guardian/benchmark.yaml con escenarios sugeridos (no sobrescribe). */

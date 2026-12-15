@@ -168,6 +168,8 @@ export interface BenchmarkIssueDto {
   /** invalida: la medición no sirve · falla: midió bien y no cumple · aviso */
   level: 'invalida' | 'falla' | 'aviso';
   message: string;
+  /** Tarea para Guardian si el arreglo está en la app. */
+  task?: string;
 }
 
 export interface BenchmarkRunDto {
@@ -214,6 +216,21 @@ export interface BenchmarkResultDto {
   networkMode?: 'real' | 'simulada' | 'ninguna';
 }
 
+export interface BenchmarkSettingsDto {
+  url?: string;
+  environment?: 'local' | 'staging';
+  confirmedStaging?: boolean;
+  engine?: 'auto' | 'k6' | 'guardian';
+  network?: 'ninguna' | 'wifi' | '4g' | '3g';
+  users?: number;
+  durationSeconds?: number;
+  warmupSeconds?: number;
+  runs?: number;
+  thresholds?: { p95Ms?: number; p99Ms?: number; maxErrorRate?: number; minRps?: number };
+  datasetRecords?: number;
+  scenarios?: { name?: string; weight: number; method: string; path: string; body?: unknown }[];
+}
+
 export interface BenchmarkOverviewDto {
   configured: boolean;
   /** k6 instalado: «Correr benchmark» lo usa solo. */
@@ -229,10 +246,18 @@ export interface BenchmarkOverviewDto {
     maxVariancePct: number;
     thresholds: { p95Ms: number; p99Ms: number; maxErrorRate: number; minRps: number };
     regressionPct: number;
-    scenarios: { name: string; weight: number; method: string; path: string }[];
+    scenarios: { name: string; weight: number; method: string; path: string; body?: unknown }[];
     dataset?: { records?: number; minRecords?: number; description?: string };
     maxAgeDays: number;
+    engine?: 'auto' | 'k6' | 'guardian';
+    k6Script?: string;
   };
+  /** Motor de la próxima corrida y por qué. */
+  engine?: { use: 'k6' | 'guardian'; reason: string };
+  /** Endpoints detectados en la API, para elegir escenarios. */
+  endpoints?: { method: string; path: string; protected?: boolean }[];
+  /** Antes de medir, en orden: qué está listo y qué falta (con tarea si el arreglo es de la app). */
+  readiness?: { id: string; ok: boolean | 'aviso'; title: string; detail: string; task?: string }[];
   latest?: BenchmarkResultDto;
   baseline?: BenchmarkResultDto;
   history: { id: string; at: string; source: 'guardian' | 'k6'; valid: boolean; passed: boolean; summary: BenchmarkRunDto; variancePct: number }[];
@@ -1239,6 +1264,10 @@ export interface GuardianApi {
   benchmarkAuth(input: { value: string }): Promise<BenchmarkOverviewDto>;
   benchmarkUrl(input: { url: string }): Promise<BenchmarkOverviewDto>;
   benchmarkImportK6(json: string): Promise<BenchmarkResultDto>;
+  benchmarkSettings(input: BenchmarkSettingsDto): Promise<BenchmarkOverviewDto>;
+  benchmarkK6Export(): Promise<{ path: string; command: string }>;
+  benchmarkK6Script(text: string): Promise<BenchmarkOverviewDto & { warnings: string[] }>;
+  benchmarkK6Clear(): Promise<BenchmarkOverviewDto>;
   setCostSettings(update: CostSettingsUpdateDto): Promise<CostSettingsDto>;
   pipelineStatus(): Promise<PipelineStatusDto>;
   taskCancel(id: string): Promise<TaskJobDto>;

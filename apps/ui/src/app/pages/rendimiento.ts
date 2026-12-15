@@ -1,12 +1,18 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Router } from '@angular/router';
 import { DatePipe } from '@angular/common';
-import type { BenchmarkIssueDto, BenchmarkOverviewDto, BenchmarkResultDto } from '@guardian/contracts';
+import type { BenchmarkIssueDto, BenchmarkOverviewDto, BenchmarkResultDto, BenchmarkSettingsDto, WorkStatusDto } from '@guardian/contracts';
+import { WorkState, workBusy } from '../shared/work-state';
+import { CodeChanges } from '../core/code-changes';
 import { resourceError, safeResource } from '../core/safe-resource';
 import { GuardianClient } from '../core/guardian-client';
 import { Icon } from '../shared/icon';
 import { ConfigLink, LinkedText } from '../shared/config-link';
 
 const LEVEL: Record<BenchmarkIssueDto['level'], string> = { invalida: 'Invalida la medición', falla: 'No cumple', aviso: 'Aviso' };
+type Tab = 'preparar' | 'configurar' | 'sesion' | 'resultados';
+interface ScenRow { method: string; path: string; weight: number; bodyText: string }
+interface Form { url: string; environment: 'local' | 'staging'; engine: 'auto' | 'k6' | 'guardian'; network: 'ninguna' | 'wifi' | '4g' | '3g'; users: number; durationSeconds: number; warmupSeconds: number; runs: number; datasetRecords: number; p95Ms: number; p99Ms: number; minRps: number; scenarios: ScenRow[] }
 const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)', midiendo: 'Midiendo', pausa: 'Pausa entre corridas' };
 
 /**
@@ -17,7 +23,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
 @Component({
   selector: 'app-rendimiento',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, Icon, ConfigLink, LinkedText],
+  imports: [DatePipe, Icon, ConfigLink, LinkedText, WorkState],
   template: `
     <header class="head">
       <div>
@@ -26,26 +32,21 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
       </div>
       @if (data.value()?.config) {
         <div class="head__actions">
-          <label class="btn btn--ghost file">
-            <app-icon name="file" [size]="16" /> Importar k6
-            <input type="file" accept="application/json,.json" (change)="importK6($event)" [disabled]="busy()" />
-          </label>
           <button class="btn" type="button" (click)="probe()" [disabled]="busy() || !!data.value()?.running" title="Una petición por escenario, sin carga: comprueba en segundos que cada uno responde bien."><app-icon name="test" [size]="16" /> {{ data.value()?.probing ? 'Probando…' : 'Probar escenarios' }}</button>
           @if (data.value()?.running) {
             <button class="btn" type="button" (click)="cancel()" [disabled]="busy()"><app-icon name="stop" [size]="16" /> Detener</button>
           } @else {
-            <button class="btn btn--primary" type="button" (click)="start()" [disabled]="busy()"><app-icon name="play" [size]="16" /> Correr benchmark</button>
+            <button class="btn btn--primary" type="button" (click)="start()" [disabled]="busy() || blocked()" [title]="blocked() ? 'Antes resuelve lo marcado en «Antes de medir»' : ''"><app-icon name="play" [size]="16" /> Correr benchmark</button>
           }
         </div>
       }
     </header>
 
-    @if (data.value()?.config) {
-      <p class="engine muted">
-        @if (data.value()?.k6) { Generador de carga: <strong>k6</strong> (instalado). «Correr benchmark» crea el script, hace las 3 corridas e importa los resultados solo; si tus rutas viven bajo /api, corrige la URL sola. }
-        @else { Generador de carga: el de Guardian. Para medir con más usuarios sin saturar esta computadora, instala k6 (<code>brew install k6</code>) y Guardian lo usará solo. «Importar k6» es solo para resúmenes .json de corridas hechas fuera. }
-      </p>
-    }
+    <nav class="tabs" role="tablist" aria-label="Secciones de rendimiento">
+      @for (t of tabs; track t.id) {
+        <button type="button" role="tab" class="tab" [class.tab--on]="tab() === t.id" [attr.aria-selected]="tab() === t.id" (click)="tab.set(t.id)">{{ t.label }}@if (t.id === 'preparar' && pending()) { <span class="dot">{{ pending() }}</span> }</button>
+      }
+    </nav>
 
     @if (error()) { <p class="load-error" role="alert">{{ error() }}</p> }
     @if (data.error()) { <p class="load-error" role="alert">No se pudo cargar: {{ loadError() }}</p> }
@@ -75,71 +76,168 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
       }
 
       @if (o.config; as c) {
-        <section class="card cfg" aria-label="Configuración">
-          <div class="chips">
-            <span class="chip" [class.chip--warn]="c.target.environment === 'local'">{{ c.target.url }} · {{ c.target.environment }}</span>
-            <span class="chip" [title]="isRemote(c.target.url) ? 'Servidor remoto: se mide con tu conexión real; la red simulada solo aplica contra localhost.' : ''">Red {{ isRemote(c.target.url) ? 'real (tu conexión)' : network(c.network) }}</span>
-            <span class="chip" [class.chip--warn]="!!c.target.authEnv && !o.auth?.ready">{{ c.target.authEnv ? (o.auth?.ready ? 'con sesión de prueba' : 'sesión de prueba sin guardar') : 'sin sesión (solo rutas públicas)' }}</span>
-            <span class="chip">{{ c.users }} usuarios</span>
-            <span class="chip">{{ c.warmupSeconds }} s calentamiento + {{ c.durationSeconds }} s</span>
-            <span class="chip">{{ c.runs }} corridas (variación ≤ {{ c.maxVariancePct }} %)</span>
-            <span class="chip">p95 ≤ {{ c.thresholds.p95Ms }} ms · p99 ≤ {{ c.thresholds.p99Ms }} ms</span>
-            <span class="chip">errores ≤ {{ pct(c.thresholds.maxErrorRate) }} · ≥ {{ c.thresholds.minRps }} req/s</span>
-            <span class="chip" [class.chip--warn]="!c.dataset?.records">{{ c.dataset?.records ? num(c.dataset!.records!) + ' registros' : 'volumen de datos sin declarar' }}</span>
-          </div>
-          <details>
-            <summary class="small">Tráfico: {{ c.scenarios.length }} escenario(s)</summary>
-            <ul class="mix">
-              @for (s of c.scenarios; track s.name) {
-                <li><span class="bar" [style.width.%]="share(s.weight, c.scenarios)"></span><span class="mono">{{ s.method }} {{ s.path }}</span> <span class="muted small">{{ share(s.weight, c.scenarios) }} %</span></li>
+        @if (tab() === 'preparar') {
+          <section class="card prep" aria-labelledby="prep-title">
+            <h2 id="prep-title">Antes de medir, en este orden</h2>
+            <p class="small muted">Si algo de esto falla, la medición no dice nada de tu app (por ejemplo, con el rate-limit activo solo mides lo rápido que la API responde «demasiadas peticiones»). Lo que se arregla en el código lo puede hacer Guardian.</p>
+            <ol class="steps">
+              @for (it of o.readiness ?? []; track it.id) {
+                <li [class]="'step step--' + stepState(it.ok)">
+                  <span class="step__icon"><app-icon [name]="it.ok === true ? 'check' : 'alert'" [size]="14" /></span>
+                  <div class="step__body">
+                    <strong>{{ it.title }}</strong>
+                    <span class="small">{{ it.detail }}</span>
+                    <div class="step__actions">
+                      @if (it.task) {
+                        <app-work-state [status]="work()[it.task]" />
+                        @if (!workBusy(work()[it.task])) { <button type="button" class="mini mini--primary" (click)="resolve(it.task)"><app-icon name="spark" [size]="12" /> {{ work()[it.task] ? 'Encargar de nuevo' : 'Resolver con Guardian' }}</button> }
+                      }
+                      @if (it.id === 'sesion' && it.ok !== true) { <button type="button" class="mini" (click)="tab.set('sesion')">Ir a Sesión de prueba</button> }
+                      @if (it.id === 'escenarios' && it.ok !== true) { <button type="button" class="mini" (click)="probe()" [disabled]="busy()">Probar escenarios</button> }
+                      @if (it.id === 'datos' && it.ok !== true) { <button type="button" class="mini" (click)="tab.set('configurar')">Declarar volumen</button> }
+                      @if (it.id === 'rate-limit' && it.ok === false) { <button type="button" class="mini" (click)="lowerUsers()" [disabled]="busy()">Bajar a 1 usuario (sin tocar código)</button> }
+                      @if (it.id === 'motor') { <button type="button" class="mini" (click)="tab.set('configurar')">Cambiar motor</button> }
+                    </div>
+                  </div>
+                </li>
               }
-            </ul>
-          </details>
-        </section>
-      }
+            </ol>
+          </section>
 
-      @if (o.config; as c) {
-        <section class="card probe" aria-labelledby="probe-title">
-          <header class="probe__head">
-            <h2 id="probe-title">Antes de medir: ¿cada escenario responde bien?</h2>
-            @if (o.probe; as pr) { <span class="small muted">Probado {{ pr.at | date: 'short' }}{{ pr.auth ? ' · con sesión' : ' · sin sesión' }}</span> }
-          </header>
-          <p class="small muted">Guardian hace una petición por escenario antes de cargar. Si responden con error (401, 404…), medir solo diría lo rápido que el servidor dice «no»: esos escenarios no se miden.</p>
-          @if (o.probe; as pr) {
+          <section class="card probe" aria-labelledby="probe-title">
+            <header class="probe__head">
+              <h2 id="probe-title">Prueba de escenarios (sin carga)</h2>
+              @if (o.probe; as pr) { <span class="small muted">Probado {{ pr.at | date: 'short' }}{{ pr.auth ? ' · con sesión' : ' · sin sesión' }}</span> }
+            </header>
+            @if (o.probe; as pr) {
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th scope="col">Escenario</th><th scope="col" class="n">Respuesta</th><th scope="col" class="n">Tiempo</th><th scope="col">Qué significa</th></tr></thead>
+                  <tbody>
+                    @for (x of pr.results; track x.name) {
+                      <tr>
+                        <td class="mono ellipsis">{{ x.method }} {{ x.path }}</td>
+                        <td class="n"><span [class]="'tag tag--' + (x.ok ? 'ok' : 'bad')">{{ x.status || 'sin respuesta' }}</span></td>
+                        <td class="n">{{ d(x.ms) }} ms</td>
+                        <td class="small">{{ x.ok ? 'Responde bien' : x.note }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            } @else {
+              <p class="small">Aún no se probó. Pulsa «Probar escenarios» (tarda unos segundos).</p>
+            }
+          </section>
+        }
+
+        @if (tab() === 'configurar') {
+          <section class="card form" aria-labelledby="cfg-title">
+            <h2 id="cfg-title">Dónde y cuánto se mide</h2>
+            <div class="grid">
+              <label class="field span2"><span>URL base de la API</span>
+                <input type="url" [value]="f().url" (input)="patch({ url: val($event) })" />
+              </label>
+              <label class="field"><span>Entorno</span>
+                <select [value]="f().environment" (change)="patch({ environment: $any(val($event)) })"><option value="local">Local (esta computadora)</option><option value="staging">Staging</option></select>
+              </label>
+              <label class="field"><span>Motor de carga</span>
+                <select [value]="f().engine" (change)="patch({ engine: $any(val($event)) })">
+                  <option value="auto">Automático</option>
+                  <option value="k6" [disabled]="!o.k6">k6 {{ o.k6 ? '' : '(no instalado)' }}</option>
+                  <option value="guardian">Guardian (simula red)</option>
+                </select>
+              </label>
+              <label class="field"><span>Red simulada (solo local)</span>
+                <select [value]="f().network" (change)="patch({ network: $any(val($event)) })"><option value="ninguna">Ninguna</option><option value="wifi">WiFi</option><option value="4g">4G</option><option value="3g">3G</option></select>
+              </label>
+              <label class="field"><span>Usuarios a la vez</span><input type="number" min="1" max="500" [value]="f().users" (input)="patch({ users: +val($event) })" /></label>
+              <label class="field"><span>Duración medida (s)</span><input type="number" min="5" max="600" [value]="f().durationSeconds" (input)="patch({ durationSeconds: +val($event) })" /></label>
+              <label class="field"><span>Calentamiento (s, no cuenta)</span><input type="number" min="0" max="300" [value]="f().warmupSeconds" (input)="patch({ warmupSeconds: +val($event) })" /></label>
+              <label class="field"><span>Corridas</span><input type="number" min="1" max="10" [value]="f().runs" (input)="patch({ runs: +val($event) })" /></label>
+              <label class="field"><span>Registros en la base (aprox.)</span><input type="number" min="0" [value]="f().datasetRecords" (input)="patch({ datasetRecords: +val($event) })" /></label>
+              <label class="field"><span>p95 máximo (ms)</span><input type="number" min="1" [value]="f().p95Ms" (input)="patch({ p95Ms: +val($event) })" /></label>
+              <label class="field"><span>p99 máximo (ms)</span><input type="number" min="1" [value]="f().p99Ms" (input)="patch({ p99Ms: +val($event) })" /></label>
+              <label class="field"><span>req/s mínimas</span><input type="number" min="0" [value]="f().minRps" (input)="patch({ minRps: +val($event) })" /></label>
+            </div>
+            @if (o.engine; as e) { <p class="small muted">Próxima corrida: <strong>{{ e.use === 'k6' ? 'k6' : 'Guardian' }}</strong>. {{ e.reason }}</p> }
+
+            <h3>Escenarios (qué se pide y en qué proporción)</h3>
+            <p class="small muted">Cada usuario elige un escenario al azar según su peso. Mezcla lecturas y escrituras como en el uso real. Las rutas con parámetros necesitan un valor real de staging (p. ej. /schools/123/…).</p>
             <div class="table-wrap">
-              <table>
-                <thead><tr><th scope="col">Escenario</th><th scope="col" class="n">Respuesta</th><th scope="col" class="n">Tiempo</th><th scope="col">Qué significa</th></tr></thead>
+              <table class="scen">
+                <thead><tr><th scope="col">Método</th><th scope="col">Ruta</th><th scope="col" class="n">Peso</th><th scope="col" class="n">%</th><th scope="col">Body (JSON)</th><th scope="col"><span class="sr-only">Quitar</span></th></tr></thead>
                 <tbody>
-                  @for (x of pr.results; track x.name) {
+                  @for (sc of f().scenarios; track $index; let i = $index) {
                     <tr>
-                      <td class="mono ellipsis">{{ x.method }} {{ x.path }}</td>
-                      <td class="n"><span [class]="'tag tag--' + (x.ok ? 'ok' : 'bad')">{{ x.status || 'sin respuesta' }}</span></td>
-                      <td class="n">{{ d(x.ms) }} ms</td>
-                      <td class="small">{{ x.ok ? 'Responde bien' : x.note }}</td>
+                      <td><select [value]="sc.method" (change)="setScen(i, { method: val($event) })">@for (m of methods; track m) { <option [value]="m">{{ m }}</option> }</select></td>
+                      <td><input class="mono" [value]="sc.path" (input)="setScen(i, { path: val($event) })" /></td>
+                      <td class="n"><input class="w" type="number" min="0" max="1000" [value]="sc.weight" (input)="setScen(i, { weight: +val($event) })" /></td>
+                      <td class="n small">{{ share(sc.weight, f().scenarios) }} %</td>
+                      <td>@if (sc.method !== 'GET') { <input class="mono" [value]="sc.bodyText" placeholder="{}" (input)="setScen(i, { bodyText: val($event) })" /> }</td>
+                      <td><button type="button" class="mini" (click)="removeScen(i)" [attr.aria-label]="'Quitar ' + sc.path">Quitar</button></td>
                     </tr>
                   }
                 </tbody>
               </table>
             </div>
-          } @else {
-            <p class="small">Aún no se probó. Pulsa «Probar escenarios» (tarda unos segundos).</p>
-          }
-          <div class="probe__forms">
-            <form class="row" (submit)="$event.preventDefault(); saveUrl()">
-              <label class="field grow"><span>URL base de la API</span>
-                <input type="url" [value]="urlEdit() ?? c.target.url" (input)="urlEdit.set($any($event.target).value)" />
+            <div class="row">
+              <label class="field grow"><span>Agregar desde los endpoints detectados</span>
+                <select (change)="addEndpoint(val($event)); $any($event.target).value = ''">
+                  <option value="">Elige un endpoint…</option>
+                  @for (e of o.endpoints ?? []; track e.method + e.path) { <option [value]="e.method + ' ' + e.path">{{ e.method }} {{ e.path }}{{ e.protected ? ' · con sesión' : '' }}</option> }
+                </select>
               </label>
-              <button class="btn" type="submit" [disabled]="busy() || !urlEdit() || urlEdit() === c.target.url">Guardar URL</button>
-            </form>
+              <button type="button" class="btn" (click)="addScen()">Agregar ruta a mano</button>
+            </div>
+            <div class="row end">
+              @if (dirty()) { <span class="small warn-text">Cambios sin guardar</span> }
+              <button type="button" class="btn" (click)="resetForm()" [disabled]="!dirty() || busy()">Descartar</button>
+              <button type="button" class="btn btn--primary" (click)="saveForm()" [disabled]="!dirty() || busy()">Guardar y probar escenarios</button>
+            </div>
+          </section>
+
+          <section class="card form" aria-labelledby="k6-title">
+            <h2 id="k6-title">k6 (opcional)</h2>
+            <p class="small muted">
+              @if (o.k6) { k6 está instalado. Sin script propio, Guardian genera uno desde tus escenarios en cada corrida (no queda archivo). Si quieres verlo o editarlo, expórtalo; si lo editas, impórtalo y Guardian usará el tuyo. }
+              @else { k6 no está instalado: Guardian mide con su propio motor. Instálalo con <code>brew install k6</code> para más usuarios. }
+            </p>
+            @if (c.k6Script) { <p class="small">Usando tu script: <app-config-link [path]="c.k6Script" /> · <button type="button" class="link" (click)="clearK6()" [disabled]="busy()">Quitar y volver al generado</button></p> }
+            <div class="row">
+              <button type="button" class="btn" (click)="exportK6()" [disabled]="busy()"><app-icon name="file" [size]="16" /> Exportar script k6</button>
+              <label class="btn file"><app-icon name="file" [size]="16" /> Importar script k6 (.js)<input type="file" accept=".js,text/javascript" (change)="importScript($event)" [disabled]="busy()" /></label>
+              <label class="btn btn--ghost file"><app-icon name="file" [size]="16" /> Importar resultado k6 (.json)<input type="file" accept="application/json,.json" (change)="importK6($event)" [disabled]="busy()" /></label>
+            </div>
+            @if (exported(); as ex) { <p class="small">Guardado en <app-config-link [path]="ex.path" />. Para correrlo tú: <code>{{ ex.command }}</code> (agrega <code>GUARDIAN_HEADERS='{{ '{' }}"authorization":"Bearer …"{{ '}' }}'</code> si las rutas piden sesión).</p> }
+            @if (warnings().length) { <ul class="small warn-text">@for (w of warnings(); track w) { <li>{{ w }}</li> }</ul> }
+            <p class="small muted">«Resultado .json» es el resumen de una corrida hecha fuera: <code>k6 run --summary-export resumen.json script.js</code>.</p>
+          </section>
+        }
+
+        @if (tab() === 'sesion') {
+          <section class="card form" aria-labelledby="ses-title">
+            <h2 id="ses-title">Sesión de prueba</h2>
+            <p class="small">Solo hace falta si los escenarios piden iniciar sesión (responden 401 o 403). Es la credencial de un <strong>usuario de prueba</strong> de staging o local, nunca la tuya de producción.</p>
+            <ol class="small howto">
+              <li>Inicia sesión en tu app (local o staging) con un usuario de prueba.</li>
+              <li>Abre las herramientas del navegador → Red, elige una petición a la API y copia el valor de <code>Authorization</code> (sin «Bearer» o con él) o de <code>Cookie</code>.</li>
+              <li>Pégalo aquí. Formatos válidos: el token solo, <code>Bearer eyJ…</code>, <code>Cookie: sid=…</code> o <code>X-Api-Key: …</code>.</li>
+              <li>Guardian lo guarda cifrado en el llavero de esta computadora y prueba los escenarios. En el proyecto solo queda el nombre {{ c.target.authEnv || 'GUARDIAN_BENCH_AUTH' }}.</li>
+            </ol>
+            <p class="small"><strong>Estado:</strong>
+              @if (o.auth?.ready) { <span class="tag tag--ok">guardada en el {{ o.auth?.source === 'entorno' ? 'entorno' : 'llavero' }}</span> } @else { <span class="tag tag--warn">sin guardar</span> }
+              @if (o.auth?.error && !o.auth?.ready) { <span class="warn-text"> {{ o.auth?.error }}</span> }
+            </p>
             <form class="row" (submit)="$event.preventDefault(); saveAuth()">
-              <label class="field grow"><span>Sesión de prueba {{ o.auth?.ready ? '· guardada en el ' + (o.auth?.source === 'entorno' ? 'entorno' : 'llavero') : '' }}</span>
-                <input type="password" autocomplete="off" [value]="authValue()" (input)="authValue.set($any($event.target).value)" placeholder="Token de un usuario de staging, «Cookie: sid=…» o «X-Api-Key: …»" />
+              <label class="field grow"><span>{{ o.auth?.ready ? 'Reemplazar sesión (si venció)' : 'Sesión' }}</span>
+                <input type="password" autocomplete="off" [value]="authValue()" (input)="authValue.set($any($event.target).value)" placeholder="Bearer eyJ…  ·  Cookie: sid=…  ·  X-Api-Key: …" />
               </label>
-              <button class="btn" type="submit" [disabled]="busy() || !authValue().trim()">Guardar en el llavero</button>
+              <button class="btn btn--primary" type="submit" [disabled]="busy() || !authValue().trim()">Guardar y probar</button>
             </form>
-            <p class="small muted">Para medir rutas protegidas, inicia sesión en staging con un usuario de prueba y copia su token o cookie. Se guarda cifrado en el llavero; en el proyecto solo queda el nombre ({{ c.target.authEnv || 'GUARDIAN_BENCH_AUTH' }}).@if (o.auth?.error && !o.auth?.ready) { <span class="warn-text"> {{ o.auth?.error }}</span> }</p>
-          </div>
-        </section>
+            <p class="small muted">Los tokens vencen: si la prueba de escenarios vuelve a dar 401, pega uno nuevo.</p>
+          </section>
+        }
       }
 
       @if (o.running; as run) {
@@ -150,6 +248,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
         </section>
       }
 
+      @if (tab() === 'resultados') {
       @if (o.latest; as r) {
         <section class="card result" aria-labelledby="res-title">
           <header class="verdict" [class]="'verdict verdict--' + verdict(r)">
@@ -177,7 +276,16 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
           @if (r.issues.length) {
             <ul class="issues">
               @for (i of r.issues; track $index) {
-                <li [class]="'issue issue--' + i.level"><span class="issue__lvl">{{ level(i.level) }}</span> <app-linked-text [text]="i.message" /></li>
+                <li [class]="'issue issue--' + i.level">
+                  <span class="issue__lvl">{{ level(i.level) }}</span> <app-linked-text [text]="i.message" />
+                  @if (i.task) {
+                    <div class="step__actions">
+                      <app-work-state [status]="work()[i.task]" />
+                      @if (!workBusy(work()[i.task])) { <button type="button" class="mini mini--primary" (click)="resolve(i.task)"><app-icon name="spark" [size]="12" /> {{ work()[i.task] ? 'Encargar de nuevo' : 'Resolver con Guardian' }}</button> }
+                      @if (work()[i.task]?.state === 'aplicada') { <span class="small muted">Aplicado: vuelve a correr el benchmark para confirmarlo.</span> }
+                    </div>
+                  }
+                </li>
               }
             </ul>
           }
@@ -219,12 +327,12 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
           }
 
           @if (r.networkMode === 'real') {
-            <p class="small muted">Red real: se midió desde tu computadora por internet. La petición más rápida tardó {{ r.summary.minMs !== undefined ? d(r.summary.minMs) + ' ms' : '?' }}: ese piso es tu conexión; lo que pase de ahí es el servidor. Para aislar al servidor, mide desde una máquina en la misma red que staging (k6) y súbelo con «Importar k6».</p>
+            <p class="small muted">Red real: se midió desde tu computadora por internet. La petición más rápida tardó {{ r.summary.minMs !== undefined ? d(r.summary.minMs) + ' ms' : '?' }}: ese piso es tu conexión; lo que pase de ahí es el servidor. Para aislar al servidor, mide desde una máquina en la misma red que staging (k6) y súbelo en Configuración → k6.</p>
           }
           <p class="small muted">Generador: {{ r.environment.cpus }} núcleos ({{ r.environment.cpuModel }}), {{ r.environment.memGb }} GB, Node {{ r.environment.node }} · carga al empezar {{ r.environment.loadBefore }} por núcleo.</p>
         </section>
       } @else if (o.config && !o.running) {
-        <p class="empty card">Todavía no hay mediciones. Pulsa «Correr benchmark» (tarda unos {{ estimate(o) }}).</p>
+        <p class="empty card">Todavía no hay mediciones. Revisa «Antes de medir» y pulsa «Correr benchmark» (tarda unos {{ estimate(o) }}).</p>
       }
 
       @if (o.history.length > 1) {
@@ -249,10 +357,38 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
           </table>
         </section>
       }
+      }
     }
   `,
   styles: `
-    .engine { margin: 0; font-size: var(--font-sm); }
+    .tabs { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
+    .tab { font: inherit; font-size: var(--font-sm); padding: var(--space-2) var(--space-3); background: none; border: 0; border-bottom: 2px solid transparent; color: var(--color-text-muted); cursor: pointer; display: inline-flex; gap: var(--space-2); align-items: center; }
+    .tab--on { color: var(--color-text); border-bottom-color: var(--color-primary); font-weight: 600; }
+    .dot { font-size: var(--font-xs); min-width: 18px; padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-danger); color: var(--color-surface); text-align: center; }
+    .prep, .form { display: grid; gap: var(--space-3); }
+    .prep p, .form p { margin: 0; }
+    h3 { margin: var(--space-2) 0 0; font-size: var(--font-sm); }
+    .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+    .step { display: flex; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-surface-alt); border-left: 3px solid var(--color-border); }
+    .step--ok { border-left-color: var(--color-success); }
+    .step--warn { border-left-color: var(--color-warning); }
+    .step--bad { border-left-color: var(--color-danger); }
+    .step__icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-full); background: var(--color-surface); flex: none; }
+    .step--ok .step__icon { color: var(--color-success); }
+    .step--warn .step__icon { color: var(--color-warning); }
+    .step--bad .step__icon { color: var(--color-danger); }
+    .step__body { display: grid; gap: var(--space-1); flex: 1; }
+    .step__actions { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; margin-top: var(--space-1); }
+    .mini { font: inherit; font-size: var(--font-xs); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); cursor: pointer; display: inline-flex; gap: var(--space-1); align-items: center; }
+    .mini--primary { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary, var(--color-surface)); }
+    .link { font: inherit; background: none; border: 0; padding: 0; color: var(--color-primary); cursor: pointer; text-decoration: underline; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--space-3); }
+    .span2 { grid-column: span 2; }
+    .field select, .scen input, .scen select { font: inherit; font-weight: 400; font-size: var(--font-sm); padding: var(--space-2); border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); width: 100%; box-sizing: border-box; }
+    .scen .w { width: 80px; }
+    .end { justify-content: flex-end; align-items: center; }
+    .howto { margin: 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     :host { display: grid; gap: var(--space-4); }
     .head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }
     .head h1 { margin: 0 0 var(--space-1); }
@@ -342,7 +478,30 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
 export class Rendimiento {
   private readonly client = inject(GuardianClient);
 
-  protected readonly data = safeResource({ loader: () => this.client.benchmark() });
+  private readonly router = inject(Router);
+  // Se recarga cuando cambia el proyecto o se aplica código (p. ej. el arreglo del rate-limit).
+  protected readonly data = safeResource({ params: () => ({ p: this.client.projectVersion(), v: this.client.codeVersion() }), loader: () => this.client.benchmark() });
+  protected readonly tabs: { id: Tab; label: string }[] = [
+    { id: 'preparar', label: '1 · Antes de medir' },
+    { id: 'configurar', label: '2 · Configuración' },
+    { id: 'sesion', label: '3 · Sesión de prueba' },
+    { id: 'resultados', label: '4 · Resultados' },
+  ];
+  protected readonly tab = signal<Tab>('preparar');
+  protected readonly methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+  protected readonly workBusy = workBusy;
+  protected readonly pending = computed(() => (this.data.value()?.readiness ?? []).filter((i) => i.ok === false).length);
+  protected readonly blocked = computed(() => (this.data.value()?.readiness ?? []).some((i) => i.ok === false && (i.id === 'escenarios' || i.id === 'rate-limit')));
+  private readonly tasks = computed(() => {
+    const o = this.data.value();
+    return [...(o?.readiness ?? []).map((i) => i.task), ...(o?.latest?.issues ?? []).map((i) => i.task)].filter((t): t is string => !!t);
+  });
+  private readonly workRes = safeResource({ params: () => ({ tasks: this.tasks(), v: this.client.codeVersion() }), loader: ({ params }) => (params.tasks.length ? this.client.workStatus(params.tasks) : Promise.resolve({})) });
+  protected readonly work = computed<Record<string, WorkStatusDto | null>>(() => this.workRes.value() ?? {});
+  protected readonly f = signal<Form>(this.emptyForm());
+  protected readonly dirty = signal(false);
+  protected readonly exported = signal<{ path: string; command: string } | undefined>(undefined);
+  protected readonly warnings = signal<string[]>([]);
   protected readonly loadError = computed(() => resourceError(this.data));
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -351,6 +510,20 @@ export class Rendimiento {
   protected readonly authValue = signal('');
 
   constructor() {
+    inject(CodeChanges).watch(inject(DestroyRef));
+    // El formulario sigue a la configuración guardada mientras no haya cambios sin guardar.
+    effect(() => {
+      const c = this.data.value()?.config;
+      if (c && !untracked(() => this.dirty())) untracked(() => this.f.set(this.toForm(c)));
+    });
+    // Al abrir: si ya está todo listo y hay resultados, mostrar los resultados.
+    let first = true;
+    effect(() => {
+      const o = this.data.value();
+      if (!o || !first) return;
+      first = false;
+      if (o.latest && !(o.readiness ?? []).some((i) => i.ok === false)) untracked(() => this.tab.set('resultados'));
+    });
     // Mientras mide, se consulta el avance cada 2 s.
     let timer: ReturnType<typeof setInterval> | undefined;
     effect(() => {
@@ -378,7 +551,98 @@ export class Rendimiento {
   }
 
   protected start() {
+    this.tab.set('resultados');
     return this.act(() => this.client.benchmarkStart());
+  }
+
+  // ── Formulario de configuración ──
+  private emptyForm(): Form {
+    return { url: '', environment: 'local', engine: 'auto', network: '4g', users: 50, durationSeconds: 30, warmupSeconds: 10, runs: 3, datasetRecords: 0, p95Ms: 300, p99Ms: 800, minRps: 50, scenarios: [] };
+  }
+  private toForm(c: NonNullable<BenchmarkOverviewDto['config']>): Form {
+    return {
+      url: c.target.url,
+      environment: c.target.environment === 'staging' ? 'staging' : 'local',
+      engine: c.engine ?? 'auto',
+      network: typeof c.network === 'string' ? (c.network as Form['network']) : 'ninguna',
+      users: c.users,
+      durationSeconds: c.durationSeconds,
+      warmupSeconds: c.warmupSeconds,
+      runs: c.runs,
+      datasetRecords: c.dataset?.records ?? 0,
+      p95Ms: c.thresholds.p95Ms,
+      p99Ms: c.thresholds.p99Ms,
+      minRps: c.thresholds.minRps,
+      scenarios: c.scenarios.map((x) => ({ method: x.method, path: x.path, weight: x.weight, bodyText: x.body !== undefined ? JSON.stringify(x.body) : '' })),
+    };
+  }
+  protected val(ev: Event): string {
+    return (ev.target as HTMLInputElement).value;
+  }
+  protected patch(p: Partial<Form>) {
+    this.f.update((x) => ({ ...x, ...p }));
+    this.dirty.set(true);
+  }
+  protected setScen(i: number, p: Partial<ScenRow>) {
+    this.patch({ scenarios: this.f().scenarios.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  }
+  protected removeScen(i: number) {
+    this.patch({ scenarios: this.f().scenarios.filter((_, j) => j !== i) });
+  }
+  protected addScen() {
+    this.patch({ scenarios: [...this.f().scenarios, { method: 'GET', path: '/', weight: 10, bodyText: '' }] });
+  }
+  protected addEndpoint(v: string) {
+    if (!v) return;
+    const [method, path] = v.split(' ');
+    this.patch({ scenarios: [...this.f().scenarios, { method: method!, path: path!, weight: 10, bodyText: method === 'GET' ? '' : '{}' }] });
+  }
+  protected resetForm() {
+    const c = this.data.value()?.config;
+    if (c) this.f.set(this.toForm(c));
+    this.dirty.set(false);
+  }
+  protected saveForm() {
+    const x = this.f();
+    let scenarios: NonNullable<BenchmarkSettingsDto['scenarios']>;
+    try {
+      scenarios = x.scenarios.map((s) => ({ method: s.method, path: s.path.trim(), weight: s.weight, ...(s.method !== 'GET' && s.bodyText.trim() ? { body: JSON.parse(s.bodyText) } : {}) }));
+    } catch {
+      return this.error.set('Un body no es JSON válido (ejemplo: {"nombre":"Prueba"}).');
+    }
+    const input: BenchmarkSettingsDto = { url: x.url, environment: x.environment, engine: x.engine, network: x.network, users: x.users, durationSeconds: x.durationSeconds, warmupSeconds: x.warmupSeconds, runs: x.runs, datasetRecords: x.datasetRecords, thresholds: { p95Ms: x.p95Ms, p99Ms: x.p99Ms, minRps: x.minRps }, scenarios };
+    return this.act(async () => {
+      await this.client.benchmarkSettings(input);
+      this.dirty.set(false);
+      await this.client.benchmarkProbe();
+      this.tab.set('preparar');
+    });
+  }
+  protected lowerUsers() {
+    return this.act(() => this.client.benchmarkSettings({ users: 1 }));
+  }
+  protected resolve(task: string) {
+    void this.router.navigate(['/nueva'], { queryParams: { tarea: task } });
+  }
+  protected stepState(ok: boolean | 'aviso'): string {
+    return ok === true ? 'ok' : ok === 'aviso' ? 'warn' : 'bad';
+  }
+
+  // ── k6 ──
+  protected exportK6() {
+    return this.act(async () => this.exported.set(await this.client.benchmarkK6Export()));
+  }
+  protected async importScript(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > 500_000) return this.error.set('El script es demasiado grande (máximo 500 KB).');
+    const text = await file.text();
+    await this.act(async () => this.warnings.set((await this.client.benchmarkK6Script(text)).warnings));
+  }
+  protected clearK6() {
+    return this.act(() => this.client.benchmarkK6Clear());
   }
   protected cancel() {
     return this.act(() => this.client.benchmarkCancel());
@@ -432,7 +696,9 @@ export class Rendimiento {
     if (!file) return;
     if (file.size > 2_000_000) return this.error.set('El resumen de k6 es demasiado grande (máximo 2 MB).');
     const text = await file.text();
+    if (!text.trim().startsWith('{')) return this.error.set('Eso no es un resumen .json de k6. Si es un script (.js), usa «Importar script k6».');
     await this.act(() => this.client.benchmarkImportK6(text));
+    this.tab.set('resultados');
   }
 
   protected verdict(r: BenchmarkResultDto): 'ok' | 'bad' | 'warn' {
@@ -441,6 +707,7 @@ export class Rendimiento {
   protected verdictText(r: BenchmarkResultDto): string {
     if (r.passed) return 'Medición confiable y aprobada';
     if (r.valid) return 'Medición confiable, pero no cumple';
+    if (r.issues.some((i) => i.code === 'rate-limit')) return 'Medición no válida: el rate-limit de la API cortó la prueba (429)';
     return r.issues.some((i) => i.code === 'respuestas-error') ? 'Medición no válida: las respuestas fueron errores' : 'Medición no confiable: repítela';
   }
   protected level(l: BenchmarkIssueDto['level']): string {

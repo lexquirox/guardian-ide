@@ -66,6 +66,11 @@ import {
   guardianConfigFiles,
   yamlKeyLine,
   benchmarkOverview,
+  benchmarkReadiness,
+  saveBenchmarkSettings,
+  exportK6Script,
+  importK6Script,
+  clearK6Script,
   importK6Summary,
   initBenchmark,
   projectSnapshot,
@@ -1193,11 +1198,20 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
       const a = await resolveBenchAuth(this.project, env).catch((e: Error) => ({ error: e.message }) as { value?: string; source?: 'entorno' | 'llavero'; error?: string });
       auth = { env, ready: !!a.value, source: a.source, error: a.error };
     }
+    let endpoints: { method: string; path: string; protected?: boolean }[] = [];
+    try {
+      endpoints = projectSnapshot(this.project).endpoints.map((e: { method: string; path: string; protected?: boolean }) => ({ method: e.method, path: e.path, protected: e.protected })).slice(0, 400);
+    } catch {
+      /* sin análisis */
+    }
+    const probe = lastProbe(this.project.root);
     return {
       ...o,
+      endpoints,
+      readiness: benchmarkReadiness(this.project.root, o.config, { authReady: auth?.ready, probe, engine: o.engine }),
       running: this.bench ? { startedAt: this.bench.startedAt, progress: this.bench.progress } : undefined,
       lastError: this.benchError,
-      probe: lastProbe(this.project.root),
+      probe,
       auth,
       probing: this.probing,
     };
@@ -1223,6 +1237,25 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   /** Sesión de prueba (token, cookie o cabecera) al llavero; benchmark.yaml solo guarda el nombre. */
   async benchmarkAuth(input: { value: string }) {
     await setBenchAuth(this.project, String(input?.value ?? ''));
+    return this.benchmark();
+  }
+
+  async benchmarkSettings(input: Parameters<typeof saveBenchmarkSettings>[1]) {
+    saveBenchmarkSettings(this.project.root, input ?? {});
+    return this.benchmark();
+  }
+
+  async benchmarkK6Export() {
+    return exportK6Script(this.project.root);
+  }
+
+  async benchmarkK6Script(text: string) {
+    const r = importK6Script(this.project.root, String(text ?? ''));
+    return { ...(await this.benchmark()), warnings: r.warnings };
+  }
+
+  async benchmarkK6Clear() {
+    clearK6Script(this.project.root);
     return this.benchmark();
   }
 

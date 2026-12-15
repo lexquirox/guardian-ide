@@ -105,6 +105,7 @@ import type {
   CostSettingsDto,
   GuardianFileGroupDto,
   BenchmarkOverviewDto,
+  BenchmarkSettingsDto,
   BenchmarkResultDto,
   CostSettingsUpdateDto,
 } from '@guardian/contracts';
@@ -470,6 +471,22 @@ export class GuardianClient implements GuardianApi {
 
   benchmarkUrl(input: { url: string }): Promise<BenchmarkOverviewDto> {
     return this.ipc ? this.desktop('benchmarkUrl', input) : this.http('POST', '/guardian/benchmark/url', input);
+  }
+
+  benchmarkSettings(input: BenchmarkSettingsDto): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkSettings', input) : this.http('POST', '/guardian/benchmark/settings', input);
+  }
+
+  benchmarkK6Export(): Promise<{ path: string; command: string }> {
+    return this.ipc ? this.desktop('benchmarkK6Export') : this.http('POST', '/guardian/benchmark/k6/export', {});
+  }
+
+  benchmarkK6Script(text: string): Promise<BenchmarkOverviewDto & { warnings: string[] }> {
+    return this.ipc ? this.desktop('benchmarkK6Script', text) : this.http('POST', '/guardian/benchmark/k6/script', { text });
+  }
+
+  benchmarkK6Clear(): Promise<BenchmarkOverviewDto> {
+    return this.ipc ? this.desktop('benchmarkK6Clear') : this.http('POST', '/guardian/benchmark/k6/clear', {});
   }
 
   benchmarkImportK6(json: string): Promise<BenchmarkResultDto> {

@@ -75,3 +75,4 @@ export * from './skills-catalog.js';
 export * from './tree-cache.js';
 export * from './pentest.js';
 export * from './project-card.js';
+export * from './benchmark-admin.js';
