@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { join, relative } from 'node:path';
 import { AuditLog } from './audit.js';
 import { auditFile } from './config.js';
-import { isCodeFile } from './controls.js';
+import { isCodeFile, isThirdPartyFile } from './controls.js';
 import { DEFAULT_ENDPOINT_TESTING, projectEndpointCoverage } from './endpoints.js';
 import { scanFile } from './file-scan.js';
 import { INTEGRITY_BLOCKING, projectIntegrity, type IntegrityFinding } from './impact.js';
@@ -138,6 +138,8 @@ export function assessProject(project: GuardianProject, opts: { maxFiles?: numbe
   for (const f of files) {
     const full = join(project.root, f);
     const content = readFileSync(full, 'utf8');
+    // Librerías de terceros copiadas (jquery.min.js, bootstrap.bundle.min.js…): no son tu código.
+    if (isThirdPartyFile(f, content)) continue;
     if (/\.[cm]?[jt]sx?$/.test(f)) sources.push({ file: f, content });
     // Archivos prohibidos (p. ej. .env) se detectan por ruta; el resto por contenido.
     // Un archivo sin cambios (mismo tamaño y fecha) no se vuelve a escanear.

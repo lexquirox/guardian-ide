@@ -34,3 +34,18 @@ test('higiene: lo correcto pasa', () => {
   ]);
   assert.deepEqual(v, []);
 });
+
+test('librerías de terceros: no se diagnostican ni se editan', async () => {
+  const { isThirdPartyFile } = await import('../src/core/controls.js');
+  assert.equal(isThirdPartyFile('src/assets/js/bootstrap/bootstrap.bundle.min.js'), true);
+  assert.equal(isThirdPartyFile('src/assets/js/jquery-3.6.0.min.js'), true);
+  assert.equal(isThirdPartyFile('src/assets/js/swiper-bundle.min.js'), true);
+  assert.equal(isThirdPartyFile('src/assets/js/timer.js', 'var a = 1;\n'), false);
+  assert.equal(isThirdPartyFile('src/app/app.component.ts'), false);
+  assert.equal(isThirdPartyFile('src/x.js', 'a'.repeat(30_000)), true);
+  const r = proj();
+  mkdirSync(join(r, 'src/assets/js'), { recursive: true });
+  writeFileSync(join(r, 'src/assets/js/jquery.min.js'), '!function(){}');
+  const v = checkHygiene(r, [{ file: 'src/assets/js/jquery.min.js', action: 'modify', content: '!function(){ }' }]);
+  assert.deepEqual(codes(v), ['impacto:archivo-de-terceros']);
+});

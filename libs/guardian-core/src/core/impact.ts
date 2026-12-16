@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { isThirdPartyFile } from './controls.js';
 import { builtinModules } from 'node:module';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { callMatches, detectClientCalls, type ClientCall } from './api-link.js';
@@ -753,6 +754,17 @@ export function checkHygiene(root: string, changes: ImpactChange[], code: { file
     const file = normalizePath(c.file);
     const text = c.content;
     const test = isTestFile(file);
+    // Librerías de terceros copiadas: editarlas a mano rompe la librería y se pierde al actualizarla.
+    let before: string | undefined;
+    try {
+      before = readFileSync(resolve(root, file), 'utf8');
+    } catch {
+      /* archivo nuevo */
+    }
+    if (before !== undefined && isThirdPartyFile(file, before)) {
+      out.push({ code: 'impacto:archivo-de-terceros', file, message: `${file} es una librería de terceros (minificada o empaquetada): no se edita a mano. Si tiene un fallo, actualiza la librería a una versión corregida; si el problema está en cómo la usa tu código, corrígelo en tu archivo.` });
+      continue;
+    }
     // Migraciones fuera del runner del proyecto.
     if (prisma && /\.sql$/i.test(file) && !/(^|\/)prisma\/migrations\/[^/]+\/migration\.sql$/.test(file) && !/(^|\/)(seeds?|fixtures?|test|tests)\//.test(file)) {
       out.push({ code: 'impacto:migracion-fuera-del-runner', file, message: `El proyecto aplica sus migraciones con Prisma: ${file} no lo ejecuta nadie (el despliegue corre «prisma migrate deploy»). Créala como prisma/migrations/<AAAAMMDDHHMMSS>_<nombre>/migration.sql y refleja el cambio en schema.prisma.` });

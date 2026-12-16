@@ -4,6 +4,23 @@ import type { SecurityControl, SecurityPolicy, Violation } from './types.js';
 /** Solo se aplican controles a archivos de código o plantillas. */
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|html?|vue|svelte|php|py|rb|go|java|kt|cs)$/i;
 
+/**
+ * Código de terceros copiado al proyecto (librerías minificadas o empaquetadas): no es tuyo, no se
+ * diagnostica ni se edita. Se actualiza cambiando la versión de la librería, no a mano.
+ */
+export function isThirdPartyFile(path: string, content?: string): boolean {
+  const name = path.split('/').pop()!.toLowerCase();
+  if (/[.-](min|bundle|umd|prod|production)\.(js|mjs|cjs|css)$/.test(name)) return true;
+  if (/^(jquery|bootstrap|popper|swiper|slick|owl\.carousel|lodash|moment|chart|select2|fontawesome|all)(-[\d.]+)?(\.[a-z]+)*\.(js|css)$/.test(name) && /(^|\/)(assets|static|public|vendor|vendors|lib|plugins|third[-_]party)\//.test(path)) return true;
+  if (/(^|\/)(vendor|vendors|third[-_]party|bower_components|plugins)\//.test(path) && /\.(js|css)$/.test(name)) return true;
+  if (content && content.length > 20_000) {
+    // Minificado: pocas líneas muy largas.
+    const lines = content.split('\n').length;
+    if (content.length / lines > 400) return true;
+  }
+  return false;
+}
+
 export function isCodeFile(path: string): boolean {
   return CODE_FILE.test(normalizePath(path));
 }
