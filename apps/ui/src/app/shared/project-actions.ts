@@ -66,6 +66,7 @@ import { Icon } from './icon';
     .acts--compact .mini { border-color: transparent; }
     .dlg::backdrop { background: color-mix(in srgb, var(--color-bg) 70%, transparent); }
     .dlg[open] { display: grid; }
+    .dlg:not([open]) { display: none; }
     .dlg { width: min(520px, calc(100vw - 2 * var(--space-4))); color: var(--color-text); display: grid; gap: var(--space-3); padding: var(--space-5, var(--space-4)); border-radius: var(--radius-lg); background: var(--color-surface); border: 1px solid var(--color-border); box-shadow: var(--shadow-lg, none); text-align: left; }
     .dlg h2 { margin: 0; font-size: var(--font-lg); overflow-wrap: anywhere; }
     .dlg p { margin: 0; }
