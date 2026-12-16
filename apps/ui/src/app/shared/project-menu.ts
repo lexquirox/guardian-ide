@@ -1,3 +1,4 @@
+import { ProjectActions } from './project-actions';
 import { ChangeDetectionStrategy, Component, ElementRef, HostListener, inject, input, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import type { RecentProjectDto } from '@guardian/contracts';
@@ -10,7 +11,7 @@ import { Icon } from './icon';
  */
 @Component({
   selector: 'app-project-menu',
-  imports: [Icon],
+  imports: [Icon, ProjectActions],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <button type="button" class="trigger" [class.is-compact]="compact()" (click)="toggle()" [attr.aria-expanded]="open()" aria-haspopup="menu"
@@ -34,11 +35,14 @@ import { Icon } from './icon';
           @if (recent().length) {
             <p class="heading">Recientes</p>
             @for (r of recent(); track r.path) {
+              <div class="ritem">
               <button type="button" role="menuitem" class="item" [disabled]="!r.available || r.path === client.project().path" (click)="openRecent(r)" [title]="r.path">
                 <app-icon name="files" [size]="16" />
                 <span class="item__text"><span>{{ r.name }}</span><span class="muted path">{{ r.path }}</span></span>
                 @if (r.path === client.project().path) { <span class="tag">abierto</span> } @else if (!r.available) { <span class="tag">no disponible</span> }
               </button>
+                <app-project-actions [path]="r.path" [name]="r.name" [available]="r.available" [compact]="true" (changed)="reloadRecent()" />
+              </div>
             }
           }
           <span class="sep"></span>
@@ -70,6 +74,8 @@ import { Icon } from './icon';
       background: var(--color-surface); box-shadow: 0 12px 32px var(--color-shadow-soft);
     }
     .menu--side { bottom: 0; left: calc(100% + var(--space-3)); }
+    .ritem { display: flex; align-items: center; gap: var(--space-1); }
+    .ritem .item { flex: 1; min-width: 0; }
     .item {
       display: flex; align-items: center; gap: var(--space-3);
       min-height: 40px; padding: 0 var(--space-3);
@@ -125,6 +131,10 @@ export class ProjectMenu {
       this.error.set((e as Error).message);
       this.open.set(true);
     }
+  }
+
+  protected async reloadRecent(): Promise<void> {
+    this.recent.set(await this.client.recentProjects());
   }
 
   protected async openRecent(r: RecentProjectDto): Promise<void> {

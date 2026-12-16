@@ -1,3 +1,4 @@
+import { ProjectActions } from './project-actions';
 import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
 import { safeResource } from '../core/safe-resource';
 import type { ProjectCardDto, RecentProjectDto } from '@guardian/contracts';
@@ -23,7 +24,7 @@ const STAGE_LABEL: Record<Stage, string> = { desarrollo: 'En desarrollo', lista:
  */
 @Component({
   selector: 'app-open-projects',
-  imports: [Icon],
+  imports: [Icon, ProjectActions],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (list.value()?.length) {
@@ -84,6 +85,7 @@ const STAGE_LABEL: Record<Stage, string> = { desarrollo: 'En desarrollo', lista:
                       <button type="button" class="act act--main" [disabled]="!p.available || busy()" (click)="open(p, 'desarrollo')"><app-icon name="code" [size]="14" /> Desarrollar</button>
                       <button type="button" class="act" [disabled]="!p.available || busy()" (click)="open(p, 'auditoria')" title="Auditar: código, pen testing y producción"><app-icon name="shield" [size]="14" /> Auditar</button>
                     </footer>
+                    <div class="card__more"><app-project-actions [path]="p.path" [name]="p.name" [available]="p.available" (changed)="list.reload()" /></div>
                   </article>
                 }
               </div>
@@ -121,6 +123,7 @@ const STAGE_LABEL: Record<Stage, string> = { desarrollo: 'En desarrollo', lista:
     @media (max-width: 860px) { .lane__cards { grid-auto-columns: minmax(260px, 80%); } }
     .card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-surface); box-shadow: 0 8px 24px var(--color-shadow-soft); transition: transform var(--dur-base) var(--ease-standard); }
     .card:hover:not(.card--off) { transform: translateY(-2px); }
+    .card__more { display: flex; justify-content: flex-end; }
     .card--last { border-color: var(--color-primary); }
     .card--off { opacity: 0.55; }
     .card__top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-bottom: var(--space-2); border-bottom: 1px solid var(--color-border); font-size: var(--font-sm); font-weight: 600; }

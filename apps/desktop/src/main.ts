@@ -30,7 +30,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, projectFinalReport, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, regionBaseUrl, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -1021,6 +1021,78 @@ ipcMain.handle('project:recent', async (e) => {
       return p;
     }
   });
+});
+
+// ── Informe del proyecto (PDF para imprimir) y quitar un proyecto de Guardian ──
+
+/** Escribe el informe en Documentos/Guardian/Informes como HTML y PDF (A4, listo para imprimir). */
+async function writeProjectReport(path: string, reason: 'quitar' | 'informe'): Promise<{ html: string; pdf: string }> {
+  const r = projectFinalReport(path, { reason, guardianVersion: app.getVersion() });
+  const dir = join(app.getPath('documents'), 'Guardian', 'Informes');
+  mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const base = join(dir, `${r.name.replace(/[^\w.-]+/g, '-')}-${reason === 'quitar' ? 'final-' : ''}${stamp}`);
+  const html = `${base}.html`;
+  const pdf = `${base}.pdf`;
+  writeFileSync(html, r.html);
+  // Ventana oculta, sin JavaScript: solo convierte el HTML (que generó Guardian) en PDF.
+  const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true } });
+  try {
+    await w.loadFile(html);
+    writeFileSync(pdf, await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true }));
+  } finally {
+    w.destroy();
+  }
+  return { html, pdf };
+}
+
+ipcMain.handle('project:report', async (e, path: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const entry = recentProjects().find((r) => r.path === path);
+  if (!entry) throw new Error('Ese proyecto no está en tus recientes.');
+  if (!entry.available) throw new Error('La carpeta ya no existe o no tiene .guardian/.');
+  const out = await writeProjectReport(entry.path, 'informe');
+  void shell.openPath(out.pdf);
+  return out;
+});
+
+/**
+ * Quita un proyecto de Guardian: primero guarda su informe final (PDF), luego, si lo pides, borra
+ * su configuración de Guardian (solo la carpeta .guardian; el código no se toca) y lo saca de la lista.
+ */
+ipcMain.handle('project:remove', async (e, path: unknown, opts: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const entry = recentProjects().find((r) => r.path === path);
+  if (!entry) throw new Error('Ese proyecto no está en tus recientes.');
+  const deleteConfig = !!(opts && typeof opts === 'object' && (opts as { deleteConfig?: unknown }).deleteConfig === true);
+  const gdir = join(entry.path, '.guardian');
+  let report: { html: string; pdf: string } | undefined;
+  if (existsSync(gdir)) report = await writeProjectReport(entry.path, 'quitar');
+  if (deleteConfig && existsSync(gdir)) {
+    const real = realpathSync(entry.path);
+    const home = app.getPath('home');
+    if (real === sep || real === home || real.split(sep).filter(Boolean).length < 2) throw new Error('Esa carpeta no se puede limpiar desde Guardian.');
+    rmSync(gdir, { recursive: true, force: true });
+  }
+  const settings = readSettings();
+  const current = settings.projectDir === entry.path;
+  if (current) {
+    host?.kill();
+    host = undefined;
+    hostReady = undefined;
+  }
+  writeSettings({ ...(current ? { projectDir: undefined } : {}), recent: (settings.recent ?? []).filter((p) => p !== entry.path) });
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('project:changed');
+  return { removed: true, deletedConfig: deleteConfig, current, report };
+});
+
+ipcMain.handle('report:open', async (e, file: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const dir = join(app.getPath('documents'), 'Guardian', 'Informes');
+  if (typeof file !== 'string' || !resolve(file).startsWith(dir + sep) || !/\.(pdf|html)$/.test(file)) throw new Error('Archivo no permitido.');
+  const err = await shell.openPath(file);
+  if (err) throw new Error(err);
+  return true;
 });
 
 // Solo reabre rutas que ya están en la lista de recientes (elegidas por ti en el diálogo).

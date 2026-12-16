@@ -122,6 +122,9 @@ interface DesktopBridge {
   createProject(input: CreateAppDto): Promise<{ canceled: boolean; status?: ProjectStatusDto }>;
   recentProjects(): Promise<RecentProjectDto[]>;
   openRecentProject(path: string): Promise<ProjectStatusDto>;
+  projectReport(path: string): Promise<{ html: string; pdf: string }>;
+  removeProject(path: string, opts: { deleteConfig: boolean }): Promise<{ removed: boolean; deletedConfig: boolean; current: boolean; report?: { html: string; pdf: string } }>;
+  openReport(file: string): Promise<boolean>;
   onProjectChanged(cb: () => void): () => void;
   runApps(): Promise<{ apps: RunAppDto[]; default?: string }>;
   gitStatus(): Promise<GitStatusDto>;
@@ -991,6 +994,22 @@ export class GuardianClient implements GuardianApi {
     const s = await window.guardian!.openRecentProject(path);
     this.project.set(s);
     return s;
+  }
+
+  /** Informe del proyecto en PDF (Documentos/Guardian/Informes); se abre para imprimir. */
+  projectReport(path: string): Promise<{ html: string; pdf: string }> {
+    return window.guardian!.projectReport(path);
+  }
+
+  /** Quita el proyecto de Guardian; antes guarda su informe final. Con deleteConfig borra su carpeta .guardian. */
+  async removeProject(path: string, deleteConfig: boolean) {
+    const r = await window.guardian!.removeProject(path, { deleteConfig });
+    if (r.current) this.project.set({ ready: false });
+    return r;
+  }
+
+  openReport(file: string): Promise<boolean> {
+    return window.guardian!.openReport(file);
   }
 
   /** Control desde el teléfono (solo en la app de escritorio). */

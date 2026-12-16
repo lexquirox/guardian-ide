@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('guardian', {
   createProject: (input: unknown) => ipcRenderer.invoke('project:create', input),
   recentProjects: () => ipcRenderer.invoke('project:recent'),
   openRecentProject: (path: string) => ipcRenderer.invoke('project:openRecent', path),
+  projectReport: (path: string) => ipcRenderer.invoke('project:report', path),
+  removeProject: (path: string, opts: { deleteConfig: boolean }) => ipcRenderer.invoke('project:remove', path, opts),
+  openReport: (file: string) => ipcRenderer.invoke('report:open', file),
   /** Avisa cuando el proyecto cambia (también desde el menú Archivo → Abrir proyecto…). */
   onProjectChanged: (cb: () => void) => {
     const handler = () => cb();
