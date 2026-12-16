@@ -142,17 +142,23 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
                 <button type="button" class="btn btn--primary" (click)="sweep()" [disabled]="busy() || !!o.running"><app-icon name="test" [size]="16" /> {{ o.sweep?.last ? 'Revisar de nuevo' : 'Revisar toda la API' }}</button>
               }
             </header>
-            <p class="small muted">Guardian pide cada endpoint de lectura (GET) unas pocas veces, sin carga, y los ordena del peor al mejor. Así sabes cuáles necesitan atención sin elegirlos a mano. Respeta el rate-limit de tu API (espacia las peticiones) y no toca las escrituras, porque cambiarían datos. Usa la sesión de prueba si la guardaste.</p>
-            @if (o.sweep?.params?.length) {
-              <div class="params">
-                <p class="small"><strong>Valores de staging para las rutas con parámetros.</strong> Pon un id real (por ejemplo, de una escuela de prueba) para que esas rutas también se revisen.</p>
-                <div class="grid">
-                  @for (n of o.sweep!.params; track n) {
-                    <label class="field"><span class="mono">:{{ n }}</span><input [value]="paramVal(n, o.sweep!.values)" (input)="setParam(n, val($event))" placeholder="id de prueba" /></label>
-                  }
-                </div>
-                <div class="row end"><button type="button" class="btn" (click)="saveParams()" [disabled]="busy() || !paramsDirty()">Guardar valores</button></div>
-              </div>
+            <p class="small muted">Guardian pide cada endpoint de lectura (GET) unas pocas veces, sin carga, y los ordena del peor al mejor. Para las rutas con parámetros (:schoolId, :id…) busca solo los ids en las respuestas de tu API. No toca las escrituras, respeta el rate-limit y usa la sesión de prueba si la guardaste.</p>
+            @if (o.sweep?.last?.params; as pp) {
+              @if (pp.found.length) {
+                <p class="small muted">Ids encontrados solos en tu API: @for (x of pp.found; track x.name) { <span class="mono" [title]="'de ' + x.from">:{{ x.name }} = {{ x.value }}</span>{{ $last ? '' : ' · ' }} }</p>
+              }
+              @if (pp.missing.length) {
+                <details class="params">
+                  <summary class="small">{{ pp.missing.length }} parámetro(s) sin id: sus rutas no se revisaron · completar a mano (opcional)</summary>
+                  <p class="small muted">Guardian no encontró una lista en tu API que devuelva estos ids. Si quieres revisar esas rutas, copia un id real de staging (por ejemplo desde la base de datos o la respuesta de otra ruta).</p>
+                  <div class="grid">
+                    @for (n of pp.missing; track n) {
+                      <label class="field"><span class="mono">:{{ n }}</span><input [value]="paramVal(n, o.sweep!.values)" (input)="setParam(n, val($event))" placeholder="id real" /></label>
+                    }
+                  </div>
+                  <div class="row end"><button type="button" class="btn" (click)="saveParams()" [disabled]="busy() || !paramsDirty()">Guardar y revisar de nuevo</button></div>
+                </details>
+              }
             }
             @if (o.sweep?.running; as sr) {
               <div role="status" class="running">
@@ -161,6 +167,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
               </div>
             }
             @if (o.sweep?.error) { <p class="load-error" role="alert">{{ o.sweep?.error }}</p> }
+            @if (o.sweep?.last?.unreachable; as un) { <p class="load-error" role="alert"><strong>La API no responde.</strong> {{ un }}</p> }
             @if (o.sweep?.last; as sw) {
               <div class="chips">
                 <span class="small muted">Revisado {{ sw.at | date: 'short' }} · {{ sw.rows.length }} medidos de {{ sw.total }} · {{ sw.auth ? 'con sesión' : 'sin sesión' }}{{ sw.paceMs ? ' · espaciado ' + sw.paceMs + ' ms por el rate-limit' : '' }}</span>
@@ -188,7 +195,7 @@ const PHASE: Record<string, string> = { calentamiento: 'Calentando (no se mide)'
                     @for (r of sw.rows; track r.method + r.path) {
                       <tr>
                         <td class="mono ellipsis" [title]="r.file ?? ''">{{ r.method }} {{ r.path }}</td>
-                        <td class="n"><span [class]="'tag tag--' + (r.status >= 200 && r.status < 400 ? 'ok' : 'bad')">{{ r.status || 'sin respuesta' }}</span></td>
+                        <td class="n"><span [class]="'tag tag--' + (r.status >= 200 && r.status < 400 ? 'ok' : 'bad')" [title]="r.error ?? ''">{{ r.status || (r.error ?? 'sin respuesta') }}</span></td>
                         <td class="n">{{ r.samples ? d(r.p50Ms) + ' ms' : '—' }}</td>
                         <td class="n">{{ r.samples ? d(r.p95Ms) + ' ms' : '—' }}</td>
                         <td class="small"><span [class]="'tag tag--' + tone(r.verdict)">{{ verdictLabel(r.verdict) }}</span></td>
@@ -736,6 +743,7 @@ export class Rendimiento {
     return this.act(async () => {
       await this.client.benchmarkParams(p);
       this.params.set(undefined);
+      await this.client.benchmarkSweep();
     });
   }
   protected sweep() {

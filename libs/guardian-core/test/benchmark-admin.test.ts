@@ -72,3 +72,26 @@ test('revisar toda la API: mide cada GET, salta escrituras y parámetros sin val
   res = await sweepApi(r, eps, {}, { fetchImpl: fake, samples: 2 });
   assert.equal(res.rows.length, 4);
 });
+
+test('revisar toda la API: encuentra los ids solo y avisa si la API no responde', async () => {
+  const { sweepApi } = await import('../src/core/benchmark-admin.js');
+  const r = proj();
+  writeFileSync(join(r, 'src/app.module.ts'), '');
+  const eps = [{ method: 'GET', path: '/cuenta' }, { method: 'GET', path: '/escuelas' }, { method: 'GET', path: '/escuelas/:schoolId/cursos' }, { method: 'GET', path: '/escuelas/:schoolId/cursos/:courseId' }, { method: 'GET', path: '/alumnos/:studentId' }];
+  const seen: string[] = [];
+  const fake = (async (url: string) => {
+    seen.push(url);
+    const p = url.replace('http://localhost:3000/api', '');
+    const body = p === '/escuelas' ? [{ id: 'esc-1', nombre: 'A' }] : p === '/escuelas/esc-1/cursos' ? { data: [{ id: 'cur-9' }] } : p === '/cuenta' ? { user: { studentId: 'al-5' } } : {};
+    return new Response(JSON.stringify(body), { status: 200 });
+  }) as unknown as typeof fetch;
+  const res = await sweepApi(r, eps, {}, { fetchImpl: fake, samples: 2 });
+  assert.deepEqual(res.params!.found.map((x) => `${x.name}=${x.value}`).sort(), ['courseId=cur-9', 'schoolId=esc-1', 'studentId=al-5']);
+  assert.deepEqual(res.params!.missing, []);
+  assert.equal(res.rows.length, 5);
+  assert.ok(seen.some((u) => u.endsWith('/escuelas/esc-1/cursos/cur-9')));
+  const down = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); }) as unknown as typeof fetch;
+  const off = await sweepApi(r, eps, {}, { fetchImpl: down, samples: 2 });
+  assert.match(off.unreachable!, /conexión rechazada/);
+  assert.equal(off.rows.length, 0);
+});

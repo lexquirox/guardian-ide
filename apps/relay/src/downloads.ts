@@ -60,7 +60,48 @@ class Window {
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 
-export function createDownloads(stateFile: string) {
+/** Descargas según GitHub: lo que cuentan los instaladores publicados en los releases. */
+export interface GithubDownloads {
+  total: number;
+  byPlatform: Record<string, number>;
+  byVersion: Record<string, number>;
+  /** Instaladores por versión, con su URL de GitHub (la página enlaza ahí para que cada descarga cuente). */
+  assets: Record<string, { name: string; url: string; count: number }[]>;
+  at: string;
+}
+
+/** Plataforma de un instalador por su nombre; los archivos auxiliares (latest.yml, .blockmap, sumas) no cuentan. */
+export function assetPlatform(name: string): Platform | undefined {
+  const n = name.toLowerCase();
+  if (/\.(yml|yaml|blockmap|sha256|sha512|txt|json|sig|asc)$/.test(n)) return undefined;
+  if (/\.apk$|\.aab$/.test(n)) return 'android';
+  if (/\.(dmg|pkg)$/.test(n) || (/\.zip$/.test(n) && /mac|darwin|osx/.test(n))) return 'macos';
+  if (/\.(exe|msi|msix|appx)$/.test(n) || (/\.zip$/.test(n) && /win/.test(n))) return 'windows';
+  if (/\.(appimage|deb|rpm|snap|flatpak)$/.test(n) || /\.tar\.(gz|xz)$/.test(n)) return 'linux';
+  return undefined;
+}
+
+/** Suma las descargas de los instaladores de todos los releases (respuesta de la API de GitHub). */
+export function githubDownloads(releases: unknown, now = new Date()): GithubDownloads {
+  const out: GithubDownloads = { total: 0, byPlatform: {}, byVersion: {}, assets: {}, at: now.toISOString() };
+  if (!Array.isArray(releases)) return out;
+  for (const r of releases as { tag_name?: string; draft?: boolean; assets?: { name?: string; browser_download_url?: string; download_count?: number }[] }[]) {
+    if (r.draft || typeof r.tag_name !== 'string') continue;
+    const version = r.tag_name.replace(/^v/, '').slice(0, 40);
+    for (const a of r.assets ?? []) {
+      const p = typeof a.name === 'string' ? assetPlatform(a.name) : undefined;
+      if (!p || typeof a.browser_download_url !== 'string' || !a.browser_download_url.startsWith('https://github.com/')) continue;
+      const c = Math.max(0, Number(a.download_count) || 0);
+      out.total += c;
+      out.byPlatform[p] = (out.byPlatform[p] ?? 0) + c;
+      out.byVersion[version] = (out.byVersion[version] ?? 0) + c;
+      (out.assets[version] ??= []).push({ name: a.name!, url: a.browser_download_url, count: c });
+    }
+  }
+  return out;
+}
+
+export function createDownloads(stateFile: string, opts: { githubRepo?: string; token?: () => string | undefined; fetchImpl?: typeof fetch; intervalMs?: number } = {}) {
   const file = join(dirname(stateFile), 'descargas.json');
   let state: DownloadsState = { salt: randomBytes(16).toString('hex'), total: 0, byPlatform: {}, byVersion: {}, seen: [] };
   if (existsSync(file)) {
@@ -99,7 +140,44 @@ export function createDownloads(stateFile: string) {
   const ipLimit = new Window(20, 60 * 60_000);
   const globalLimit = new Window(5_000, 60 * 60_000);
 
+  // ── Sincronía con GitHub: el número público es el que cuenta GitHub ──
+  let github: GithubDownloads | undefined;
+  const ghFile = join(dirname(stateFile), 'descargas-github.json');
+  try {
+    if (existsSync(ghFile)) github = JSON.parse(readFileSync(ghFile, 'utf8')) as GithubDownloads;
+  } catch {
+    /* se vuelve a pedir */
+  }
+  async function syncGithub(): Promise<GithubDownloads | undefined> {
+    if (!opts.githubRepo || !/^[\w.-]+\/[\w.-]+$/.test(opts.githubRepo)) return github;
+    const f = opts.fetchImpl ?? fetch;
+    const token = opts.token?.();
+    const all: unknown[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const r = await f(`https://api.github.com/repos/${opts.githubRepo}/releases?per_page=100&page=${page}`, {
+        headers: { accept: 'application/vnd.github+json', 'user-agent': 'guardian-relay', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
+      const list = (await r.json()) as unknown[];
+      all.push(...list);
+      if (list.length < 100) break;
+    }
+    github = githubDownloads(all);
+    mkdirSync(dirname(ghFile), { recursive: true, mode: 0o700 });
+    writeFileSync(ghFile, JSON.stringify(github), { mode: 0o600 });
+    return github;
+  }
+  let ghTimer: NodeJS.Timeout | undefined;
+  if (opts.githubRepo && opts.intervalMs !== 0) {
+    const tick = () => void syncGithub().catch(() => undefined);
+    tick();
+    ghTimer = setInterval(tick, opts.intervalMs ?? 10 * 60_000);
+    ghTimer.unref();
+  }
+
   const stats = () => ({
+    github: github ?? null,
     total: state.total,
     byPlatform: state.byPlatform,
     byVersion: state.byVersion,
@@ -173,7 +251,9 @@ export function createDownloads(stateFile: string) {
     handle,
     stats,
     count,
+    syncGithub,
     flush: () => {
+      if (ghTimer) clearInterval(ghTimer);
       if (timer) clearTimeout(timer);
       timer = undefined;
       saveNow();

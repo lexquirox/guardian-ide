@@ -1039,7 +1039,11 @@ export class ChatBubble implements OnDestroy {
       if (this.session()?.id) this.conversations.select(this.session()!.id);
       const ctx = this.withContext() && !this.page() ? this.ctx() : {};
       const files = await this.filesFor([ctx.file]);
-      await this.runner.start({ task: withAgent(text, this.agentId()), files }, undefined, { force: this.forceNext });
+      const shots = this.pending();
+      const images = shots.map((p) => ({ name: p.name, mediaType: p.mediaType, base64: p.base64 }));
+      const note = shots.length ? `\n\n(${shots.length} captura(s) adjunta(s): ${shots.map((p) => p.name).join(', ')})` : '';
+      await this.runner.start({ task: withAgent(text + note, this.agentId()), files, ...(images.length ? { images } : {}) }, undefined, { force: this.forceNext });
+      this.pending.set([]);
       this.forceNext = false;
       this.doneBefore.set(undefined);
       this.busyElsewhere.set(undefined);
@@ -1119,7 +1123,8 @@ export class ChatBubble implements OnDestroy {
         r.onerror = () => reject(r.error);
         r.readAsDataURL(f);
       });
-      this.pending.update((list) => [...list, { name: f.name || 'imagen.png', mediaType: f.type, base64, url: URL.createObjectURL(f) }]);
+      // data: y no blob: — la política de contenido de la app solo permite imágenes data:.
+      this.pending.update((list) => [...list, { name: f.name || 'imagen.png', mediaType: f.type, base64, url: `data:${f.type};base64,${base64}` }]);
     }
   }
 

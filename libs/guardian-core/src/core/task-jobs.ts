@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSyn
 import { join } from 'node:path';
 import { cancelQueued, lanePosition, laneStatus, runInLane, type LaneSource } from './ai-lane.js';
 import { sha256Of } from './audit.js';
-import { runTask, type LlmProvider, type TaskProgress, type TaskResult } from './pipeline.js';
+import { runTask, type ImageAttachment, type LlmProvider, type TaskProgress, type TaskResult } from './pipeline.js';
 import type { GuardianProject, InputFile } from './types.js';
 
 /**
@@ -65,10 +65,10 @@ export function startTaskJob(
   task: string,
   files: InputFile[],
   onDone?: (result: TaskResult) => void,
-  opts: { source?: LaneSource } = {},
+  opts: { source?: LaneSource; images?: ImageAttachment[] } = {},
 ): TaskJob {
   // La misma tarea ya está en cola o en marcha: se devuelve esa, no se duplica.
-  const fingerprint = sha256Of(`${task.trim()}\n${files.map((f) => f.path).sort().join('\n')}`);
+  const fingerprint = sha256Of(`${task.trim()}\n${files.map((f) => f.path).sort().join('\n')}\n${(opts.images ?? []).map((i) => i.base64.length).join(',')}`);
   for (const j of live.values()) {
     if (j.fingerprint === fingerprint && (j.status === 'queued' || j.status === 'running')) return withLane(j);
   }
@@ -85,7 +85,7 @@ export function startTaskJob(
       // El evento de la IA se actualiza con su avance: no se repite en la lista.
       if (job.events.at(-1) !== e) job.events.push(e);
       persist(project.root, job);
-    });
+    }, opts.images);
   })
     .then((r) => {
       job.status = 'done';

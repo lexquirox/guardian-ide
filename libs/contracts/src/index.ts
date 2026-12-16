@@ -267,7 +267,9 @@ export interface BenchmarkOverviewDto {
       auth: boolean;
       total: number;
       paceMs: number;
-      rows: { method: string; path: string; file?: string; status: number; p50Ms: number; p95Ms: number; maxMs: number; samples: number; verdict: 'ok' | 'lento' | 'error' | 'sesion' | 'no-existe' | 'rechazado' }[];
+      rows: { method: string; path: string; file?: string; status: number; p50Ms: number; p95Ms: number; maxMs: number; samples: number; verdict: 'ok' | 'lento' | 'error' | 'sesion' | 'no-existe' | 'rechazado'; error?: string }[];
+      params?: { found: { name: string; value: string; from: string }[]; missing: string[] };
+      unreachable?: string;
       skipped: { method: string; path: string; reason: string }[];
       tasks: { id: string; title: string; task: string }[];
     };
@@ -302,6 +304,8 @@ export interface ViolationDto {
 export interface TaskRequestDto {
   task: string;
   files: { path: string; content: string }[];
+  /** Capturas adjuntas al encargo (la IA las ve junto al texto). */
+  images?: { name: string; mediaType: string; base64: string }[];
 }
 
 export interface StrategicSummaryDto {

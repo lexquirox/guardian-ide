@@ -54,3 +54,26 @@ test('se guarda sin la IP y el total sobrevive al reinicio', () => {
   assert.equal(b.count('203.0.113.9|ua', 'linux', '0.2.29'), false, 'ya contada antes del reinicio');
   assert.equal(b.stats().total, 1);
 });
+
+test('GitHub: suma los instaladores de todos los releases (sin archivos auxiliares)', async () => {
+  const { githubDownloads, assetPlatform } = await import('../src/downloads.js');
+  assert.equal(assetPlatform('latest-mac.yml'), undefined);
+  assert.equal(assetPlatform('Guardian-0.2.40-arm64.dmg.blockmap'), undefined);
+  assert.equal(assetPlatform('Guardian-0.2.40-arm64.dmg'), 'macos');
+  assert.equal(assetPlatform('Guardian-Setup-0.2.40.exe'), 'windows');
+  assert.equal(assetPlatform('Guardian-0.2.40.AppImage'), 'linux');
+  assert.equal(assetPlatform('guardian-0.2.40.apk'), 'android');
+  const g = githubDownloads([
+    { tag_name: 'v0.2.40', assets: [
+      { name: 'Guardian-0.2.40-arm64.dmg', browser_download_url: 'https://github.com/x/y/releases/download/v0.2.40/Guardian-0.2.40-arm64.dmg', download_count: 7 },
+      { name: 'latest-mac.yml', browser_download_url: 'https://github.com/x/y/releases/download/v0.2.40/latest-mac.yml', download_count: 90 },
+      { name: 'Guardian-Setup-0.2.40.exe', browser_download_url: 'https://github.com/x/y/releases/download/v0.2.40/Guardian-Setup-0.2.40.exe', download_count: 3 },
+    ] },
+    { tag_name: 'v0.2.39', assets: [{ name: 'Guardian-0.2.39.AppImage', browser_download_url: 'https://github.com/x/y/releases/download/v0.2.39/Guardian-0.2.39.AppImage', download_count: 2 }] },
+    { tag_name: 'v0.3.0', draft: true, assets: [{ name: 'a.dmg', browser_download_url: 'https://github.com/x/y/a.dmg', download_count: 50 }] },
+  ]);
+  assert.equal(g.total, 12);
+  assert.deepEqual(g.byPlatform, { macos: 7, windows: 3, linux: 2 });
+  assert.deepEqual(g.byVersion, { '0.2.40': 10, '0.2.39': 2 });
+  assert.equal(g.assets['0.2.40']!.length, 2);
+});

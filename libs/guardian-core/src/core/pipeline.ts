@@ -155,7 +155,7 @@ export interface PendingRecord {
  * Flujo completo: contexto → modelo → validación → (reintento) → pendiente de
  * aprobación. Cada paso queda en la auditoría.
  */
-export async function runTask(project: GuardianProject, provider: LlmProvider, task: string, files: InputFile[], onProgress?: (e: TaskProgress) => void): Promise<TaskResult> {
+export async function runTask(project: GuardianProject, provider: LlmProvider, task: string, files: InputFile[], onProgress?: (e: TaskProgress) => void, images: ImageAttachment[] = []): Promise<TaskResult> {
   const t0 = Date.now();
   const now = () => new Date().toISOString();
   const emit = (e: TaskProgress) => {
@@ -217,7 +217,9 @@ export async function runTask(project: GuardianProject, provider: LlmProvider, t
   // Agente por rol: su misión, su alcance y sus controles extra (Guardian impone el alcance al revisar).
   const agent = resolveAgent(project.root, task);
   if (agent) system += `\n\n${agentPromptBlock(agent, agentScope(project.root, agent))}`;
-  const messages: ChatMessage[] = [{ role: 'user', content: buildUserMessage(ctx.task, ctx.files) }];
+  // Capturas adjuntas al encargo (un error, una pantalla): la IA las ve junto al texto.
+  const shots = images.filter((i) => /^image\/(png|jpeg|gif|webp)$/.test(i.mediaType) && i.base64.length < 7_000_000).slice(0, 6);
+  const messages: ChatMessage[] = [{ role: 'user', content: buildUserMessage(ctx.task, ctx.files), ...(shots.length ? { images: shots } : {}) }];
 
   // Diseño: referencias de los componentes mencionados en la tarea o presentes en el contexto.
   let attachments: ImageAttachment[] = [];

@@ -22,6 +22,7 @@ const TaskBody = z
   .object({
     task: z.string().min(3).max(20_000),
     files: z.array(z.object({ path: z.string().min(1).max(500), content: z.string().max(400_000) }).strict()).max(50).default([]),
+    images: z.array(z.object({ name: z.string().max(200), mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), base64: z.string().max(7_000_000) }).strict()).max(6).optional(),
   })
   .strict();
 const NoteBody = z.object({ note: z.string().max(2000).optional() }).strict();

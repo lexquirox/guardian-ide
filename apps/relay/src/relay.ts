@@ -16,11 +16,13 @@ import { dirname } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isRemoteMethod } from '@guardian/contracts';
 import { createDownloads } from './downloads.js';
-import { createFeedback, type FeedbackOptions } from './feedback.js';
+import { createFeedback, githubTokenFile, type FeedbackOptions } from './feedback.js';
 
 export interface RelayOptions {
   /** Archivo JSON con equipos y teléfonos (solo hashes). */
   stateFile: string;
+  /** Contador de descargas sincronizado con los releases de GitHub (owner/repo). */
+  downloads?: { githubRepo?: string; intervalMs?: number };
   /** Origen público, p. ej. https://guardian.info-mat.com (control de CSRF y cookie Secure). */
   publicOrigin: string;
   /** Equipos que se pueden registrar como máximo. */
@@ -139,7 +141,17 @@ export function createRelay(opts: RelayOptions): Relay {
   // ── Opiniones de la página principal ──
   const feedback = createFeedback(opts.stateFile, opts.feedback);
   // ── Descargas de la página principal (personas distintas) ──
-  const downloads = createDownloads(opts.stateFile);
+  const downloads = createDownloads(opts.stateFile, {
+    githubRepo: opts.downloads?.githubRepo,
+    intervalMs: opts.downloads?.intervalMs,
+    token: () => {
+      try {
+        return readFileSync(githubTokenFile(opts.stateFile), 'utf8').trim() || undefined;
+      } catch {
+        return undefined;
+      }
+    },
+  });
 
   // ── Conexiones vivas ──
   const sockets = new Map<string, WebSocket>(); // deviceId → socket

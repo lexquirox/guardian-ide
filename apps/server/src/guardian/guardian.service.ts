@@ -244,7 +244,7 @@ export class GuardianService implements GuardianApi, WorkspaceApi {
 
   /** Igual que submitTask, pero en segundo plano: devuelve el id al instante. */
   async taskStart(req: TaskRequestDto) {
-    return startTaskJob(this.project, this.deps.provider, req.task, req.files as InputFile[], (r) => this.afterTask(r, req.task));
+    return startTaskJob(this.project, this.deps.provider, req.task, req.files as InputFile[], (r) => this.afterTask(r, req.task), { images: (req.images ?? []).map((i) => ({ label: i.name, mediaType: i.mediaType, base64: i.base64 })) });
   }
 
   async taskCancel(id: string) {

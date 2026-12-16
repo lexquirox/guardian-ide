@@ -75,6 +75,7 @@ function start(): void {
     publicOrigin: process.env.GUARDIAN_RELAY_ORIGIN ?? 'https://guardian.info-mat.com',
     maxDevices: Number(process.env.GUARDIAN_RELAY_MAX_DEVICES ?? 20),
     feedback: { githubRepo: process.env.GUARDIAN_FEEDBACK_REPO ?? 'lexquirox/guardian-ide' },
+    downloads: { githubRepo: process.env.GUARDIAN_RELEASES_REPO ?? 'lexquirox/guardian-ide' },
   });
   relay.server.listen(port, '127.0.0.1', () => console.log(`Relay de Guardian en 127.0.0.1:${port}`));
 

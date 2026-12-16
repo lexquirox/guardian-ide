@@ -266,6 +266,8 @@ export interface SweepRow {
   maxMs: number;
   samples: number;
   verdict: 'ok' | 'lento' | 'error' | 'sesion' | 'no-existe' | 'rechazado';
+  /** Motivo cuando no hubo respuesta (conexión rechazada, tiempo agotado…). */
+  error?: string;
 }
 export interface SweepResult {
   at: string;
@@ -277,6 +279,10 @@ export interface SweepResult {
   /** Tareas para Guardian (endpoints lentos, con error). */
   tasks: { id: string; title: string; task: string }[];
   paceMs: number;
+  /** Ids que Guardian encontró solo (de qué endpoint salió cada uno) y los que no pudo encontrar. */
+  params?: { found: { name: string; value: string; from: string }[]; missing: string[] };
+  /** La API no respondió: se detuvo la revisión en lugar de marcar todo como error. */
+  unreachable?: string;
 }
 
 const SWEEP_FILE = '.guardian/benchmarks/sweep.json';
@@ -333,7 +339,110 @@ export async function sweepApi(
   if (!cfg) throw new BenchmarkError('Crea primero la configuración del benchmark.');
   const f = opts.fetchImpl ?? fetch;
   const samples = Math.max(2, Math.min(20, opts.samples ?? 5));
-  const params = cfg.params ?? {};
+  const f0 = opts.fetchImpl ?? fetch;
+  const base = cfg.target.url;
+  const get = async (path: string): Promise<{ status: number; body?: unknown; error?: string }> => {
+    try {
+      const r = await f0(base + path, { headers: { 'user-agent': 'guardian-sweep', ...headers }, signal: AbortSignal.timeout(15_000) });
+      const text = await r.text().catch(() => '');
+      let body: unknown;
+      if (text.length < 500_000) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          /* no es JSON */
+        }
+      }
+      return { status: r.status, body };
+    } catch (e) {
+      const c = (e as { cause?: { code?: string } }).cause?.code;
+      return { status: 0, error: c === 'ECONNREFUSED' ? 'conexión rechazada' : (e as Error).name === 'TimeoutError' ? 'tiempo agotado (15 s)' : c ?? (e as Error).message };
+    }
+  };
+
+  // ¿La API responde? Si no, se avisa una vez en lugar de marcar cada endpoint como error.
+  const first = endpoints.find((e) => e.method === 'GET' && !/[:{]/.test(e.path));
+  if (first) {
+    let r = await get(first.path);
+    for (let i = 0; i < 2 && r.status === 0; i++) r = await get(first.path);
+    if (r.status === 0) {
+      const result: SweepResult = { at: new Date().toISOString(), url: base, auth: Object.keys(headers).length > 1, total: endpoints.length, rows: [], skipped: [], tasks: [], paceMs: 0, unreachable: `${base} no responde (${r.error}). Enciende la API${findRateLimit(root)?.skippable ? ' con BENCHMARK_MODE=1' : ''} o corrige la URL en «Prueba de carga» y vuelve a revisar.` };
+      mkdirSync(join(root, BENCH_DIR), { recursive: true });
+      writeFileSync(join(root, SWEEP_FILE), JSON.stringify(result, null, 2));
+      return result;
+    }
+  }
+
+  // Ids de las rutas con parámetros: Guardian los busca solo en las respuestas de la propia API.
+  const params: Record<string, string> = { ...(cfg.params ?? {}) };
+  const found: { name: string; value: string; from: string }[] = [];
+  const wanted = sweepParams(endpoints).filter((n) => !params[n]);
+  if (wanted.length) {
+    const gets = endpoints.filter((e) => e.method === 'GET');
+    const hasParam = (p: string) => /[:{]\w+\}?/.test(p);
+    const pick = (body: unknown, name: string, listOnly: boolean): string | undefined => {
+      const asId = (v: unknown) => (typeof v === 'string' && v.length <= 120 && !/\s/.test(v)) || typeof v === 'number' ? String(v) : undefined;
+      const arr = Array.isArray(body) ? body : body && typeof body === 'object' ? Object.values(body as object).find(Array.isArray) : undefined;
+      if (Array.isArray(arr) && arr[0] && typeof arr[0] === 'object') {
+        const it = arr[0] as Record<string, unknown>;
+        return asId(it[name]) ?? asId(it.id) ?? asId(it.uuid) ?? (name === 'slug' ? asId(it.slug) : undefined) ?? (name === 'code' ? asId(it.code) : undefined);
+      }
+      if (listOnly) return undefined;
+      // Un objeto (p. ej. la cuenta actual) que trae el id con el mismo nombre, hasta 3 niveles.
+      const walk = (o: unknown, d: number): string | undefined => {
+        if (!o || typeof o !== 'object' || d > 3) return undefined;
+        if (Array.isArray(o)) return o.length ? walk(o[0], d + 1) : undefined;
+        const rec = o as Record<string, unknown>;
+        if (asId(rec[name])) return asId(rec[name]);
+        for (const v of Object.values(rec)) {
+          const x = walk(v, d + 1);
+          if (x) return x;
+        }
+        return undefined;
+      };
+      return walk(body, 0);
+    };
+    const cache = new Map<string, unknown>();
+    const fetchBody = async (path: string) => {
+      if (!cache.has(path)) {
+        const r = await get(path);
+        cache.set(path, r.status >= 200 && r.status < 300 ? r.body : undefined);
+      }
+      return cache.get(path);
+    };
+    // 1) La lista «padre»: /schools para /schools/:schoolId/…; se repite para ids anidados.
+    for (let pass = 0; pass < 4; pass++) {
+      for (const e of gets) {
+        const segs = e.path.split('/');
+        for (let k = 0; k < segs.length; k++) {
+          const m = /^[:{](\w+)\}?$/.exec(segs[k]!);
+          if (!m || params[m[1]!]) continue;
+          const name = m[1]!;
+          const parentTpl = segs.slice(0, k).join('/');
+          if (!parentTpl || !gets.some((g) => g.path === parentTpl)) continue;
+          const parent = parentTpl.replace(/[:{](\w+)\}?/g, (_, n: string) => (params[n] ? encodeURIComponent(params[n]!) : `:${n}`));
+          if (hasParam(parent)) continue;
+          const v = pick(await fetchBody(parent), name, true);
+          if (v) {
+            params[name] = v;
+            found.push({ name, value: v, from: `GET ${parent}` });
+          }
+        }
+      }
+    }
+    // 2) Un endpoint sin parámetros que trae el id por su nombre (p. ej. schoolId en /accounts/current).
+    for (const name of wanted.filter((n) => !params[n] && n !== 'id')) {
+      for (const e of gets.filter((g) => !hasParam(g.path)).slice(0, 40)) {
+        const v = pick(await fetchBody(e.path), name, false);
+        if (v) {
+          params[name] = v;
+          found.push({ name, value: v, from: `GET ${e.path}` });
+          break;
+        }
+      }
+    }
+  }
+  const missing = sweepParams(endpoints).filter((n) => !params[n]);
   const skipped: SweepResult['skipped'] = [];
   const todo: { method: string; path: string; url: string; file?: string }[] = [];
   const seen = new Set<string>();
@@ -347,7 +456,7 @@ export async function sweepApi(
     }
     const missing = [...e.path.matchAll(/[:{](\w+)\}?/g)].map((m) => m[1]!).filter((n) => !params[n]);
     if (missing.length) {
-      skipped.push({ method: e.method, path: e.path, reason: `Falta un valor de staging para ${missing.map((m) => ':' + m).join(', ')}.` });
+      skipped.push({ method: e.method, path: e.path, reason: `Guardian no encontró un ${missing.map((m) => ':' + m).join(', ')} en las respuestas de la API (no hay una lista que lo devuelva). Puedes ponerlo a mano.` });
       continue;
     }
     const path = e.path.replace(/[:{](\w+)\}?/g, (_, n: string) => encodeURIComponent(params[n]!));
@@ -363,6 +472,7 @@ export async function sweepApi(
     const t = todo[i]!;
     const times: number[] = [];
     let status = 0;
+    let error: string | undefined;
     for (let k = 0; k <= samples; k++) {
       if (opts.signal?.aborted) break;
       const t0 = performance.now();
@@ -370,8 +480,11 @@ export async function sweepApi(
         const r = await f(t.url, { headers: { 'user-agent': 'guardian-sweep', ...headers }, signal: AbortSignal.timeout(15_000) });
         await r.arrayBuffer().catch(() => undefined);
         status = r.status;
-      } catch {
+        error = undefined;
+      } catch (e) {
         status = 0;
+        const c = (e as { cause?: { code?: string } }).cause?.code;
+        error = c === 'ECONNREFUSED' ? 'conexión rechazada' : (e as Error).name === 'TimeoutError' ? 'tiempo agotado (15 s)' : c ?? (e as Error).message;
       }
       const ms = performance.now() - t0;
       if (k > 0) times.push(ms); // la primera calienta
@@ -380,7 +493,7 @@ export async function sweepApi(
     }
     const p95 = pct(times, 95);
     const verdict: SweepRow['verdict'] = status === 401 || status === 403 ? 'sesion' : status === 404 ? 'no-existe' : status === 0 || status >= 500 ? 'error' : status >= 400 ? 'rechazado' : p95 > cfg.thresholds.p95Ms ? 'lento' : 'ok';
-    rows.push({ method: t.method, path: t.path, file: t.file, status, p50Ms: pct(times, 50), p95Ms: p95, maxMs: times.length ? Math.round(Math.max(...times) * 10) / 10 : 0, samples: times.length, verdict });
+    rows.push({ method: t.method, path: t.path, file: t.file, status, p50Ms: pct(times, 50), p95Ms: p95, maxMs: times.length ? Math.round(Math.max(...times) * 10) / 10 : 0, samples: times.length, verdict, ...(error ? { error } : {}) });
     opts.onProgress?.(i + 1, total);
   }
   const order: Record<SweepRow['verdict'], number> = { error: 0, lento: 1, rechazado: 2, sesion: 3, 'no-existe': 4, ok: 5 };
@@ -393,7 +506,7 @@ export async function sweepApi(
     tasks.push({ id: `lento:${r.method} ${r.path}`, title: `Acelerar ${r.method} ${r.path} (p95 ${r.p95Ms} ms)`, task: `Mejora el tiempo de respuesta de ${where(r)}: p95 ${r.p95Ms} ms en la revisión de rendimiento (máximo ${cfg.thresholds.p95Ms} ms). Busca consultas N+1, índices que falten (con migración), columnas que no se usan, paginación y lo que pueda cachearse. No cambies la respuesta. [rendimiento:endpoint:${r.method} ${r.path}]` });
   const errs = rows.filter((r) => r.verdict === 'error' && r.status >= 500);
   if (errs.length) tasks.push({ id: 'error-5xx', title: `Corregir ${errs.length} endpoint(s) que responden 5xx`, task: `Estos endpoints responden error ${[...new Set(errs.map((e) => e.status))].join('/')} con una petición normal: ${errs.map(where).join('; ')}. Encuentra la causa (revisa excepciones no controladas y datos nulos), corrígela y agrega una prueba por endpoint.` });
-  const result: SweepResult = { at: new Date().toISOString(), url: cfg.target.url, auth: Object.keys(headers).length > 0, total: endpoints.length, rows, skipped, tasks, paceMs };
+  const result: SweepResult = { at: new Date().toISOString(), url: cfg.target.url, auth: Object.keys(headers).some((h) => /authorization|cookie|api-key/i.test(h)), total: endpoints.length, rows, skipped, tasks, paceMs, params: { found, missing } };
   mkdirSync(join(root, BENCH_DIR), { recursive: true });
   writeFileSync(join(root, SWEEP_FILE), JSON.stringify(result, null, 2));
   new AuditLog(auditFile(root)).append('benchmark.sweep', 'benchmark', { measured: rows.length, skipped: skipped.length, slow: slow.length });
