@@ -151,8 +151,10 @@ function absorbUserChanges(root: string, chain: Chain, base: Chain): Chain {
   } catch {
     return base;
   }
-  if (disk.updatedAt === base.updatedAt) return disk;
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // Se compara el contenido, no solo updatedAt: un cambio tuyo en el mismo milisegundo
+  // (p. ej. cancelar mientras se aplica) tiene la misma marca de tiempo y se perdería.
+  if (same(disk, base)) return disk;
   const target = chain as unknown as Record<string, unknown>;
   for (const k of USER_FIELDS) if (!same(disk[k], base[k])) target[k] = disk[k];
   if (!same(disk.nextCheckAt, base.nextCheckAt)) chain.nextCheckAt = disk.nextCheckAt;
@@ -164,6 +166,8 @@ function absorbUserChanges(root: string, chain: Chain, base: Chain): Chain {
   const known = new Set(base.log.map((l) => `${l.at}|${l.text}`));
   const theirs = disk.log.filter((l) => !known.has(`${l.at}|${l.text}`));
   if (theirs.length) chain.log = [...chain.log, ...theirs].sort((a, b) => a.at.localeCompare(b.at));
+  // Cancelar es definitivo: ninguna revisión en curso la vuelve a activar ni a pausar.
+  if (disk.status === 'cancelled') chain.status = 'cancelled';
   return disk;
 }
 
