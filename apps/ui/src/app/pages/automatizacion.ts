@@ -391,7 +391,15 @@ export class Automatizacion {
         void this.load(true);
       }
     }, 1_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    // En el teléfono el sistema congela los temporizadores en segundo plano: al volver, se refresca ya.
+    const wake = () => document.visibilityState === 'visible' && void this.load(true);
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('focus', wake);
+    });
   }
 
   /** Segundos que faltan hasta `iso` (0 si ya pasó). */

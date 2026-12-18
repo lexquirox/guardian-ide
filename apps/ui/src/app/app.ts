@@ -1,6 +1,7 @@
 import { BranchMenu } from './shared/branch-menu';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { SwUpdate } from '@angular/service-worker';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { GuardianClient } from './core/guardian-client';
@@ -396,6 +397,17 @@ export class App {
     { initialValue: this.router.url },
   );
   constructor() {
+    // PWA (teléfono): busca versión nueva al abrir, al volver a la app y cada minuto; si la hay, recarga.
+    const sw = inject(SwUpdate);
+    if (sw.isEnabled) {
+      sw.versionUpdates.pipe(filter((e) => e.type === 'VERSION_READY')).subscribe(() => {
+        void sw.activateUpdate().then(() => location.reload());
+      });
+      const check = () => void sw.checkForUpdate().catch(() => undefined);
+      check();
+      setInterval(check, 60_000);
+      document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
+    }
     effect(() => {
       const jobs = this.runner.jobs();
       untracked(() => {
