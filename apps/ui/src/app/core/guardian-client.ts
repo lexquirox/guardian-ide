@@ -21,6 +21,7 @@ import type {
   RunAppDto,
   RunScriptDto,
   GitActionDto,
+  GitBranchDto,
   GitActionResultDto,
   ProjectScriptDto,
   GitGraphDto,
@@ -132,7 +133,9 @@ interface DesktopBridge {
   gitShow(hash: string): Promise<GitCommitDetailDto>;
   gitDiff(opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }): Promise<GitDiffDto>;
   gitFileAt(hash: string, path: string): Promise<string>;
-  gitAction(action: GitActionDto): Promise<GitActionResultDto>;
+  gitAction(action: GitActionDto, repo?: string): Promise<GitActionResultDto>;
+  gitRepos(): Promise<{ name: string; path: string; main: boolean; branch?: string; ahead: number; behind: number; changes: number }[]>;
+  gitBranchesOf(repo: string): Promise<GitBranchDto[]>;
   scriptsList(): Promise<ProjectScriptDto[]>;
   gitGraph(limit: number): Promise<GitGraphDto>;
   gitPrs(): Promise<GitPullRequestsDto>;
@@ -885,7 +888,9 @@ export class GuardianClient implements GuardianApi {
       show: (hash: string) => g.gitShow(hash),
       diff: (opts: { path: string; hash?: string; staged?: boolean; untracked?: boolean; context?: number }) => g.gitDiff(opts),
       fileAt: (hash: string, path: string) => g.gitFileAt(hash, path),
-      action: (action: GitActionDto) => g.gitAction(action),
+      action: (action: GitActionDto, repo?: string) => g.gitAction(action, repo),
+      repos: () => g.gitRepos(),
+      branchesOf: (repo: string) => g.gitBranchesOf(repo),
       scripts: () => g.scriptsList(),
       graph: (limit = 300) => g.gitGraph(limit),
       prs: () => g.gitPrs(),

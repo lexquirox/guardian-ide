@@ -1,7 +1,7 @@
 {
   "name": "guardian-ide",
   "private": true,
-  "version": "0.2.44",
+  "version": "0.2.45",
   "description": "IDE personal con control total de la IA: Angular + Electron + Capacitor + NestJS + PostgreSQL/PGlite, con Guardian como motor de verificación.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -15,6 +15,7 @@
     "apps/desktop"
   ],
   "scripts": {
+    "postinstall": "node -e \"for(const a of ['arm64','x64']){try{require('fs').chmodSync('node_modules/node-pty/prebuilds/darwin-'+a+'/spawn-helper',0o755)}catch{}}\"",
     "build:libs": "npm run build -w @guardian/contracts -w @guardian/core -w @guardian/db",
     "build": "node scripts/build.mjs",
     "test": "npm run build:libs && npm test -w @guardian/core -w @guardian/db -w @guardian/server -w @guardian/relay",

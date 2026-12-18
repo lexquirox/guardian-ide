@@ -96,6 +96,12 @@ ${
 - Guardian ejecuta cada solicitud solo cuando la anterior está aplicada y sus comprobaciones pasan; cada una vuelve a pasar por Guardian y por la aprobación humana.
 - Si no hacen falta más pasos, deja followUps vacío.
 
+## Criterio de verificación (Guardian rechaza lo que no lo cumpla)
+- Lo que entregas tiene que funcionar de verdad: un nonce de CSP que ningún servidor reemplaza, un _headers que el hosting no lee o un script que nadie carga no protegen nada.
+- No cambies alias de tsconfig por rutas relativas, ni edites librerías de terceros (minificadas o vendor).
+- No toques sesión, autenticación ni el arranque de la app sin agregar o actualizar la prueba que confirme que sigue funcionando.
+- Si no se puede resolver, no escribas un documento en docs/: explica el bloqueo en "summary" con el motivo.
+
 ## Si la tarea ya está hecha
 - Revisa primero el código adjunto: si lo que pide la tarea YA está hecho, no inventes cambios ni rehagas archivos. Entrega "changes": [] y "alreadyDone": { "evidence": "qué archivo y qué parte ya lo cumple", "files": ["ruta/real"] }. Guardian no reintenta y la persona lo confirma.
 - Si está hecho solo en parte, entrega únicamente lo que falta.

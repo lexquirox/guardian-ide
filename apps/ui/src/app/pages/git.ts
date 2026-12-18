@@ -809,6 +809,8 @@ export class Git {
       this.pushMenu.set(false);
       const login = !r.ok && /gh auth login/i.test(r.output) && !!this.github();
       const done: Record<GitActionDto['kind'], string> = {
+        'new-branch': 'Rama creada.',
+        'checkout-rev': 'Ahora estás en esa etiqueta o commit.',
         commit: 'Commit hecho.',
         push: 'Cambios subidos.',
         pull: 'Cambios traídos.',

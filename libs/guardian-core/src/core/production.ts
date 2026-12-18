@@ -98,7 +98,7 @@ const DEFAULT_POLICY: ProductionPolicy = {
 };
 
 const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', '.git', '.angular', '.next', '.nuxt', '.guardian', 'vendor', 'android', 'ios', 'release', 'tmp', '.cache', '.turbo', 'www', 'dist-test']);
-const TEXT = /\.(ts|tsx|js|jsx|mjs|cjs|vue|svelte|html|json|webmanifest|ya?ml|toml|prisma|sql|py|go|rb|php|java|kt|cs)$/i;
+const TEXT = /\.(ts|tsx|js|jsx|mjs|cjs|vue|svelte|html|json|webmanifest|ya?ml|toml|prisma|sql|py|go|rb|php|java|kt|cs|sh)$/i;
 
 export function productionPolicyFile(root: string): string {
   return join(root, '.guardian', 'policies', 'production.yaml');
@@ -264,6 +264,27 @@ function checkBotProtection(s: ProjectSnapshot, src: Source[], policy: Productio
   };
 }
 
+/** Repositorios de la API de este proyecto que viven en otra carpeta (API vinculada o .idea/vcs.xml). */
+export function relatedApiRepos(root: string): string[] {
+  const out = new Set<string>();
+  try {
+    const links = readFileSync(join(root, '.guardian', 'api-links.yaml'), 'utf8');
+    for (const m of links.matchAll(/path:\s*['"]?([^'"\n]+)/g)) out.add(basename(m[1]!.trim()));
+  } catch {
+    /* sin API vinculada */
+  }
+  try {
+    const xml = readFileSync(join(root, '.idea', 'vcs.xml'), 'utf8');
+    for (const m of xml.matchAll(/<mapping\s+directory="([^"]+)"\s+vcs="Git"/g)) {
+      const name = basename(m[1]!.replace('$PROJECT_DIR$', root));
+      if (name && name !== basename(root) && /(^|[-_.])(api|server|backend)([-_.]|$)/i.test(name)) out.add(name);
+    }
+  } catch {
+    /* sin .idea */
+  }
+  return [...out];
+}
+
 function checkEdge(root: string, src: Source[], policy: ProductionPolicy): Omit<ProductionCheck, 'id' | 'title' | 'description'> {
   const found: string[] = [];
   const has = (p: string) => policy.edgeProviders.includes(p);
@@ -274,6 +295,12 @@ function checkEdge(root: string, src: Source[], policy: ProductionPolicy): Omit<
       ...src.filter((x) => /cloudflared|cf-connecting-ip|requireEdgeHeader|cf-access|cloudflare\/(tunnel|wrangler)|api\.cloudflare\.com|cloudflare_record|cloudflare_zone/i.test(x.content) && !isTest(x.file)),
     ];
     if (cf.length) found.push(`Cloudflare: ${[...new Set(cf.map((x) => x.file))].slice(0, 3).join(', ')}`);
+    else {
+      // El script de despliegue nombra Cloudflare (p. ej. purgar su caché): está detrás de Cloudflare,
+      // aunque su configuración viva en el panel de Cloudflare y no en el repositorio.
+      const deploy = src.filter((x) => /(^|\/)(deploy|release|publish)[\w.-]*\.(sh|mjs|js|ts|ya?ml)$|\.github\/workflows\//i.test(x.file) && /cloudflare/i.test(x.content));
+      if (deploy.length) found.push(`Cloudflare (según ${deploy[0]!.file}; su configuración está en el panel de Cloudflare)`);
+    }
   }
   if (has('vercel') && fileNamed(/^vercel\.json$/).length) found.push('Vercel: vercel.json');
   if (has('netlify') && fileNamed(/^netlify\.toml$/).length) found.push('Netlify: netlify.toml');
@@ -498,6 +525,16 @@ export function checkProduction(project: GuardianProject, opts: { snapshot?: Pro
       'PROD-SECRETS': () => checkSecrets(root, src),
     };
     for (const [id, fn] of Object.entries(code)) if (!policy.disabledChecks.includes(id)) out[id] = fn();
+    // La API vive en otro repositorio (API vinculada o asociada en WebStorm): lo que depende de ella
+    // no «no aplica», se revisa allí. Antes se marcaba «no aplica» y el puntaje subía sin revisar nada.
+    if (!snap.endpoints.length) {
+      const api = relatedApiRepos(root);
+      if (api.length) {
+        for (const id of ['PROD-ACCOUNT-DELETE', 'PROD-AUDIT-HISTORY', 'PROD-BOT-PROTECTION', 'PROD-ENDPOINT-TESTS']) {
+          if (out[id]?.status === 'na') out[id] = { status: 'warn', evidence: [`La API está en otro repositorio (${api.join(', ')}): esto se revisa allí. Abre ese proyecto en Guardian y corre su Pase a producción.`] };
+        }
+      }
+    }
     return out;
   });
   const cached = (id: string) => () => fromCode[id] ?? { status: 'na' as const, evidence: [] };

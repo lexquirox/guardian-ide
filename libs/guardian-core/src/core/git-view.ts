@@ -429,6 +429,8 @@ export type GitAction =
   | { kind: 'publish-join'; prefix: string; remote: string; branch: string; remoteBranch: string }
   | { kind: 'ignore'; dirs: string[] }
   | { kind: 'checkout'; branch: string; remote?: boolean }
+  | { kind: 'new-branch'; name: string; from?: string }
+  | { kind: 'checkout-rev'; ref: string }
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
@@ -488,6 +490,22 @@ export function gitActionCommands(action: GitAction, status: Pick<GitStatus, 'br
       // Rama remota: se crea la local que la sigue (api/main → main si no existe, si no api-main).
       const local = b.split('/').slice(1).join('/');
       return [['switch', '--track', '-c', local, b]];
+    }
+    case 'new-branch': {
+      const name = action.name.trim();
+      // Nombre de rama válido para git (sin espacios, sin «..», sin empezar por «-»).
+      if (!/^[\w][\w./-]{0,120}$/.test(name) || name.includes('..') || name.endsWith('/') || name.endsWith('.lock')) throw new GitViewError('Nombre de rama inválido: usa letras, números, «-», «_», «/» y «.» (p. ej. feat/nuevo-registro).');
+      if (action.from) {
+        const from = action.from.trim();
+        if (!/^[\w][\w./-]{0,200}$/.test(from) || from.includes('..')) throw new GitViewError('Rama de origen inválida.');
+        return [['switch', '-c', name, from]];
+      }
+      return [['switch', '-c', name]];
+    }
+    case 'checkout-rev': {
+      const ref = action.ref.trim();
+      if (!/^[\w][\w./^~-]{0,200}$/.test(ref) || ref.includes('..')) throw new GitViewError('Etiqueta o commit inválido (p. ej. v1.2.0 o 3f2a9c1).');
+      return [['switch', '--detach', ref]];
     }
     case 'remote': {
       const url = action.url.trim();

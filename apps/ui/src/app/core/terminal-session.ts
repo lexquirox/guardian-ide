@@ -59,6 +59,20 @@ export class TerminalSession {
   readonly tabs = signal<{ id: string; kind: 'shell' | 'guardian'; title: string }[]>([{ id: 'guardian', kind: 'guardian', title: 'Guardian' }]);
   readonly active = signal('guardian');
   private readonly ptyHandlers = new Map<string, (ev: { type: 'data'; data: string } | { type: 'exit'; code: number }) => void>();
+  /** Salida de cada terminal real: se repite al volver a la sección (el proceso sigue vivo). */
+  private readonly ptyBuffers = new Map<string, string>();
+  /** Terminales ya creadas en el escritorio: al volver no se crea otra. */
+  readonly ptyStarted = new Set<string>();
+
+  ptyBuffer(id: string): string {
+    return this.ptyBuffers.get(id) ?? '';
+  }
+
+  private bufferPty(id: string, ev: { type: 'data'; data: string } | { type: 'exit'; code: number }): void {
+    const add = ev.type === 'data' ? ev.data : `\r\n\x1b[2m[El proceso terminó (${ev.code}). Cierra la pestaña o abre una nueva con +]\x1b[0m\r\n`;
+    const next = (this.ptyBuffers.get(id) ?? '') + add;
+    this.ptyBuffers.set(id, next.length > 400_000 ? next.slice(-300_000) : next);
+  }
 
   addShell(): void {
     const n = this.tabs().filter((t) => t.kind === 'shell').length;
@@ -73,6 +87,8 @@ export class TerminalSession {
     if (!t || t.kind === 'guardian') return;
     void this.client.pty.kill(id);
     this.ptyHandlers.delete(id);
+    this.ptyBuffers.delete(id);
+    this.ptyStarted.delete(id);
     const rest = this.tabs().filter((x) => x.id !== id);
     this.tabs.set(rest);
     if (this.active() === id) this.active.set(rest.filter((x) => x.kind === 'shell').at(-1)?.id ?? 'guardian');
@@ -93,7 +109,10 @@ export class TerminalSession {
     void this.client.pty.available().then((ok) => {
       this.ptyReady.set(ok);
       if (ok) {
-        this.client.pty.onEvent((ev) => this.ptyHandlers.get(ev.id)?.(ev));
+        this.client.pty.onEvent((ev) => {
+          this.bufferPty(ev.id, ev);
+          this.ptyHandlers.get(ev.id)?.(ev);
+        });
         if (!this.tabs().some((t) => t.kind === 'shell')) {
           this.addShell();
           this.open.set(false);
@@ -111,6 +130,8 @@ export class TerminalSession {
         // Las terminales reales se cerraron con el proyecto anterior: se empieza con una «Local» nueva.
         if (this.ptyReady()) {
           this.ptyHandlers.clear();
+          this.ptyBuffers.clear();
+          this.ptyStarted.clear();
           this.tabs.set([{ id: 'guardian', kind: 'guardian', title: 'Guardian' }]);
           const wasOpen = this.open();
           this.addShell();

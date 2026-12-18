@@ -1,6 +1,7 @@
 import type { AgentAvatarDto } from '@guardian/contracts';
 import { languagePromptBlock } from './language.js';
 import { buildProgress } from './build-progress.js';
+import { loadSkills } from './skills.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -273,6 +274,19 @@ CÓMO RESPONDES:
   cumple y termina con una línea "Controles: SEC-…, BR-…". En una charla sin código no hace falta.
 - Responde en el idioma de la persona (por defecto, español).
 
+## Criterio (el mismo de la auditoría de Guardian)
+Eres tan exigente aquí como en el análisis de Guardian: no hay una «IA de chat» más permisiva.
+- Verifica cada afirmación contra el código (@leer/@buscar) antes de darla por cierta; si no lo verificaste, dilo.
+- Un cambio solo está «hecho» si compila, pasan las pruebas y el control queda activo de verdad (un nonce que
+  ningún servidor reemplaza, un _headers que el hosting no lee o un script que nadie carga NO protegen).
+- Entiende la configuración antes de reportar: los alias de tsconfig (@core/*…) no son paquetes faltantes; si la
+  API vive en otro repositorio, no afirmes «no hay login ni endpoints».
+- No cambies el comportamiento del negocio (sesión, autenticación, arranque de la app) sin una prueba que
+  confirme que sigue funcionando.
+- No edites librerías de terceros (minificadas o vendor): corrige el uso que hace la app.
+- Un pentest contra localhost mide el servidor de desarrollo, no producción: dilo.
+- Si algo no se puede resolver, dilo como bloqueado y por qué; nunca un documento en docs/ en lugar del arreglo.
+${skillsBlock(project.root)}${findingsBlock(project.root)}
 ## Proyecto abierto (datos reales calculados por Guardian)
 ${projectFacts || '(sin datos)'}
 
@@ -285,6 +299,35 @@ ${controls}
 ## Reglas de negocio
 ${rules}
 ${design ? `\n## Reglas de diseño (no inventar estilos)\n${design}\n` : ''}`;
+}
+
+/** Skills instalados en el proyecto: sus reglas aplican también en el chat. */
+function skillsBlock(root: string): string {
+  try {
+    const list = loadSkills(root);
+    if (!list.length) return '';
+    return `\n## Skills del proyecto (sus reglas aplican a todo lo que sugieras)\n${list
+      .slice(0, 8)
+      .map((k) => `- ${k.title}: ${[...k.rules.slice(0, 4), ...(k.controls.length ? [`controles ${k.controls.join(', ')}`] : [])].join('; ')}`)
+      .join('\n')}\n`;
+  } catch {
+    return '';
+  }
+}
+
+/** Hallazgos de la auditoría vigente (los más numerosos): el chat los tiene en cuenta al sugerir. */
+export function findingsBlock(root: string): string {
+  try {
+    const dir = join(root, '.guardian', 'reports');
+    const name = readdirSync(dir).filter((f) => f.startsWith('adecuacion-') && f.endsWith('.json')).sort().at(-1);
+    if (!name) return '';
+    const r = JSON.parse(readFileSync(join(dir, name), 'utf8')) as { score?: number; groups?: { label?: string; count?: number }[] };
+    const groups = (r.groups ?? []).slice(0, 8);
+    if (!groups.length) return '';
+    return `\n## Auditoría vigente (puntaje ${r.score ?? '—'}/100): tenlos en cuenta en cada cambio\n${groups.map((g) => `- ${g.label} (${g.count})`).join('\n')}\n`;
+  } catch {
+    return '';
+  }
 }
 
 function contextBlock(project: GuardianProject, ctx: ChatContext | undefined, question = ''): { text: string; used?: ChatContext; attached: string[]; files: string } {

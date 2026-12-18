@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AuditLog, auditFile, listPending, loadProject } from '../src/core/index.js';
+import { listChats as listChatsOf } from '../src/core/chat.js';
 import { handleMessage, TOOLS } from '../src/mcp/server.js';
 
 function projectDir(): string {
@@ -47,7 +48,7 @@ test('MCP: initialize negocia versión y nunca expone aprobar/aplicar', () => {
   assert.equal(st.client, 'claude-code');
   assert.equal(call(dir, st, 'initialize', { protocolVersion: '1999-01-01' }).result.protocolVersion, '2025-06-18');
   const names = call(dir, st, 'tools/list').result.tools.map((t: { name: string }) => t.name);
-  assert.deepEqual(names.sort(), ['guardian_brief', 'guardian_check', 'guardian_pending', 'guardian_policy', 'guardian_propose', 'guardian_status']);
+  assert.deepEqual(names.sort(), ['guardian_brief', 'guardian_check', 'guardian_conversation', 'guardian_note', 'guardian_pending', 'guardian_policy', 'guardian_propose', 'guardian_status']);
   assert.ok(!names.some((n: string) => /approve|apply|rollback|reject/.test(n)));
   assert.equal(handleMessage(dir, { jsonrpc: '2.0', method: 'notifications/initialized' }, st), undefined);
   assert.equal(call(dir, st, 'nada').error?.code, -32601);
@@ -113,4 +114,21 @@ test('MCP por stdio: la CLI responde initialize y tools/list en líneas JSON', a
   assert.equal(lines.length, 2);
   assert.equal(lines[0].result.serverInfo.name, 'guardian');
   assert.equal(lines[1].result.tools.length, 6);
+});
+
+test('MCP: la IA externa continúa la misma conversación que se ve en Guardian, y al revés', () => {
+  const dir = projectDir();
+  const st = { client: 'claude-code', version: '0.1.0' };
+  const empty = JSON.parse(tool(dir, st, 'guardian_conversation', {}).content[0].text);
+  assert.equal(empty.conversation, null);
+  const n = JSON.parse(tool(dir, st, 'guardian_note', { text: 'Bloqueado: falta la URL del API de producción.' }).content[0].text);
+  assert.equal(n.saved, true);
+  const n2 = JSON.parse(tool(dir, st, 'guardian_note', { text: 'Sigo con las pruebas.' }).content[0].text);
+  assert.equal(n2.conversationId, n.conversationId);
+  const c = JSON.parse(tool(dir, st, 'guardian_conversation', {}).content[0].text);
+  assert.equal(c.conversation.id, n.conversationId);
+  assert.equal(c.messages.length, 2);
+  assert.equal(c.messages[0].by, 'Claude Code');
+  const p = loadProject(dir);
+  assert.ok(listChatsOf(p).some((x) => x.id === n.conversationId));
 });

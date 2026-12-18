@@ -1,3 +1,4 @@
+import { BranchMenu } from './shared/branch-menu';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -33,7 +34,7 @@ function readFolded(): Set<string> {
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, BottomNav, Icon, ProjectMenu, ChatBubble, WriteAccessBanner, LangSwitch, UpdateNotice],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, BottomNav, Icon, ProjectMenu, BranchMenu, ChatBubble, WriteAccessBanner, LangSwitch, UpdateNotice],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (bare()) {
@@ -94,6 +95,7 @@ function readFolded(): Set<string> {
           </a>
         }
         <app-update-notice class="rail__update" [compact]="prefs.railCollapsed()" />
+        <app-branch-menu class="rail__branch" [compact]="prefs.railCollapsed()" [up]="true" />
         <app-project-menu class="rail__project-menu" [compact]="prefs.railCollapsed()" />
       </aside>
 

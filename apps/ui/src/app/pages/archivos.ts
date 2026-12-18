@@ -1,3 +1,4 @@
+import { BranchMenu } from '../shared/branch-menu';
 import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { DiagnosticDto, EndpointIndexDto, FileInspectionDto, GuardianFileGroupDto, TreeEntryDto } from '@guardian/contracts';
@@ -82,7 +83,7 @@ function numbered(sel: EditorSelection): string {
 
 @Component({
   selector: 'app-archivos',
-  imports: [CodeEditor, ContextMenu, FileIcon, Icon, Inspector, MethodBadge, RouterLink, Terminal],
+  imports: [CodeEditor, ContextMenu, FileIcon, Icon, Inspector, MethodBadge, RouterLink, Terminal, BranchMenu],
   host: { '(window:keydown)': 'onGlobalKey($event)' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -308,6 +309,7 @@ function numbered(sel: EditorSelection): string {
 
           @if (current(); as t) {
             <div class="toolbar">
+              <app-branch-menu />
               <nav class="crumbs" aria-label="Ruta del archivo">
                 @for (seg of crumbs(); track $index; let last = $last) {
                   <span [class.crumb--last]="last">{{ seg }}</span>

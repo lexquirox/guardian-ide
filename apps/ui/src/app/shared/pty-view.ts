@@ -62,6 +62,9 @@ export class PtyView {
       term.open(el);
       this.term = term;
       this.fit = fit;
+      // Al volver de otra sección: se repite lo que salió mientras tanto (el proceso siguió vivo).
+      const prev = this.session.ptyBuffer(this.id());
+      if (prev) term.write(prev);
       const off = this.session.onPty(this.id(), (ev) => {
         if (ev.type === 'data') term.write(ev.data);
         else term.write(`\r\n\x1b[2m[El proceso terminó (${ev.code}). Cierra la pestaña o abre una nueva con +]\x1b[0m\r\n`);
@@ -71,10 +74,19 @@ export class PtyView {
       const ro = new ResizeObserver(() => this.refit());
       ro.observe(el);
       this.refit();
-      void this.client.pty
-        .create(this.id(), term.cols, term.rows)
-        .then(() => (this.started = true))
-        .catch((e: Error) => term.write(`\x1b[31m${e.message}\x1b[0m\r\n`));
+      if (this.session.ptyStarted.has(this.id())) {
+        this.started = true;
+        this.client.pty.resize(this.id(), term.cols, term.rows);
+      } else {
+        this.session.ptyStarted.add(this.id());
+        void this.client.pty
+          .create(this.id(), term.cols, term.rows)
+          .then(() => (this.started = true))
+          .catch((e: Error) => {
+            this.session.ptyStarted.delete(this.id());
+            term.write(`\x1b[31m${e.message}\x1b[0m\r\n`);
+          });
+      }
       if (this.visible()) term.focus();
       destroy.onDestroy(() => {
         ro.disconnect();

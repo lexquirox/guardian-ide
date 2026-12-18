@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
@@ -701,6 +701,85 @@ async function fullStatus(top: string, root: string, prefix: string) {
   return { ...st, prefix, splits, applied };
 }
 
+/**
+ * Repositorios del proyecto, como los muestra WebStorm: el del proyecto, el de cada API vinculada
+ * (aunque viva en otra carpeta), los que WebStorm ya asocia (.idea/vcs.xml) y los repositorios
+ * anidados dentro del proyecto (hasta 2 niveles).
+ * Se detectan solos; no hay que configurar nada.
+ */
+async function projectRepos(): Promise<{ name: string; top: string; main: boolean }[]> {
+  const root = projectRoot();
+  const out = new Map<string, { name: string; top: string; main: boolean }>();
+  const add = async (dir: string, main = false) => {
+    try {
+      const t = await gitTopAsync(dir);
+      if (t && !out.has(t.top)) out.set(t.top, { name: basename(t.top), top: t.top, main });
+    } catch {
+      /* no es repositorio */
+    }
+  };
+  await add(root, true);
+  for (const l of readApiLinks(root)) if (l.kind === 'folder' && l.path) await add(apiLinkDir(root, l));
+  // Repositorios que WebStorm/IntelliJ tiene asociados al proyecto (.idea/vcs.xml), aunque estén fuera.
+  try {
+    const xml = readFileSync(join(root, '.idea', 'vcs.xml'), 'utf8');
+    for (const m of xml.matchAll(/<mapping\s+directory="([^"]*)"\s+vcs="Git"/g)) {
+      const d = m[1]!.replace('$PROJECT_DIR$', root);
+      if (d && d !== root) await add(resolve(d));
+    }
+  } catch {
+    /* sin .idea */
+  }
+  const walk = async (dir: string, depth: number) => {
+    if (depth > 2) return;
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      if (n === 'node_modules' || n.startsWith('.') || n === 'dist' || n === 'vendor') continue;
+      const d = join(dir, n);
+      try {
+        if (!statSync(d).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+      if (existsSync(join(d, '.git'))) await add(d);
+      await walk(d, depth + 1);
+    }
+  };
+  await walk(root, 1);
+  return [...out.values()].slice(0, 20);
+}
+
+/** Raíz de git para una acción: el proyecto, u otro repositorio del proyecto si se pide (solo de la lista). */
+async function gitRootFor(repo: unknown): Promise<{ top: string; prefix: string; root: string }> {
+  const base = await gitRoot();
+  if (typeof repo !== 'string' || !repo || repo === base.top) return base;
+  const known = await projectRepos();
+  if (!known.some((r) => r.top === repo)) throw new Error('Ese repositorio no es parte del proyecto.');
+  return { top: repo, prefix: '', root: base.root };
+}
+
+ipcMain.handle('git:repos', async (e) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const repos = await projectRepos();
+  return Promise.all(
+    repos.map(async (r) => {
+      const st = await gitStatusAsync(r.top).catch(() => undefined);
+      return { name: r.name, path: r.top, main: r.main, branch: st?.branch, ahead: st?.ahead ?? 0, behind: st?.behind ?? 0, changes: st?.changes.length ?? 0 };
+    }),
+  );
+});
+
+ipcMain.handle('git:branches', async (e, repo: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const { top } = await gitRootFor(repo);
+  return gitBranches(top);
+});
+
 ipcMain.handle('git:status', async (e) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   const { top, prefix, root } = await gitRoot();
@@ -740,7 +819,7 @@ ipcMain.handle('git:fileAt', async (e, hash: unknown, path: unknown) => {
   return gitFileAtAsync((await gitRoot()).top, String(hash), String(path));
 });
 
-ipcMain.handle('git:action', async (e, action: unknown) => {
+ipcMain.handle('git:action', async (e, action: unknown, repo?: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
   const a = (action ?? {}) as Record<string, unknown>;
   const kind = a['kind'];
@@ -751,10 +830,12 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
   else if (kind === 'push') act = { kind, remote };
   else if (kind === 'publish' || kind === 'publish-join') act = { kind, prefix: String(a['prefix'] ?? ''), remote: String(a['remote'] ?? ''), branch: String(a['branch'] ?? ''), remoteBranch: String(a['remoteBranch'] ?? 'main') };
   else if (kind === 'checkout') act = { kind, branch: String(a['branch'] ?? ''), remote: a['remote'] === true };
+  else if (kind === 'new-branch') act = { kind, name: String(a['name'] ?? ''), ...(typeof a['from'] === 'string' && a['from'] ? { from: String(a['from']) } : {}) };
+  else if (kind === 'checkout-rev') act = { kind, ref: String(a['ref'] ?? '') };
   else if (kind === 'ignore') act = { kind, dirs: Array.isArray(a['dirs']) ? (a['dirs'] as unknown[]).map(String).slice(0, 50) : [] };
   else if (kind === 'pull' || kind === 'fetch' || kind === 'init' || kind === 'untrack-guardian') act = { kind };
   else throw new Error('Acción de git no permitida.');
-  const { top, root, prefix } = await gitRoot();
+  const { top, root, prefix } = await gitRootFor(repo);
   const st = await gitStatusAsync(top);
   if (act.kind !== 'init' && !st.repo) throw new Error('Este proyecto todavía no es un repositorio de git.');
   let cmds: string[][];
@@ -770,7 +851,7 @@ ipcMain.handle('git:action', async (e, action: unknown) => {
     throw new Error((err as Error).message);
   }
   const shown = act.kind === 'ignore' ? act.dirs.map((d) => `.gitignore += /${d}/`) : joinPlan ? joinPlan.shown : cmds.map((c) => `git ${c.map((x) => (/[\s"']/.test(x) ? JSON.stringify(x) : x)).join(' ')}`);
-  const labels = { checkout: 'Cambiar de rama', commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git', publish: 'Publicar la carpeta', 'publish-join': 'Unir y publicar', ignore: 'Ignorar en git' } as const;
+  const labels = { checkout: 'Cambiar de rama', 'new-branch': 'Crear rama', 'checkout-rev': 'Ir a una etiqueta o commit', commit: act.kind === 'commit' && act.push ? 'Hacer commit y subir' : 'Hacer commit', push: 'Subir', pull: 'Traer cambios', fetch: 'Buscar cambios', remote: 'Conectar repositorio', init: 'Crear repositorio', 'untrack-guardian': 'Sacar .guardian de git', publish: 'Publicar la carpeta', 'publish-join': 'Unir y publicar', ignore: 'Ignorar en git' } as const;
   const warnings: string[] = [];
   if (act.kind === 'commit') {
     const files = act.files;

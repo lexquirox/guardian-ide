@@ -88,11 +88,49 @@ function listCode(dir: string, max = MAX_FILES): { file: string; content: string
 }
 
 function readJson(path: string): Record<string, unknown> | undefined {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    text = readFileSync(path, 'utf8');
   } catch {
     return undefined;
   }
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    // tsconfig.json y angular.json suelen traer comentarios y comas finales (JSONC).
+    try {
+      return JSON.parse(stripJsonComments(text)) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+/** Quita comentarios // y /* *\/ y comas finales de un JSONC, respetando el contenido de las cadenas. */
+export function stripJsonComments(text: string): string {
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (inStr) {
+      out += c;
+      if (c === '\\') out += text[++i] ?? '';
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') {
+      inStr = true;
+      out += c;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
+      i++;
+    } else out += c;
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
 }
 
 function depsOf(pkg: Record<string, unknown> | undefined): string[] {
@@ -665,6 +703,7 @@ export function checkAppImpact(root: string, changes: ImpactChange[], opts: Impa
   // 11) Higiene: código sin conectar, IDs numéricos en una base UUID, migraciones que nadie corre,
   //     instrucciones peligrosas en documentos y pruebas de carga contra producción.
   violations.push(...checkHygiene(root, changes, code));
+  violations.push(...checkEffective(root, changes, code, opts.task ?? ''));
 
   return { violations, notes, clients: clients.map((c) => c.dir) };
 }
@@ -720,6 +759,117 @@ export function checkRenames(root: string, changes: ImpactChange[], task = ''): 
     });
     if (twin) {
       out.push({ code: 'impacto:copia-sin-borrar', file, message: `${base} es una copia de ${twin} y la propuesta no borra el original. Renombrar es crear el nuevo y borrar el viejo (action "delete") en la misma propuesta; si no, ${mig ? 'la migración se aplicaría dos veces' : 'quedan dos versiones del mismo archivo'}.` });
+    }
+  }
+  return out;
+}
+
+/**
+ * Que un «hecho» proteja de verdad y no rompa nada. Lecciones de una revisión real de una app Angular:
+ * alias de tsconfig reescritos a rutas relativas sin motivo, un nonce de CSP que ningún servidor
+ * reemplaza, archivos _headers que el hosting no lee, scripts nuevos que no se cargan, una CSP que
+ * bloquea los scripts externos de la app, la migración a medias de una clave de sesión y documentos
+ * en lugar del arreglo pedido.
+ */
+export function checkEffective(root: string, changes: ImpactChange[], code: { file: string; content: string }[], task: string): Violation[] {
+  const out: Violation[] = [];
+  const read = (f: string) => {
+    try {
+      return readFileSync(resolve(root, f), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  const changed = new Set(changes.map((c) => normalizePath(c.file)));
+  const live = changes.filter((c) => c.action !== 'delete' && c.content !== undefined).map((c) => ({ file: normalizePath(c.file), content: c.content!, action: c.action }));
+
+  // 1) Documentos en lugar del arreglo: un encargo de corrección que solo añade .md.
+  const real = live.filter((c) => !c.file.startsWith('.guardian/'));
+  if (/^\W*(adecuaci[oó]n|corrig|corrige|arregl|fix|resuelve)/i.test(task.trim()) && real.length && real.every((c) => /\.(md|txt)$/i.test(c.file))) {
+    out.push({ code: 'impacto:solo-documento', file: real[0]!.file, message: 'Se pidió corregir y la propuesta solo agrega documentos. Un documento no arregla el hallazgo: cambia el código, o explica con evidencia por qué ya está resuelto (alreadyDone).' });
+  }
+
+  // 2) Alias de tsconfig reescritos a rutas relativas (mismo módulo, otra forma de importarlo).
+  const aliasRe = /from\s+['"](@[\w-]+\/[^'"]+)['"]/g;
+  for (const c of live) {
+    if (c.action === 'create' || !/\.[cm]?tsx?$/.test(c.file)) continue;
+    const before = read(c.file);
+    if (!before) continue;
+    const lost = [...before.matchAll(aliasRe)].map((m) => m[1]!).filter((a) => !c.content.includes(`'${a}'`) && !c.content.includes(`"${a}"`));
+    const projectAlias = lost.filter((a) => !existsSync(resolve(root, 'node_modules', a.split('/').slice(0, 2).join('/'))));
+    if (projectAlias.length && /from\s+['"]\.\.?\//.test(c.content)) {
+      out.push({ code: 'impacto:cambio-de-alias', file: c.file, message: `Cambia imports del alias del proyecto (${projectAlias.slice(0, 2).join(', ')}) por rutas relativas. Los alias de tsconfig funcionan: deja los imports como estaban.` });
+    }
+  }
+
+  // 3) Nonce de CSP fijo: un marcador que ningún servidor reemplaza no protege (todos ven el mismo valor).
+  for (const c of live) {
+    if (!/\.html?$/.test(c.file)) continue;
+    const m = /nonce-?\s*=?\s*["']?(__[A-Z_]+__|\{\{\s*nonce\s*\}\}|NONCE_PLACEHOLDER)/i.exec(c.content) ?? /'nonce-(__[A-Z_]+__)'/.exec(c.content);
+    if (!m) continue;
+    const token = m[1]!;
+    const replaced = code.some((f) => f.file !== c.file && f.content.includes(token) && /replace|nonce/i.test(f.content) && !/\.html?$/.test(f.file));
+    if (!replaced) out.push({ code: 'impacto:csp-sin-servidor', file: c.file, message: `El nonce «${token}» no lo reemplaza ningún servidor: queda fijo y público, así que no protege contra XSS. Usa hashes de los scripts en línea, o genera el nonce en el servidor que entrega el HTML.` });
+  }
+
+  // 4) Archivos de configuración que el hosting no lee (_headers / _redirects son de Netlify o Cloudflare Pages).
+  for (const c of live) {
+    if (!/(^|\/)_(headers|redirects)$/.test(c.file)) continue;
+    const pages = existsSync(resolve(root, 'netlify.toml')) || ['wrangler.toml', 'wrangler.json', 'wrangler.jsonc'].some((w) => existsSync(resolve(root, w)) && /pages_build_output_dir/.test(read(w) ?? ''));
+    if (!pages) out.push({ code: 'impacto:archivo-sin-efecto', file: c.file, message: `${c.file} solo lo leen Netlify y Cloudflare Pages, y el proyecto no se despliega ahí. No tendría efecto: pon las cabeceras en el servidor real (nginx, Express, el borde).` });
+  }
+
+  // 5) Scripts nuevos que no se cargan en ningún lado.
+  const index = ['src/index.html', 'index.html', 'public/index.html'].map(read).filter(Boolean).join('\n');
+  const angular = read('angular.json') ?? '';
+  for (const c of live) {
+    if (c.action !== 'create' || !/\.js$/.test(c.file) || !/(^|\/)(assets|public|static)\//.test(c.file) || isThirdPartyFile(c.file)) continue;
+    const name = c.file.split('/').pop()!;
+    const used = index.includes(name) || angular.includes(name) || code.some((f) => f.file !== c.file && f.content.includes(name)) || live.some((x) => x.file !== c.file && x.content.includes(name));
+    if (!used) out.push({ code: 'impacto:sin-conectar', file: c.file, message: `${name} no lo carga ningún archivo (index.html, angular.json ni el código): no protege nada. Cárgalo donde corresponde o no lo crees.` });
+  }
+
+  // 6) CSP que bloquea los scripts externos que la app ya usa.
+  for (const c of live) {
+    if (!/\.html?$|(^|\/)_headers$|nginx|server\.[cm]?[jt]s$/.test(c.file)) continue;
+    const csp = /script-src\s+([^;"'`]*(?:'[^']*'[^;"'`]*)*)/i.exec(c.content)?.[1];
+    if (!csp) continue;
+    const page = /\.html?$/.test(c.file) ? c.content : index;
+    const hosts = [...new Set([...page.matchAll(/<script[^>]+src=["']https?:\/\/([^/"']+)/gi)].map((m) => m[1]!.toLowerCase()))];
+    const missing = hosts.filter((h) => !csp.toLowerCase().includes(h) && !csp.split(/\s+/).some((t) => t.startsWith('https://*.') && h.endsWith(t.slice(10))) && !/(^|\s)(\*|https:)(\s|$)/.test(csp));
+    if (missing.length) out.push({ code: 'impacto:csp-rompe', file: c.file, message: `La CSP (script-src) no permite ${missing.slice(0, 4).join(', ')}, que index.html ya carga: esos scripts dejarían de funcionar. Agrégalos a script-src o no apliques la CSP.` });
+  }
+
+  // 8) Sesión, autenticación o arranque de la app sin una prueba que confirme que sigue funcionando.
+  const hasTest = live.some((c) => isTestFile(c.file));
+  if (!hasTest) {
+    for (const c of live) {
+      if (!/\.[cm]?[jt]sx?$/.test(c.file) || isTestFile(c.file)) continue;
+      const before = read(c.file) ?? '';
+      const added = (re: RegExp) => re.test(c.content) && !re.test(before);
+      const boot = added(/APP_INITIALIZER|provideAppInitializer|ENVIRONMENT_INITIALIZER/);
+      const sessionFile = /(auth|session|token|login|interceptor|guard)/i.test(c.file);
+      // Solo si cambian las líneas que guardan o leen la sesión (no cualquier edición de un archivo de auth).
+      const bl = new Set(before.split('\n').map((l) => l.trim()));
+      const al = new Set(c.content.split('\n').map((l) => l.trim()));
+      const diff = [...[...al].filter((l) => !bl.has(l)), ...[...bl].filter((l) => !al.has(l))];
+      const sessionTouch = sessionFile && diff.some((l) => /(localStorage|sessionStorage|document\.cookie|withCredentials|refreshToken|\/auth\/refresh)/.test(l));
+      if (boot || sessionTouch) {
+        out.push({ code: 'impacto:sesion-sin-prueba', file: c.file, message: `${boot ? 'Agrega código que corre al arrancar la app' : 'Cambia la sesión o la autenticación'} sin ninguna prueba en la propuesta. Agrega o actualiza la prueba que confirme que iniciar sesión, recargar y cerrar sesión siguen funcionando.` });
+        break;
+      }
+    }
+  }
+
+  // 7) Migración a medias de una clave de sesión: se deja de escribir/se borra, pero otros archivos la siguen leyendo.
+  const keyOps = /(localStorage|sessionStorage)\s*\.\s*(setItem|removeItem)\s*\(\s*['"]([\w.-]+)['"]/g;
+  for (const c of live) {
+    const before = read(c.file) ?? '';
+    const removedWrite = [...before.matchAll(keyOps)].filter((m) => m[2] === 'setItem').map((m) => m[3]!).filter((k) => !c.content.includes(`setItem('${k}'`) && !c.content.includes(`setItem("${k}"`));
+    const newRemove = [...c.content.matchAll(keyOps)].filter((m) => m[2] === 'removeItem').map((m) => m[3]!).filter((k) => !before.includes(`removeItem('${k}'`) && !before.includes(`removeItem("${k}"`));
+    for (const k of new Set([...removedWrite, ...newRemove])) {
+      const readers = code.filter((f) => !changed.has(f.file) && new RegExp(`getItem\\(\\s*['"]${k.replace(/[.]/g, '\\.')}['"]`).test(f.content)).map((f) => f.file);
+      if (readers.length) out.push({ code: 'impacto:migracion-incompleta', file: c.file, message: `Deja de guardar (o borra) «${k}», pero ${readers.length} archivo(s) lo siguen leyendo (${readers.slice(0, 3).join(', ')}): la sesión se perdería. Migra todos los lectores en la misma propuesta o no cambies la clave.` });
     }
   }
   return out;
@@ -852,6 +1002,8 @@ export function projectIntegrity(root: string, opts: { clients?: ClientApp[] } =
   }
 
   for (const f of code) {
+    // Librerías y plantillas de terceros copiadas (vendors, temas): sus imports no son del proyecto.
+    if (isThirdPartyFile(f.file, f.content) || /(^|\/)(tests?|grunt|gulp)[\w-]*\//i.test(f.file) && /(^|\/)(vendors?|templates?|themes?)\//.test(f.file)) continue;
     const missing = missingPackages(root, f.file, f.content, pkgCache);
     if (missing.length) findings.push({ code: 'integridad:paquete-no-instalado', label: 'Código que importa paquetes no instalados', file: f.file, message: `importa ${missing.join(', ')}` });
     if (!isTestFile(f.file) && /\.(controller|service|repository|adapter|provider|guard)\.[cm]?[jt]s$/.test(f.file)) {

@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { IPty } from 'node-pty';
 
 /**
@@ -17,7 +17,21 @@ let mod: PtyModule | null | undefined;
 function load(): PtyModule | null {
   if (mod !== undefined) return mod;
   try {
-    mod = createRequire(import.meta.url)('node-pty') as PtyModule;
+    const req = createRequire(import.meta.url);
+    mod = req('node-pty') as PtyModule;
+    // macOS: node-pty arranca cada shell con su «spawn-helper»; npm a veces lo instala sin permiso
+    // de ejecución y entonces falla con «posix_spawnp failed». Se le devuelve el permiso.
+    if (process.platform === 'darwin') {
+      const dir = dirname(req.resolve('node-pty/package.json')).replace('app.asar', 'app.asar.unpacked');
+      for (const sub of [`prebuilds/darwin-${process.arch}/spawn-helper`, 'build/Release/spawn-helper']) {
+        const f = join(dir, sub);
+        try {
+          if (existsSync(f) && !(statSync(f).mode & 0o111)) chmodSync(f, 0o755);
+        } catch {
+          /* sin permiso para cambiarlo (app firmada): ya viene ejecutable */
+        }
+      }
+    }
   } catch {
     mod = null;
   }
@@ -53,7 +67,19 @@ export function ptyCreate(id: string, cwd: string, cols: number, rows: number): 
   const { file, args } = shell();
   const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Guardian' } as Record<string, string>;
   delete env.ELECTRON_RUN_AS_NODE;
-  const p = pty.spawn(file, args, { name: 'xterm-256color', cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200), cwd, env });
+  const opts = { name: 'xterm-256color', cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200), cwd, env };
+  let p: IPty;
+  try {
+    p = pty.spawn(file, args, opts);
+  } catch (e) {
+    // Shell de $SHELL inexistente o sin permiso: se intenta con el del sistema.
+    if (process.platform === 'win32') throw e;
+    try {
+      p = pty.spawn('/bin/zsh', ['-l'], opts);
+    } catch {
+      throw new Error(`No se pudo abrir la terminal (${(e as Error).message}). Ejecuta en la carpeta de Guardian: chmod +x node_modules/node-pty/prebuilds/*/spawn-helper`);
+    }
+  }
   sessions.set(id, p);
   p.onData((data) => emit({ id, type: 'data', data }));
   p.onExit(({ exitCode }) => {

@@ -15,6 +15,7 @@ import { loadProject } from '../core/config.js';
 import { scanFile } from '../core/file-scan.js';
 import { listPending, pendingPath, submitExternalProposal, taskBrief, type PendingRecord } from '../core/pipeline.js';
 import type { GuardianProject, InputFile, Violation } from '../core/types.js';
+import { addChatAgentNotice, findingsBlock, getChat, listChats } from '../core/chat.js';
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const MAX_FILE = 400_000;
@@ -158,6 +159,40 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     run: (project) => ({ pending: listPending(project.root).map(pendingSummary) }),
+  },
+  {
+    name: 'guardian_conversation',
+    title: 'Conversación del proyecto',
+    description: 'La conversación actual del proyecto en Guardian (la misma que ve el humano en la app): últimos mensajes, tareas abiertas y hallazgos de la auditoría. Llámala al empezar para continuar donde se quedó.',
+    inputSchema: { type: 'object', properties: { limit: { type: 'number', description: 'Mensajes a devolver (máx. 40).' } } },
+    annotations: { readOnlyHint: true },
+    run: (project, args) => {
+      const last = listChats(project).find((c) => !c.title.startsWith('Equipo:')) ?? listChats(project)[0];
+      const audit = findingsBlock(project.root).trim() || undefined;
+      if (!last) return { conversation: null, audit, note: 'Aún no hay conversación en este proyecto: guardian_note crea una.' };
+      const s = getChat(project, last.id);
+      const n = Math.min(40, Math.max(1, Number(args.limit) || 15));
+      const openTasks = s.messages.filter((m) => m.task && !['aplicada', 'rechazada'].includes(m.task.status)).map((m) => ({ title: m.task!.title, status: m.task!.status }));
+      return {
+        conversation: { id: s.id, title: s.title, updatedAt: s.updatedAt },
+        messages: s.messages.slice(-n).map((m) => ({ role: m.role, by: m.agent?.name ?? (m.role === 'user' ? 'humano' : 'Guardian'), at: m.at, text: m.content.slice(0, 2000) })),
+        openTasks,
+        audit,
+      };
+    },
+  },
+  {
+    name: 'guardian_note',
+    title: 'Escribir en la conversación',
+    description: 'Deja un mensaje en la conversación del proyecto en Guardian (avance, decisión, bloqueo con su motivo). El humano lo ve en la app y Guardian lo tiene en cuenta en la siguiente respuesta.',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, conversationId: { type: 'string' } }, required: ['text'] },
+    run: (project, args, client) => {
+      const text = str(args.text, 'text');
+      const chatId = typeof args.conversationId === 'string' ? args.conversationId : listChats(project).find((c) => !c.title.startsWith('Equipo:'))?.id;
+      const name = /claude/i.test(client) ? 'Claude Code' : client || 'IA externa';
+      const s = addChatAgentNotice(project, { chatId, agent: { id: `externo-${client}`, name, avatar: { breed: 'beagle', coat: 2, accessory: 'chip' } }, text, title: 'Conversación del proyecto' });
+      return { conversationId: s.id, saved: true };
+    },
   },
   {
     name: 'guardian_policy',

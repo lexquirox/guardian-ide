@@ -1703,6 +1703,8 @@ export type GitActionDto =
   | { kind: 'publish-join'; prefix: string; remote: string; branch: string; remoteBranch: string }
   | { kind: 'ignore'; dirs: string[] }
   | { kind: 'checkout'; branch: string; remote?: boolean }
+  | { kind: 'new-branch'; name: string; from?: string }
+  | { kind: 'checkout-rev'; ref: string }
   | { kind: 'pull' }
   | { kind: 'fetch' }
   | { kind: 'remote'; url: string }
