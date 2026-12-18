@@ -116,9 +116,15 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
           }
           @if (c.checking) { <span class="status status--live"><span class="pulse" aria-hidden="true"></span> Revisando</span> }
           @if (c.autoApprove && c.status === 'active') { <span class="status status--auto" title="Aprueba y aplica sola lo que cumple todos los controles">Automática</span> }
-          <span class="status" [class]="'status status--' + c.status">{{ statusLabel(c.status) }}</span>
+          @if (!(c.queue?.position && turnLabel(c) === statusLabel(c.status))) {
+            <span class="status" [class]="'status status--' + c.status">{{ statusLabel(c.status) }}</span>
+          }
         </header>
 
+        <p class="where muted small">
+          Paso <strong>{{ Math.min(doneCount(c) + 1, c.steps.length) }}</strong> de {{ c.steps.length }} ·
+          {{ doneCount(c) }} hecho(s) · {{ c.steps.length - doneCount(c) }} por hacer · creada hace {{ ago(c.createdAt) }}
+        </p>
         <div class="progress" aria-hidden="true"><span [style.width.%]="(doneCount(c) / c.steps.length) * 100"></span></div>
 
         @if (c.status === 'active' || c.checking) {
@@ -149,7 +155,7 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
               <span class="step__dot" [title]="stepLabel(s.status)"><app-icon [name]="stepIcon(s.status)" [size]="13" /></span>
               <div class="step__body">
                 <strong>{{ s.title }}</strong>
-                <span class="muted small">{{ stepLabel(s.status) }}{{ s.note ? ' · ' + s.note : '' }}</span>
+                <span class="muted small">{{ stepLabel(s.status) }}@if (s.startedAt) { · <span class="num">{{ s.doneAt ? 'tardó ' + clock(span(s.startedAt, s.doneAt)) : (s.id === current(c)?.id ? 'lleva ' + clock(since(s.startedAt)) : '') }}</span> }{{ s.note ? ' · ' + s.note : '' }}</span>
                 @if (s.checks.length) {
                   <span class="checks">@for (k of s.checks; track $index) { <span class="check">{{ checkLabel(k) }}</span> }</span>
                 }
@@ -186,10 +192,10 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
                 @if (!intervals.includes(c.everyMinutes)) { <option [value]="c.everyMinutes" selected>{{ c.everyMinutes }} min</option> }
               </select>
             </label>
-            <label class="auto" [title]="'Si Guardian valida la propuesta sin bloqueos (nivel estándar, sin borrar archivos, endpoints con prueba), la aprueba y la aplica sola. Lo demás espera tu aprobación.'">
-              <input type="checkbox" [checked]="!!c.autoApprove" [disabled]="busy() === c.id" (change)="act(c, c.autoApprove ? 'auto-off' : 'auto-on')" />
-              <span>Aprobar y aplicar solo lo que cumple todo</span>
-            </label>
+            <button type="button" class="chip-toggle" role="switch" [attr.aria-checked]="!!c.autoApprove" [class.is-on]="!!c.autoApprove" [disabled]="busy() === c.id" (click)="act(c, c.autoApprove ? 'auto-off' : 'auto-on')" title="Si Guardian valida la propuesta sin bloqueos (nivel estándar, sin borrar archivos, endpoints con prueba), la aprueba y la aplica sola. Lo demás espera tu aprobación.">
+              <span class="chip-toggle__dot" aria-hidden="true">@if (c.autoApprove) { <app-icon name="check" [size]="12" /> }</span>
+              Aprobar y aplicar solo lo que cumple todo
+            </button>
             <span class="spacer"></span>
             @if (confirming() === c.id) {
               <span class="confirm" role="alert">
@@ -280,8 +286,13 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
     .mini--primary { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-primary-contrast); }
     .mini--danger { color: var(--color-danger); }
     .mini:disabled { opacity: 0.6; }
-    .auto { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-xs); cursor: pointer; }
-    .auto input { accent-color: var(--color-primary); }
+    .where { margin: 0; }
+    .num { font-variant-numeric: tabular-nums; }
+    .chip-toggle { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; max-width: 100%; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); text-align: left; cursor: pointer; }
+    .chip-toggle__dot { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: var(--radius-full); border: 1px solid var(--color-border); background: var(--color-surface-alt); color: var(--color-primary-contrast); }
+    .chip-toggle.is-on { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary); }
+    .chip-toggle.is-on .chip-toggle__dot { border-color: var(--color-primary); background: var(--color-primary); }
+    .chip-toggle:disabled { opacity: 0.6; }
     .status--auto { background: var(--color-primary-soft); color: var(--color-primary); }
     .every { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--font-xs); white-space: nowrap; }
     .every select { min-height: 32px; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); }
@@ -308,6 +319,15 @@ const INTERVALS = [1, 5, 15, 30, 60, 240, 1440];
     @media (max-width: 767px) {
       .how { grid-template-columns: 1fr; }
       .chain__head, .head__side, .queue, .waiting-turn, .live { flex-wrap: wrap; }
+      .chain__head { align-items: flex-start; }
+      .chain__head .chain__title { flex: 1 1 calc(100% - 56px); }
+      .chain__head .turn, .chain__head .status { margin-left: 52px; }
+      .chain__head .turn ~ .status, .chain__head .status ~ .status { margin-left: 0; }
+      .chain__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .chain__actions > .order, .chain__actions > .every, .chain__actions > .chip-toggle, .chain__actions > .confirm { grid-column: 1 / -1; }
+      .chain__actions > .mini { justify-content: center; }
+      .chain__actions > .spacer { display: none; }
+      .every select { flex: 1; }
       .chain, .queue { padding: var(--space-3); }
       .mini, .every { white-space: normal; text-align: left; }
       .every { flex-wrap: wrap; }
@@ -381,6 +401,10 @@ export class Automatizacion {
   protected since(iso?: string): number {
     return iso ? Math.max(0, Math.round((this.now() - Date.parse(iso)) / 1000)) : 0;
   }
+  protected span(from: string, to: string): number {
+    return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+  }
+
   protected clock(sec: number): string {
     const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
