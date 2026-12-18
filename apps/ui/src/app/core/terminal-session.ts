@@ -54,12 +54,52 @@ export class TerminalSession {
   readonly running = computed(() => this.blocks().filter((b) => b.status === 'running').length);
   readonly waiting = signal(false);
 
+  // ── Pestañas: «Local» son terminales reales (tu shell); «Guardian» revisa cada comando. ──
+  readonly ptyReady = signal(false);
+  readonly tabs = signal<{ id: string; kind: 'shell' | 'guardian'; title: string }[]>([{ id: 'guardian', kind: 'guardian', title: 'Guardian' }]);
+  readonly active = signal('guardian');
+  private readonly ptyHandlers = new Map<string, (ev: { type: 'data'; data: string } | { type: 'exit'; code: number }) => void>();
+
+  addShell(): void {
+    const n = this.tabs().filter((t) => t.kind === 'shell').length;
+    const id = `sh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    this.tabs.update((list) => [...list, { id, kind: 'shell', title: n ? `Local (${n + 1})` : 'Local' }]);
+    this.active.set(id);
+    this.open.set(true);
+  }
+
+  closeTab(id: string): void {
+    const t = this.tabs().find((x) => x.id === id);
+    if (!t || t.kind === 'guardian') return;
+    void this.client.pty.kill(id);
+    this.ptyHandlers.delete(id);
+    const rest = this.tabs().filter((x) => x.id !== id);
+    this.tabs.set(rest);
+    if (this.active() === id) this.active.set(rest.filter((x) => x.kind === 'shell').at(-1)?.id ?? 'guardian');
+  }
+
+  /** La vista de cada pestaña se suscribe a su salida. */
+  onPty(id: string, fn: (ev: { type: 'data'; data: string } | { type: 'exit'; code: number }) => void): () => void {
+    this.ptyHandlers.set(id, fn);
+    return () => this.ptyHandlers.delete(id);
+  }
+
   private seq = 0;
   private historyKey = 'guardian.term.history';
 
   constructor() {
     if (!this.available) return;
     this.client.terminal.onEvent((ev) => this.onEvent(ev));
+    void this.client.pty.available().then((ok) => {
+      this.ptyReady.set(ok);
+      if (ok) {
+        this.client.pty.onEvent((ev) => this.ptyHandlers.get(ev.id)?.(ev));
+        if (!this.tabs().some((t) => t.kind === 'shell')) {
+          this.addShell();
+          this.open.set(false);
+        }
+      }
+    });
     // Al cambiar de proyecto: el escritorio detiene los procesos; aquí se limpia.
     effect(() => {
       this.client.projectVersion();
@@ -68,6 +108,14 @@ export class TerminalSession {
         this.historyKey = `guardian.term.history.${path}`;
         this.history.set(readHistory(this.historyKey));
         this.blocks.set([]);
+        // Las terminales reales se cerraron con el proyecto anterior: se empieza con una «Local» nueva.
+        if (this.ptyReady()) {
+          this.ptyHandlers.clear();
+          this.tabs.set([{ id: 'guardian', kind: 'guardian', title: 'Guardian' }]);
+          const wasOpen = this.open();
+          this.addShell();
+          this.open.set(wasOpen);
+        }
         this.cwd.set('');
       });
     });

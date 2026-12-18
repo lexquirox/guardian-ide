@@ -159,6 +159,14 @@ interface DesktopBridge {
   termInput(id: string, text: string): Promise<boolean>;
   termKill(id: string): Promise<boolean>;
   onTermEvent(cb: (ev: TermEventDto) => void): () => void;
+  ptyAvailable(): Promise<boolean>;
+  ptyCreate(id: string, cols: number, rows: number): Promise<boolean>;
+  ptyWrite(id: string, data: string): void;
+  ptyResize(id: string, cols: number, rows: number): void;
+  ptyKill(id: string): Promise<boolean>;
+  ptyPasteImage(base64: string, mediaType: string): Promise<string>;
+  pathForFile(file: File): string;
+  onPtyEvent(cb: (ev: { id: string; type: 'data'; data: string } | { id: string; type: 'exit'; code: number }) => void): () => void;
   remoteStatus(): Promise<RemoteStatusDto>;
   remoteEnable(on: boolean): Promise<RemoteStatusDto>;
   remoteAllowDeploy(on: boolean): Promise<RemoteStatusDto>;
@@ -894,6 +902,21 @@ export class GuardianClient implements GuardianApi {
       input: (id: string, text: string) => g.termInput(id, text),
       kill: (id: string) => g.termKill(id),
       onEvent: (cb: (ev: TermEventDto) => void) => g.onTermEvent(cb),
+    };
+  }
+
+  /** Terminal completa (pty) con tu shell real; solo escritorio. */
+  get pty() {
+    const g = window.guardian;
+    return {
+      available: (): Promise<boolean> => (g?.ptyAvailable ? g.ptyAvailable() : Promise.resolve(false)),
+      create: (id: string, cols: number, rows: number) => g!.ptyCreate(id, cols, rows),
+      write: (id: string, data: string) => g!.ptyWrite(id, data),
+      resize: (id: string, cols: number, rows: number) => g!.ptyResize(id, cols, rows),
+      kill: (id: string) => g!.ptyKill(id),
+      pasteImage: (base64: string, mediaType: string) => g!.ptyPasteImage(base64, mediaType),
+      pathForFile: (f: File) => (g?.pathForFile ? g.pathForFile(f) : ''),
+      onEvent: (cb: Parameters<NonNullable<typeof g>['onPtyEvent']>[0]) => g!.onPtyEvent(cb),
     };
   }
 

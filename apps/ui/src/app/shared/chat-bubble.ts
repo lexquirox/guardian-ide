@@ -85,7 +85,8 @@ const ROUTE_LABEL: Record<string, string> = {
         @if (attention.count()) { <span class="fab__badge" aria-hidden="true">{{ attention.count() }}</span> }
       </button>
     } @else {
-      <section class="panel" [class.panel--wide]="wide()" [class.panel--page]="page()" role="dialog" aria-label="Chat con la IA" (dragover)="$event.preventDefault()" (drop)="onDrop($event)">
+      @if (docked() && !page()) { <div class="dock-grip" (pointerdown)="startResize($event)" title="Arrastra para cambiar el ancho" aria-hidden="true"></div> }
+      <section class="panel" [class.panel--wide]="wide() && !docked()" [class.panel--page]="page()" [class.panel--docked]="docked() && !page()" [style.width.px]="docked() && !page() ? dockWidth() : null" role="dialog" aria-label="Chat con la IA" (dragover)="$event.preventDefault()" (drop)="onDrop($event)">
         <header class="head">
           <button type="button" class="avatar-btn" (click)="headMascot.bark()" title="Guardian" aria-label="Guardian (ladra)"><app-mascot #headMascot [size]="34" [mood]="mood.mood()" [attention]="mood.needsYou()" /></button>
           <span class="head__title">
@@ -102,7 +103,8 @@ const ROUTE_LABEL: Record<string, string> = {
             @if (client.isDesktop) {
               <button type="button" class="icon-btn" (click)="detach()" title="Abrir el chat en su propia ventana" aria-label="Abrir el chat en su propia ventana"><app-icon name="detach" [size]="16" /></button>
             }
-            <button type="button" class="icon-btn" (click)="wide.set(!wide())" [title]="wide() ? 'Reducir' : 'Ampliar'" [attr.aria-label]="wide() ? 'Reducir' : 'Ampliar'"><app-icon name="expand" [size]="16" /></button>
+            <button type="button" class="icon-btn" [class.is-on]="docked()" (click)="setDocked(!docked())" [title]="docked() ? 'Volver a flotar' : 'Acoplar a la derecha (como un panel)'" [attr.aria-label]="docked() ? 'Volver a flotar' : 'Acoplar a la derecha'"><app-icon name="sidebar" [size]="16" /></button>
+            @if (!docked()) { <button type="button" class="icon-btn" (click)="wide.set(!wide())" [title]="wide() ? 'Reducir' : 'Ampliar'" [attr.aria-label]="wide() ? 'Reducir' : 'Ampliar'"><app-icon name="expand" [size]="16" /></button> }
             <button type="button" class="icon-btn" (click)="toggle()" title="Cerrar" aria-label="Cerrar chat"><app-icon name="x" [size]="16" /></button>
           }
         </header>
@@ -516,7 +518,7 @@ const ROUTE_LABEL: Record<string, string> = {
     .task-card__body { display: grid; gap: 2px; flex: 1; min-width: 0; }
     .task-card__body .muted { font-size: var(--font-xs); white-space: pre-wrap; }
     .task-card__acts { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-    .input textarea { flex: 1; min-height: 32px; max-height: 160px; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: none; }
+    .input textarea { flex: 1; min-height: 72px; max-height: 320px; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: none; }
     .input textarea:focus-visible { outline: none; }
     .send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 0; border-radius: var(--radius-full); background: var(--color-primary); color: var(--color-primary-contrast); cursor: pointer; }
     .send[disabled] { opacity: 0.4; cursor: default; }
@@ -532,6 +534,11 @@ const ROUTE_LABEL: Record<string, string> = {
     @media (prefers-reduced-motion: reduce) { .fab--alert { animation: none; } }
     /* Modo página (teléfono): el chat ocupa su contenedor, sin flotar. */
     :host(.is-page) { position: static; display: flex; flex: 1; min-height: 0; }
+    /* Acoplado a la derecha: panel de altura completa, el resto de la app le deja sitio. */
+    .panel.panel--docked { position: fixed; top: 0; right: 0; bottom: 0; height: auto; border-radius: 0; border-width: 0 0 0 1px; box-shadow: none; }
+    .dock-grip { position: fixed; top: 0; bottom: 0; width: 6px; z-index: 41; cursor: col-resize; right: calc(var(--chat-dock-w, 420px) - 3px); }
+    .dock-grip:hover { background: var(--color-primary-soft); }
+    .panel--docked .messages { padding: var(--space-3); }
     .panel.panel--page { position: static; flex: 1; width: 100%; height: auto; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
     .panel--page .composer { padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); }
     @media (prefers-reduced-motion: reduce) {
@@ -562,6 +569,24 @@ export class ChatBubble implements OnDestroy {
   protected readonly attention = inject(Attention);
   protected readonly mood = inject(MascotMoodService);
   protected readonly wide = signal(false);
+  /** Chat acoplado a la derecha (como el AI Chat de WebStorm); se recuerda. */
+  protected readonly docked = signal(readLocal('guardian.chat.docked') === '1');
+  protected readonly dockWidth = signal(Math.min(760, Math.max(340, Number(readLocal('guardian.chat.dockWidth')) || 440)));
+  protected setDocked(on: boolean): void {
+    this.docked.set(on);
+    writeLocal('guardian.chat.docked', on ? '1' : '0');
+  }
+  protected startResize(ev: PointerEvent): void {
+    ev.preventDefault();
+    const move = (e: PointerEvent) => this.dockWidth.set(Math.min(Math.max(340, window.innerWidth - e.clientX), Math.min(900, window.innerWidth - 480)));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      writeLocal('guardian.chat.dockWidth', String(this.dockWidth()));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
   protected readonly showHistory = signal(false);
   protected readonly session = signal<ChatSessionDto | undefined>(undefined);
   protected readonly chats = signal<ChatListItemDto[]>([]);
@@ -686,6 +711,13 @@ export class ChatBubble implements OnDestroy {
   };
 
   constructor() {
+    // Acoplado: la app le deja sitio a la derecha (no lo tapa ni queda tapada).
+    effect(() => {
+      const on = this.docked() && this.open() && !this.page() && window.innerWidth >= 960;
+      const root = document.documentElement;
+      root.classList.toggle('chat-docked', on);
+      root.style.setProperty('--chat-dock-w', `${this.dockWidth()}px`);
+    });
     document.addEventListener('keydown', this.keyHandler);
     // Llega algo para revisar: se actualiza la lista de propuestas del chat.
     effect(() => {
@@ -1253,5 +1285,20 @@ export class ChatBubble implements OnDestroy {
       this.busy.set(false);
       done();
     }
+  }
+}
+
+function readLocal(k: string): string | null {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function writeLocal(k: string, v: string): void {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* sin almacenamiento */
   }
 }

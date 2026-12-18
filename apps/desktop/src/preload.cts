@@ -1,5 +1,5 @@
 // Preload con sandbox: expone SOLO este puente a la UI. Sin Node, sin ipcRenderer directo.
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 contextBridge.exposeInMainWorld('guardian', {
   call: (method: string, ...args: unknown[]) => ipcRenderer.invoke('guardian:call', method, args),
@@ -68,6 +68,20 @@ contextBridge.exposeInMainWorld('guardian', {
     const handler = (_e: unknown, state: unknown) => cb(state);
     ipcRenderer.on('run:update', handler);
     return () => ipcRenderer.removeListener('run:update', handler);
+  },
+  /** Terminal completa (pty): pestañas con tu shell real. */
+  ptyAvailable: () => ipcRenderer.invoke('pty:available'),
+  ptyCreate: (id: string, cols: number, rows: number) => ipcRenderer.invoke('pty:create', id, cols, rows),
+  ptyWrite: (id: string, data: string) => ipcRenderer.send('pty:write', id, data),
+  ptyResize: (id: string, cols: number, rows: number) => ipcRenderer.send('pty:resize', id, cols, rows),
+  ptyKill: (id: string) => ipcRenderer.invoke('pty:kill', id),
+  ptyPasteImage: (base64: string, mediaType: string) => ipcRenderer.invoke('pty:pasteImage', base64, mediaType),
+  /** Ruta real de un archivo arrastrado (fotos a la terminal). */
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
+  onPtyEvent: (cb: (ev: unknown) => void) => {
+    const handler = (_: unknown, ev: unknown) => cb(ev);
+    ipcRenderer.on('pty:event', handler);
+    return () => ipcRenderer.removeListener('pty:event', handler);
   },
   /** Terminal: cada comando lo revisa Guardian y pide tu permiso con un diálogo nativo. */
   termRun: (command: string, cwd: string, admin: boolean) => ipcRenderer.invoke('term:run', command, cwd, admin),

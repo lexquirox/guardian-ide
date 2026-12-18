@@ -96,3 +96,6 @@ label { display: grid; gap: var(--space-1); font-size: var(--font-sm); }
 .content :where(img, video, svg, canvas, table) { max-width: 100%; }
 /* El componente de cada página (hijo directo) tampoco puede ensanchar la pantalla. */
 .content > * { min-width: 0; max-width: 100%; }
+
+/* Chat de Guardian acoplado a la derecha: el contenido le deja su ancho. */
+html.chat-docked .shell { margin-right: var(--chat-dock-w, 420px); }

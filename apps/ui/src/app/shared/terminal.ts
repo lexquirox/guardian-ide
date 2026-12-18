@@ -4,6 +4,7 @@ import { TerminalSession, type TermBlock } from '../core/terminal-session';
 import { WorkContext } from '../core/work-context';
 import { ansiToSegments, stripAnsi, type AnsiSegment } from './ansi';
 import { Icon } from './icon';
+import { PtyView } from './pty-view';
 
 /**
  * Terminal moderna de Guardian (bloques: cada comando con su estado, salida y acciones).
@@ -17,14 +18,24 @@ import { Icon } from './icon';
  */
 @Component({
   selector: 'app-terminal',
-  imports: [Icon],
+  imports: [Icon, PtyView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="term" aria-label="Terminal de Guardian">
       <header class="term__bar">
         <span class="term__title"><app-icon name="terminal" [size]="16" /> Terminal</span>
-        <span class="term__cwd" title="Carpeta actual">{{ projectName() }}{{ s.cwd() ? '/' + s.cwd() : '' }}</span>
-        <span class="term__guard"><app-icon name="shield" [size]="12" /> Guardian revisa cada comando y te pide permiso</span>
+        <nav class="tabs" role="tablist" aria-label="Pestañas de la terminal">
+          @for (t of s.tabs(); track t.id) {
+            <span class="tab" [class.tab--on]="s.active() === t.id">
+              <button type="button" role="tab" [attr.aria-selected]="s.active() === t.id" (click)="s.active.set(t.id)" [title]="t.kind === 'guardian' ? 'Guardian revisa cada comando y te pide permiso' : 'Tu shell real: comandos interactivos y sudo'">
+                @if (t.kind === 'guardian') { <app-icon name="shield" [size]="12" /> } {{ t.title }}
+              </button>
+              @if (t.kind === 'shell') { <button type="button" class="tab__x" (click)="s.closeTab(t.id)" [attr.aria-label]="'Cerrar ' + t.title">×</button> }
+            </span>
+          }
+          @if (s.ptyReady()) { <button type="button" class="tab__add" (click)="s.addShell()" title="Nueva terminal (⌘T)" aria-label="Nueva terminal">+</button> }
+        </nav>
+        @if (s.active() === 'guardian') { <span class="term__cwd" title="Carpeta actual">{{ projectName() }}{{ s.cwd() ? '/' + s.cwd() : '' }}</span> }
         <span class="spacer"></span>
         @if (s.running()) { <span class="pill pill--run"><span class="dot"></span>{{ s.running() }} en marcha</span> }
         <button type="button" class="icon-btn" (click)="s.clear()" title="Limpiar (Ctrl+L)" aria-label="Limpiar la terminal"><app-icon name="trash" [size]="15" /></button>
@@ -35,6 +46,13 @@ import { Icon } from './icon';
       @if (!s.available) {
         <p class="term__empty">La terminal está disponible en la app de escritorio de Guardian.</p>
       } @else {
+        @for (t of s.tabs(); track t.id) {
+          @if (t.kind === 'shell') {
+            <app-pty-view class="pty" [class.pty--hidden]="s.active() !== t.id" [id]="t.id" [visible]="s.open() && s.active() === t.id" />
+          }
+        }
+      }
+      @if (s.available && s.active() === 'guardian') {
         <div class="term__body" #scroller (click)="focusInput($event)">
           @if (!s.blocks().length) {
             <div class="term__hello">
@@ -137,6 +155,17 @@ import { Icon } from './icon';
     .pill--admin { background: var(--color-warning-soft); color: var(--color-warning); }
     .dot { width: 6px; height: 6px; border-radius: var(--radius-full); background: currentColor; }
 
+    .tabs { display: flex; align-items: stretch; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; }
+    .tab { display: inline-flex; align-items: center; border-bottom: 2px solid transparent; }
+    .tab--on { border-bottom-color: var(--color-primary); }
+    .tab button { font: inherit; font-size: var(--font-xs); border: 0; background: transparent; color: var(--color-text-muted); cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2); height: 100%; }
+    .tab--on button { color: var(--color-text); }
+    .tab__x { padding: 0 var(--space-1) !important; opacity: 0.6; }
+    .tab__x:hover { opacity: 1; color: var(--color-danger) !important; }
+    .tab__add { font: inherit; font-size: var(--font-md); border: 0; background: transparent; color: var(--color-text-muted); cursor: pointer; padding: 0 var(--space-2); }
+    .tab__add:hover { color: var(--color-text); }
+    .pty { flex: 1; min-height: 0; }
+    .pty--hidden { display: none; }
     .term__empty { padding: var(--space-4); color: var(--color-text-muted); font-size: var(--font-sm); }
     .term__body { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-2); padding: var(--space-3); overflow: auto; }
     .term__hello { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-1); font-size: var(--font-sm); }

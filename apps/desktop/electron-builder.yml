@@ -13,6 +13,9 @@ extraResources:
   - from: ../ui/dist/desktop
     to: ui
 asar: true
+# node-pty (terminal real) trae binarios nativos N-API precompilados (macOS y Windows): fuera del asar para poder cargarlos.
+asarUnpack:
+  - "**/node_modules/node-pty/**"
 # Nombre estable de los instaladores: la página de descargas los enlaza por plataforma.
 artifactName: Guardian-IDE-${version}-${os}-${arch}.${ext}
 # Actualizaciones: los instaladores y latest*.yml se publican en tu servidor.
@@ -20,7 +23,8 @@ artifactName: Guardian-IDE-${version}-${os}-${arch}.${ext}
 publish:
   provider: generic
   url: ${env.GUARDIAN_DOWNLOADS_URL}
-# PGlite y Nest corren en el utilityProcess; sin módulos nativos que recompilar.
+# PGlite y Nest corren en el utilityProcess. node-pty usa N-API con binarios precompilados:
+# no hace falta recompilar para Electron (en Linux, si falta, la terminal real se desactiva sola).
 npmRebuild: false
 
 mac:

@@ -30,6 +30,7 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
+import { onPtyEvent, ptyAvailable, ptyCreate, ptyKill, ptyKillAll, ptyResize, ptyWrite, savePastedImage } from './pty.js';
 import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, projectFinalReport, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, regionBaseUrl, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
@@ -247,6 +248,7 @@ function useProject(dir: string): void {
   stopScript();
   stopApiRunners();
   killTerminals();
+  ptyKillAll();
   const recent = [dir, ...(readSettings().recent ?? []).filter((p) => p !== dir)].slice(0, 8);
   writeSettings({ projectDir: dir, recent });
   startHost(dir);
@@ -879,6 +881,33 @@ ipcMain.handle('scripts:run', async (e, id: unknown) => {
 });
 
 // ── Terminal de Guardian ────────────────────────────────────────────────
+// ── Terminal completa (pestañas con tu shell real) ──
+onPtyEvent((ev) => {
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('pty:event', ev);
+});
+ipcMain.handle('pty:available', (e) => fromApp(e) && ptyAvailable());
+ipcMain.handle('pty:create', (e, id: unknown, cols: unknown, rows: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const dir = readSettings().projectDir;
+  if (!dir || !existsSync(dir)) throw new Error('Abre un proyecto para usar la terminal.');
+  ptyCreate(String(id), dir, Number(cols), Number(rows));
+  return true;
+});
+ipcMain.on('pty:write', (e, id: unknown, data: unknown) => {
+  if (fromApp(e) && typeof id === 'string' && typeof data === 'string') ptyWrite(id, data);
+});
+ipcMain.on('pty:resize', (e, id: unknown, cols: unknown, rows: unknown) => {
+  if (fromApp(e) && typeof id === 'string') ptyResize(id, Number(cols), Number(rows));
+});
+ipcMain.handle('pty:kill', (e, id: unknown) => {
+  if (fromApp(e) && typeof id === 'string') ptyKill(id);
+  return true;
+});
+ipcMain.handle('pty:pasteImage', (e, base64: unknown, mediaType: unknown) => {
+  if (!fromApp(e) || typeof base64 !== 'string' || typeof mediaType !== 'string') throw new Error('Imagen no válida.');
+  return savePastedImage(base64, mediaType);
+});
+
 onTermEvent((ev) => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('term:event', ev);
 });
@@ -1008,6 +1037,7 @@ app.on('before-quit', () => {
   stopScript();
   stopApiRunners();
   killTerminals();
+  ptyKillAll();
 });
 
 ipcMain.handle('project:recent', async (e) => {

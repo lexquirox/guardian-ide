@@ -97,7 +97,9 @@ const guardianTheme = EditorView.theme({
   '.cm-gutters': { backgroundColor: 'var(--color-surface-alt)', color: 'var(--color-text-muted)', border: 'none' },
   '.cm-activeLine': { backgroundColor: 'var(--color-surface-alt)' },
   '.cm-activeLineGutter': { backgroundColor: 'var(--color-primary-soft)', color: 'var(--color-text)' },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'var(--color-primary-soft)' },
+  // Selección legible: un tono del color principal mezclado con el fondo, sin lavar el texto (como WebStorm).
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'color-mix(in srgb, var(--color-primary) 32%, var(--color-surface))' },
+  '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--color-primary) 16%, transparent)' },
   '.cm-tooltip': { backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' },
   '.cm-panels': { backgroundColor: 'var(--color-surface-alt)', color: 'var(--color-text)', borderColor: 'var(--color-border)' },
   '.cm-panel.cm-search': { padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-xs)' },
