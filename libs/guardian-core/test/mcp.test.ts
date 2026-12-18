@@ -113,7 +113,7 @@ test('MCP por stdio: la CLI responde initialize y tools/list en líneas JSON', a
   await new Promise((r) => child.on('close', r));
   assert.equal(lines.length, 2);
   assert.equal(lines[0].result.serverInfo.name, 'guardian');
-  assert.equal(lines[1].result.tools.length, 6);
+  assert.equal(lines[1].result.tools.length, TOOLS.length);
 });
 
 test('MCP: la IA externa continúa la misma conversación que se ve en Guardian, y al revés', () => {
