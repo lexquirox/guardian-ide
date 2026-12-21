@@ -1694,6 +1694,30 @@ void app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
 
+  // Vista previa: tu servidor de desarrollo (localhost) suele enviar X-Frame-Options o
+  // frame-ancestors, que impiden mostrarlo dentro de Guardian. Solo para iframes de la UI de
+  // Guardian que cargan localhost se quitan esas dos cabeceras; nada más cambia.
+  session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
+    const local = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//.test(details.url);
+    const parent = details.frame?.parent?.url ?? details.referrer ?? '';
+    if (details.resourceType !== 'subFrame' || !local || !(parent.startsWith(`${APP_ORIGIN}/`) || details.referrer?.startsWith(`${APP_ORIGIN}/`))) {
+      cb({});
+      return;
+    }
+    const headers: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(details.responseHeaders ?? {})) {
+      const key = k.toLowerCase();
+      if (key === 'x-frame-options') continue;
+      if (key === 'content-security-policy') {
+        const kept = v.map((p) => p.split(';').filter((d) => !/^\s*frame-ancestors\b/i.test(d)).join(';')).filter((p) => p.trim());
+        if (kept.length) headers[k] = kept;
+        continue;
+      }
+      headers[k] = v;
+    }
+    cb({ responseHeaders: headers });
+  });
+
   // app://guardian/… sirve la UI compilada (con fallback a index.html para las rutas).
   protocol.handle('app', (req) => {
     const u = new URL(req.url);
