@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
-import type {
+import type { TeamAdaptDto, TeamAiReviewDto, TeamInviteDto, TeamStatusDto, TeamTaskInputDto,
   AgentDto,
   AgentReuseDto,
   AgentReviewDto,
@@ -87,6 +87,8 @@ import type {
   SecurityAuditRunDto,
   SecurityAuditStatusDto,
   DbConnectionDto,
+  DbTestDto,
+  DbTraceDto,
   DbQueryResultDto,
   DbRowsDto,
   DbTableInfoDto,
@@ -540,7 +542,7 @@ export class GuardianClient implements GuardianApi {
     return this.ipc ? this.desktop('auditRepair') : this.http('POST', '/guardian/audit/repair', {});
   }
   /** Idioma de la persona: la IA responde en ese idioma. */
-  setLanguage(lang: 'es' | 'en'): Promise<{ lang: 'es' | 'en' }> {
+  setLanguage(lang: string): Promise<{ lang: string }> {
     return this.ipc ? this.desktop('setLanguage', lang) : this.http('POST', '/guardian/language', { lang });
   }
   /** Compila todas las partes del proyecto (sin generar archivos) y devuelve el resultado. */
@@ -764,12 +766,16 @@ export class GuardianClient implements GuardianApi {
       list: () => d<DbConnectionDto[]>('list'),
       save: (c: Partial<DbConnectionDto>, secrets: { password?: string; sshSecret?: string }) => d<DbConnectionDto>('save', c, secrets),
       remove: (id: string) => d<DbConnectionDto[]>('remove', id),
-      test: (id: string) => d<{ ok: true; version: string; database: string; ms: number }>('test', id),
-      tables: (id: string) => d<DbTableInfoDto[]>('tables', id),
-      rows: (id: string, schema: string, table: string, o: { offset?: number; limit?: number; orderBy?: string; dir?: 'asc' | 'desc'; filter?: { column: string; value: string } }) => d<DbRowsDto>('rows', id, schema, table, o),
-      query: (id: string, sql: string) => d<DbQueryResultDto>('query', id, sql),
-      exec: (id: string, sql: string) => d<DbQueryResultDto>('exec', id, sql),
-      mutate: (id: string, schema: string, table: string, op: 'insert' | 'update' | 'delete', key?: Record<string, unknown>, values?: Record<string, unknown>) => d<{ rowCount: number }>('mutate', id, schema, table, op, key, values),
+      test: (id: string, db?: string) => d<DbTestDto>('test', id, db),
+      testDraft: (c: Partial<DbConnectionDto>, secrets: { password?: string; sshSecret?: string }) => d<DbTestDto>('testDraft', c, secrets),
+      databases: (id: string) => d<string[]>('databases', id),
+      tables: (id: string, db?: string) => d<DbTableInfoDto[]>('tables', id, db),
+      rows: (id: string, db: string | undefined, schema: string, table: string, o: { offset?: number; limit?: number; orderBy?: string; dir?: 'asc' | 'desc'; filter?: { column: string; value: string }; where?: string; order?: string }) => d<DbRowsDto>('rows', id, db, schema, table, o),
+      query: (id: string, db: string | undefined, sql: string) => d<DbQueryResultDto>('query', id, db, sql),
+      exec: (id: string, db: string | undefined, sql: string, preview?: number) => d<DbQueryResultDto>('exec', id, db, sql, preview),
+      dryRun: (id: string, db: string | undefined, sql: string) => d<{ rowCount: number; ms: number }>('dryRun', id, db, sql),
+      trace: (id: string, db: string | undefined, schema: string, table: string, key: Record<string, unknown>) => d<DbTraceDto>('trace', id, db, schema, table, key),
+      mutate: (id: string, db: string | undefined, schema: string, table: string, op: 'insert' | 'update' | 'delete', key?: Record<string, unknown>, values?: Record<string, unknown>) => d<{ rowCount: number }>('mutate', id, db, schema, table, op, key, values),
     };
   }
   /** Auditoría de seguridad con el skill de Cloudflare (solo escritorio). */
@@ -1056,6 +1062,38 @@ export class GuardianClient implements GuardianApi {
     };
   }
 
+  /** Equipo: tareas compartidas con otros Guardian del mismo repo (solo en escritorio). */
+  get team() {
+    if (!this.isDesktop) throw new Error('El equipo se usa desde la app de escritorio.');
+    const g = window.guardian as unknown as {
+      team(action: string, ...args: unknown[]): Promise<unknown>;
+      onTeamChanged(cb: (st: TeamStatusDto) => void): () => void;
+    };
+    const call = <T>(action: string, ...args: unknown[]) =>
+      (g.team(action, ...args) as Promise<T>).catch((e: unknown) => {
+        throw new Error(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, ''));
+      });
+    return {
+      status: () => call<TeamStatusDto>('status'),
+      setName: (name: string) => call<TeamStatusDto>('setName', name),
+      create: (name: string) => call<TeamStatusDto>('create', name),
+      invite: () => call<TeamInviteDto>('invite'),
+      join: (code: string) => call<TeamStatusDto>('join', code),
+      leave: () => call<TeamStatusDto>('leave'),
+      upsert: (t: TeamTaskInputDto) => call<TeamStatusDto>('upsert', t),
+      claim: (id: string, started = false) => call<TeamStatusDto>('claim', id, started),
+      release: (id: string) => call<TeamStatusDto>('release', id),
+      publish: (id: string, summary: string) => call<TeamStatusDto>('publish', id, summary),
+      review: (id: string, result: 'validated' | 'improvement' | 'rejected', notes: string[], patchRef?: string) => call<TeamStatusDto>('review', id, result, notes, patchRef ?? ''),
+      /** La IA de este Guardian revisa la publicación de otro: devuelve un borrador para confirmar. */
+      aiReview: (id: string) => call<TeamAiReviewDto>('aiReview', id),
+      applyImprovement: (id: string, reviewer: string) => call<TeamStatusDto>('applyImprovement', id, reviewer),
+      merge: (id: string) => call<TeamStatusDto>('merge', id),
+      adapt: (id: string) => call<TeamAdaptDto>('adapt', id),
+      onChanged: (cb: (st: TeamStatusDto) => void) => g.onTeamChanged(cb),
+    };
+  }
+
   /** Asistente de IA: solo en escritorio (en servidor se configura en .guardian/guardian.config.yaml). */
   get llm() {
     if (!this.isDesktop) throw new Error('El proveedor de IA del servidor se configura en .guardian/guardian.config.yaml.');
@@ -1067,6 +1105,11 @@ export class GuardianClient implements GuardianApi {
   async detachWindow(page: 'archivos' | 'ejecutar' | 'git' | 'conversacion'): Promise<void> {
     if (this.isDesktop) return window.guardian!.detachWindow(page);
     window.open(`/${page}?ventana=1`, `guardian-${page}`);
+  }
+
+  /** Diagrama de la base en otra ventana (otro monitor). */
+  async openDiagram(conn: string, db?: string): Promise<void> {
+    if (this.isDesktop) return (window.guardian as unknown as { openDiagram(c: string, d?: string): Promise<void> }).openDiagram(conn, db);
   }
 
   async openPreview(url: string, mode: 'web' | 'mobile' | 'both'): Promise<void> {

@@ -22,8 +22,10 @@ import { APP_ORIGIN, isAllowedMethod, isExternalEditor, isPlainJson, isSafeRelPa
 import { deleteSecret, getSecret, setSecret } from './secret-store.js';
 import { startCrashTrail, trail } from './crash-trail.js';
 import { closeDeploy, deployCancel, deployCreateServer, deployCurrent, deployLayoutNow, deployList, deployPlanFor, deployRefreshServer, deployRemove, deployRollback, deployRun, deployRuns, deploySave, deploySetupScript, deploySummary, deployTest, deployRehearse, deployConfig, initDeploy, lastPublished } from './deploy.js';
-import { closeAllDb, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, initDbAdmin } from './db-admin.js';
+import { closeAllDb, dbDatabases, dbDryRun, dbExec, dbList, dbMutate, dbQuery, dbRemove, dbRows, dbSave, dbTables, dbTest, dbTestDraft, dbTrace, initDbAdmin } from './db-admin.js';
 import { RemoteLink, type RemoteSettings } from './remote.js';
+import { TeamSync, type TeamStore } from './team-sync.js';
+import type { TeamReviewDraft } from '@guardian/core';
 import { audit as runAudit, createRunner, listScripts, onRunUpdate, runFix, snapshot as runSnapshot, startScript, stopScript, type Runner, type RunState } from './runner.js';
 import { checkForUpdate, type UpdateInfo } from './updates.js';
 import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from './preview-shot.js';
@@ -301,6 +303,60 @@ const remote = new RemoteLink({
   notify: (st) => {
     for (const w of BrowserWindow.getAllWindows()) w.webContents.send('remote:changed', st);
   },
+  onTeam: (msg) => team.onMessage(msg),
+  onReady: () => team.onReady(),
+});
+
+// ── Equipo: tareas compartidas con otros Guardian del mismo repo (solo metadatos por el relay) ──
+const teamFile = () => join(app.getPath('userData'), 'team.json');
+const team = new TeamSync({
+  root: () => readSettings().projectDir ?? '',
+  send: (m) => remote.sendTeam(m),
+  connected: () => remote.connected(),
+  ensureConnected: () => remote.ensureConnected(),
+  getKey: () => getSecret('team_private_key'),
+  setKey: (v) => setSecret('team_private_key', v),
+  readStore: () => {
+    try {
+      return existsSync(teamFile()) ? (JSON.parse(readFileSync(teamFile(), 'utf8')) as TeamStore) : {};
+    } catch {
+      return {};
+    }
+  },
+  writeStore: (s) => writeFileSync(teamFile(), JSON.stringify(s), { mode: 0o600 }),
+  notify: (st) => {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('team:changed', st);
+  },
+  reviewWithAi: (input) => callHost('teamReview', [input]) as Promise<TeamReviewDraft>,
+});
+const teamHandlers: Record<string, (...a: unknown[]) => unknown> = {
+  status: () => team.status(),
+  setName: (n) => team.setName(String(n ?? '')),
+  create: (n) => team.create(String(n ?? '')),
+  invite: () => team.invite(),
+  join: (c) => team.join(String(c ?? '')),
+  leave: () => team.leave(),
+  upsert: (t) => team.upsertTask((t ?? {}) as { title: string }),
+  claim: (id, started) => team.claim(String(id ?? ''), started === true),
+  release: (id) => team.release(String(id ?? '')),
+  publish: (id, summary) => team.publish(String(id ?? ''), String(summary ?? '')),
+  review: (id, result, notes, patchRef) => {
+    if (result !== 'validated' && result !== 'improvement' && result !== 'rejected') throw new Error('Resultado inválido.');
+    return team.review(String(id ?? ''), result, Array.isArray(notes) ? notes.map(String) : [], typeof patchRef === 'string' && patchRef ? patchRef : undefined);
+  },
+  aiReview: (id) => team.aiReview(String(id ?? '')),
+  applyImprovement: (id, reviewer) => team.applyImprovement(String(id ?? ''), String(reviewer ?? '')),
+  merge: (id) => team.merge(String(id ?? '')),
+  adapt: (id) => team.adapt(String(id ?? '')),
+};
+ipcMain.handle('team:call', async (e, action: unknown, args: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  const fn = typeof action === 'string' ? teamHandlers[action] : undefined;
+  trail('equipo', String(action));
+  if (!fn) throw new Error('Acción no permitida.');
+  const list = Array.isArray(args) ? args : [];
+  if (!isPlainJson(list, 100_000)) throw new Error('Datos inválidos.');
+  return fn(...list);
 });
 // ── Teléfono: cambiar de proyecto y desplegar ───────────────────────────
 // Proyecto: solo entre los recientes que abriste en la computadora (nunca una ruta nueva).
@@ -1310,12 +1366,16 @@ const dbHandlers: Record<string, (...a: unknown[]) => Promise<unknown> | unknown
   list: () => dbList(),
   save: (c, s) => dbSave(c as never, (s ?? {}) as never),
   remove: (id) => dbRemove(String(id)),
-  test: (id) => dbTest(String(id)),
-  tables: (id) => dbTables(String(id)),
-  rows: (id, schema, table, o) => dbRows(String(id), schema, table, (o ?? {}) as never),
-  query: (id, sql) => dbQuery(String(id), sql),
-  exec: (id, sql) => dbExec(String(id), sql),
-  mutate: (id, schema, table, op, key, values) => dbMutate(String(id), schema, table, op, key as never, values as never),
+  test: (id, db) => dbTest(String(id), db),
+  testDraft: (c, s) => dbTestDraft(c as never, (s ?? {}) as never),
+  databases: (id) => dbDatabases(String(id)),
+  tables: (id, db) => dbTables(String(id), db),
+  rows: (id, db, schema, table, o) => dbRows(String(id), db, schema, table, (o ?? {}) as never),
+  query: (id, db, sql) => dbQuery(String(id), db, sql),
+  exec: (id, db, sql, preview) => dbExec(String(id), db, sql, preview),
+  dryRun: (id, db, sql) => dbDryRun(String(id), db, sql),
+  trace: (id, db, schema, table, key) => dbTrace(String(id), db, schema, table, key as never),
+  mutate: (id, db, schema, table, op, key, values) => dbMutate(String(id), db, schema, table, op, key as never, values as never),
 };
 ipcMain.handle('db:call', async (e, action: unknown, args: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
@@ -1592,6 +1652,16 @@ function openDetachedWindow(page: keyof typeof DETACHED_TITLES): void {
 }
 
 /** Pantalla emergente con la vista previa web/móvil del proyecto en desarrollo. */
+/** Diagrama en una ventana propia (otro monitor). Solo viaja el id de la conexión: las credenciales siguen en el Llavero. */
+const ID_SAFE = /^[A-Za-z0-9._-]{1,80}$/;
+ipcMain.handle('diagram:open', async (e, conn: unknown, db: unknown) => {
+  if (!fromApp(e)) throw new Error('Origen no permitido.');
+  if (typeof conn !== 'string' || !ID_SAFE.test(conn) || (db !== undefined && (typeof db !== 'string' || !ID_SAFE.test(db)))) throw new Error('Datos inválidos.');
+  const win = new BrowserWindow({ width: 1600, height: 1000, title: `Diagrama — ${db ?? conn}`, webPreferences: secureWebPreferences });
+  const q = new URLSearchParams({ seccion: 'base', diagrama: conn, ...(db ? { db } : {}), ventana: '1' });
+  void win.loadURL(`${APP_ORIGIN}/datos?${q.toString()}`);
+});
+
 function openPreviewWindow(url: string, mode: 'web' | 'mobile' | 'both'): void {
   const win = new BrowserWindow({
     width: mode === 'mobile' ? 480 : 1440,

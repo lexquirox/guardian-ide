@@ -100,7 +100,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
           @else if (api.error()) { <p class="note">{{ err(api.error()) }}</p> } @else { <p class="muted">Generando la documentación…</p> }
         }
         @case ('base') {
-          @if (client.isDesktop) { <app-db-admin /> } @else { <p class="note">La base de datos se administra desde la app de escritorio (las credenciales viven en el Llavero de tu computadora).</p> }
+          @if (client.isDesktop) { <app-db-admin [popConn]="diagrama()" [popDb]="db()" /> } @else { <p class="note">La base de datos se administra desde la app de escritorio (las credenciales viven en el Llavero de tu computadora).</p> }
         }
       }
     </section>
@@ -144,6 +144,9 @@ export class Datos {
   private readonly router = inject(Router);
   /** /datos?seccion=api */
   readonly seccion = input<string>('');
+  /** Ventana independiente del diagrama: id de la conexión y base (nunca credenciales). */
+  readonly diagrama = input<string>('');
+  readonly db = input<string>('');
   protected readonly tabs = TABS;
   private readonly picked = signal<Tab | undefined>(undefined);
   protected readonly tab = computed<Tab>(() => this.picked() ?? (TABS.some((t) => t.id === this.seccion()) ? (this.seccion() as Tab) : 'modelo'));

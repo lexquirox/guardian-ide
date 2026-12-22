@@ -77,3 +77,5 @@ export * from './pentest.js';
 export * from './project-card.js';
 export * from './benchmark-admin.js';
 export * from './final-report.js';
+export * from './team.js';
+export * from './team-review.js';

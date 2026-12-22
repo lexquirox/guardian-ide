@@ -31,6 +31,9 @@ export interface RemoteDeps {
   setSecret(v: string): void;
   /** Avisa a las ventanas de un cambio de estado. */
   notify(status: RemoteStatusDto): void;
+  /** Mensajes del equipo (`team-*`) y aviso de conexión lista: los maneja TeamSync. */
+  onTeam?(msg: Record<string, unknown>): void;
+  onReady?(): void;
   /** Para pruebas: implementación de WebSocket. */
   WebSocketImpl?: typeof WebSocket;
 }
@@ -62,6 +65,7 @@ export class RemoteLink {
   private error: string | undefined;
   private phones: Phone[] = [];
   private retry = 0;
+  private opened = false;
   private retryTimer: NodeJS.Timeout | undefined;
   /** Latido: detecta la conexión «muerta» (cambio de red o de IP, Wi‑Fi que se cae, Mac que despierta). */
   private beat: NodeJS.Timeout | undefined;
@@ -146,6 +150,28 @@ export class RemoteLink {
     return this.status();
   }
 
+  /** Envía un mensaje del equipo por la misma conexión; false si no está conectada. */
+  sendTeam(msg: Record<string, unknown>): boolean {
+    if (this.state !== 'conectado' || !this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(JSON.stringify(msg));
+    return true;
+  }
+
+  connected(): boolean {
+    return this.state === 'conectado';
+  }
+
+  /** El equipo necesita la conexión: la enciende si estaba apagada y espera a que quede lista. */
+  async ensureConnected(timeoutMs = 12_000): Promise<void> {
+    if (this.connected()) return;
+    if (this.stopped) await this.setEnabled(true);
+    const end = Date.now() + timeoutMs;
+    while (!this.connected()) {
+      if (Date.now() > end) throw new Error(this.error ? `Sin conexión con el relay: ${this.error}` : 'Sin conexión con el relay.');
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
   private credentials(): { deviceId: string; secret: string } {
     const s = this.deps.readSettings();
     let deviceId = s.deviceId;
@@ -201,7 +227,9 @@ export class RemoteLink {
       return this.schedule((e as Error).message);
     }
     this.ws = ws;
+    this.opened = false;
     ws.addEventListener('open', () => {
+      this.opened = true;
       ws.send(JSON.stringify({ type: 'hello', deviceId: creds.deviceId, secret: creds.secret, name: deviceName() }));
       this.lastSeen = Date.now();
       clearInterval(this.beat);
@@ -222,8 +250,19 @@ export class RemoteLink {
       clearInterval(this.beat);
       this.ws = undefined;
       if (this.stopped) return;
-      const reason = ev.code === 4401 ? 'El relay rechazó las credenciales de este equipo.' : ev.code === 4409 ? 'Se conectó otra ventana de Guardian.' : 'Sin conexión con el relay.';
-      if (ev.code === 4401 || ev.code === 4403) {
+      const reason =
+        ev.code === 4401
+          ? 'El relay rechazó las credenciales de este equipo.'
+          : ev.code === 4409
+            ? 'Guardian se conectó desde otra ventana o instalación de esta computadora (¿tienes abiertas la versión instalada y la de desarrollo a la vez?). Cierra una y vuelve a activar el control desde el teléfono.'
+            : ev.code === 4429
+              ? 'El relay recibió demasiados intentos desde tu red. Espera un minuto: Guardian reintentará solo.'
+              : this.opened
+                ? 'Se perdió la conexión con el relay: reintentando.'
+                : 'No se pudo abrir la conexión con el relay (red, proxy o demasiados intentos seguidos). Reintentando…';
+      // Otra instancia tomó la conexión: no se pelea con ella (antes se expulsaban una a otra
+      // en bucle hasta agotar el límite del relay y nadie quedaba conectado).
+      if (ev.code === 4401 || ev.code === 4403 || ev.code === 4409) {
         this.stopped = true;
         return this.set('sin-conexion', reason);
       }
@@ -276,7 +315,9 @@ export class RemoteLink {
       case 'ready':
         this.retry = 0;
         this.phones = (msg.phones as Phone[]) ?? [];
-        return this.set('conectado');
+        this.set('conectado');
+        this.deps.onReady?.();
+        return;
       case 'pong':
         this.pongs = true;
         return;
@@ -292,6 +333,7 @@ export class RemoteLink {
       case 'call':
         return this.onCall(ws, msg);
       default:
+        if (typeof msg.type === 'string' && msg.type.startsWith('team-')) this.deps.onTeam?.(msg);
         return;
     }
   }

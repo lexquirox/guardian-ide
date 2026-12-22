@@ -43,6 +43,7 @@ export const routes: Routes = [
       { path: 'datos', title: 'Datos y API · Guardian', loadComponent: () => import('./pages/datos').then((m) => m.Datos) },
       { path: 'mi-app', title: 'Mi app · Guardian', loadComponent: () => import('./pages/mi-app').then((m) => m.MiApp) },
       { path: 'telefono', title: 'Teléfono · Guardian', loadComponent: () => import('./pages/control-telefono').then((m) => m.ControlTelefono) },
+      { path: 'equipo', title: 'Equipo · Guardian', loadComponent: () => import('./pages/equipo').then((m) => m.Equipo) },
       { path: 'ajustes', title: 'Ajustes · Guardian', loadComponent: () => import('./pages/ajustes').then((m) => m.Ajustes) },
     ],
   },

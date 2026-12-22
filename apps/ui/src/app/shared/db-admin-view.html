@@ -1,51 +1,461 @@
-<div class="db">
-  <aside class="conns" aria-label="Conexiones">
-    <h3>Conexiones</h3>
-    <ul>
+<div class="ide" [class.ide--pop]="!!popConn()">
+  <!-- ── Explorador (Database Explorer) ── -->
+  @if (!popConn()) {
+  <aside class="explorer" aria-label="Explorador de bases de datos">
+    <header class="explorer__bar">
+      <strong>Explorador</strong>
+      <span class="grow"></span>
+      <div class="menu-wrap">
+        <button type="button" class="icon-btn" (click)="addMenu.set(!addMenu())" title="Nueva conexión o consola" aria-haspopup="menu" [attr.aria-expanded]="addMenu()"><app-icon name="plus" [size]="16" /></button>
+        @if (addMenu()) {
+          <div class="menu" role="menu">
+            <p class="menu__title">Nueva conexión</p>
+            @for (e of engines; track e.id) {
+              <button type="button" role="menuitem" (click)="newConn(e.id)"><span class="eng" [class]="'eng eng--' + e.id">{{ e.label.slice(0, 2) }}</span> {{ e.label }}</button>
+            }
+            <button type="button" role="menuitem" (click)="newFromUrl()"><app-icon name="globe" [size]="14" /> Desde URL…</button>
+            @if (conns().length) {
+              <p class="menu__title">Consola SQL</p>
+              @for (c of conns(); track c.id) {
+                <button type="button" role="menuitem" (click)="openConsole(c, c.database || undefined)"><app-icon name="terminal" [size]="14" /> {{ c.name }}</button>
+              }
+            }
+          </div>
+        }
+      </div>
+    </header>
+    <input class="explorer__search" type="search" placeholder="Buscar tabla…" [ngModel]="search()" (ngModelChange)="search.set($event)" aria-label="Buscar tabla" />
+
+    <ul class="tree" role="tree">
       @for (c of conns(); track c.id) {
-        <li>
-          <button type="button" class="conn" [class.is-on]="c.id === sel()" (click)="pick(c.id)">
-            <app-icon [name]="c.kind === 'ssh' ? 'globe' : 'server'" [size]="16" />
-            <span class="conn__text"><strong>{{ c.name }}</strong><span class="muted">{{ c.kind === 'ssh' ? (c.ssh?.host + ' · SSH') : c.fromProject ? 'DATABASE_URL del proyecto' : c.host + ':' + c.port }}</span></span>
-            <span class="pill" [class.pill--rw]="c.allowWrite">{{ c.allowWrite ? 'cambios' : 'lectura' }}</span>
-          </button>
+        <li role="treeitem" [attr.aria-expanded]="isOpen(c.id)">
+          <div class="node node--conn">
+            <button type="button" class="node__main" (click)="toggleConn(c)">
+              <span class="caret" [class.is-open]="isOpen(c.id)">›</span>
+              <span class="eng" [class]="'eng eng--' + (c.engine ?? 'postgres')">{{ engineLabel(c).slice(0, 2) }}</span>
+              <span class="node__text"><strong>{{ c.name }}</strong><span class="muted">{{ where(c) }}</span></span>
+              @if (latency()[c.id] !== undefined) { <span class="lat" [class.lat--slow]="latency()[c.id] > 400" [title]="'Latencia de la última lectura'">{{ latency()[c.id] }} ms</span> }
+              @if (isRisky(c)) { <span class="pill pill--prod" title="Conexión remota con cambios habilitados: trátala como producción">PROD</span> }
+              <span class="pill" [class.pill--rw]="c.allowWrite">{{ c.allowWrite ? 'cambios' : 'solo lectura' }}</span>
+            </button>
+            <span class="node__acts">
+              <button type="button" class="icon-btn" title="Consola SQL" (click)="openConsole(c, c.database || dbs()[c.id]?.[0])"><app-icon name="terminal" [size]="13" /></button>
+              <button type="button" class="icon-btn" title="Probar conexión" (click)="testConn(c)"><app-icon name="play" [size]="13" /></button>
+              <button type="button" class="icon-btn" title="Actualizar" (click)="refreshConn(c)"><app-icon name="refresh" [size]="13" /></button>
+              <button type="button" class="icon-btn" title="Editar conexión" (click)="editConn(c)"><app-icon name="settings" [size]="13" /></button>
+              <button type="button" class="icon-btn icon-btn--bad" title="Quitar conexión" (click)="removeConn(c)"><app-icon name="trash" [size]="13" /></button>
+            </span>
+          </div>
+          @if (loadingNode() === c.id) { <p class="tree__loading">Conectando…</p> }
+          @if (isOpen(c.id)) {
+            <ul role="group">
+              @for (db of dbs()[c.id] ?? []; track db) {
+                <li role="treeitem" [attr.aria-expanded]="isOpen(c.id + '|' + db)">
+                  <div class="node">
+                    <button type="button" class="node__main" (click)="toggleDb(c, db)">
+                      <span class="caret" [class.is-open]="isOpen(c.id + '|' + db)">›</span>
+                      <app-icon name="server" [size]="14" />
+                      <span class="node__text"><span>{{ db }}</span></span>
+                      @if (tablesOf()[c.id + '|' + db]; as tl) { <span class="count">{{ tl.length }}</span> }
+                    </button>
+                    <span class="node__acts">
+                      <button type="button" class="icon-btn" title="Consola SQL en esta base" (click)="openConsole(c, db)"><app-icon name="terminal" [size]="13" /></button>
+                      <button type="button" class="icon-btn" title="Diagrama" (click)="openDiagram(c, db)"><app-icon name="layers" [size]="13" /></button>
+                    </span>
+                  </div>
+                  @if (loadingNode() === c.id + '|' + db) { <p class="tree__loading">Leyendo tablas…</p> }
+                  @if (isOpen(c.id + '|' + db) && tablesOf()[c.id + '|' + db]) {
+                    <button type="button" class="link small reload" (click)="loadTables(c.id, db)" title="Volver a leer tablas y columnas">↻ Recargar esquema</button>
+                  }
+                  @if (isOpen(c.id + '|' + db)) {
+                    <ul role="group">
+                      @for (t of tablesFor(c.id, db); track t.schema + t.name) {
+                        <li role="treeitem" [attr.aria-expanded]="isOpen(c.id + '|' + db + '|' + t.schema + '.' + t.name)">
+                          <div class="node node--table">
+                            <button type="button" class="caret-btn" (click)="toggleNode(c.id + '|' + db + '|' + t.schema + '.' + t.name)" aria-label="Columnas">
+                              <span class="caret" [class.is-open]="isOpen(c.id + '|' + db + '|' + t.schema + '.' + t.name)">›</span>
+                            </button>
+                            <button type="button" class="node__main" (click)="openTable(c, db, t)" [title]="'Muestrear filas de ' + t.name">
+                              <span class="tbl-icon" aria-hidden="true"></span>
+                              <span class="node__text"><span>{{ t.schema === 'public' || t.schema === db ? '' : t.schema + '.' }}{{ t.name }}</span></span>
+                              <span class="count">{{ t.rows }}</span>
+                            </button>
+                            <span class="node__acts">
+                              <button type="button" class="icon-btn" title="Ver en diagrama" (click)="showInDiagram(c, db, t)"><app-icon name="layers" [size]="12" /></button>
+                              <button type="button" class="icon-btn" title="Copiar SELECT" (click)="copy(selectSql(c, db, t), 'SELECT')">S</button>
+                              @if (t.columns.some((x) => x.fk)) { <button type="button" class="icon-btn" title="Copiar SELECT con JOIN a sus FK" (click)="copy(joinSql(c, db, t), 'JOIN')">J</button> }
+                              <button type="button" class="icon-btn" title="Abrir consola con este SELECT" (click)="openConsole(c, db, selectSql(c, db, t))"><app-icon name="terminal" [size]="12" /></button>
+                            </span>
+                          </div>
+                          @if (isOpen(c.id + '|' + db + '|' + t.schema + '.' + t.name)) {
+                            <ul role="group" class="cols">
+                              @for (col of t.columns; track col.name) {
+                                <li class="col"><span class="col__k" [class.is-pk]="col.pk" [class.is-fk]="!!col.fk">{{ col.pk ? 'PK' : col.fk ? 'FK' : '' }}</span>{{ col.name }} <span class="muted">{{ col.type }}{{ col.nullable ? '' : ' · not null' }}</span></li>
+                              }
+                            </ul>
+                          }
+                        </li>
+                      } @empty {
+                        <li class="muted tree__empty">{{ search() ? 'Sin coincidencias.' : 'Sin tablas.' }}</li>
+                      }
+                    </ul>
+                  }
+                </li>
+              }
+            </ul>
+          }
         </li>
       } @empty {
-        <li class="muted">Sin conexiones. Agrega la de tu computadora o la de un servidor.</li>
+        <li class="tree__first">
+          <p>Conecta una base de datos</p>
+          <div class="first-btns">
+            @for (e of engines; track e.id) {
+              <button type="button" class="btn" (click)="newConn(e.id)"><span class="eng" [class]="'eng eng--' + e.id">{{ e.label.slice(0, 2) }}</span> {{ e.label }}</button>
+            }
+          </div>
+          <button type="button" class="link" (click)="newFromUrl()">o pega una URL de conexión</button>
+        </li>
       }
     </ul>
-    <div class="conns__add">
-      <button type="button" class="btn" (click)="newConn('local')"><app-icon name="plus" [size]="14" /> Local</button>
-      <button type="button" class="btn" (click)="newConn('ssh')"><app-icon name="plus" [size]="14" /> Externa (SSH)</button>
-    </div>
-    @if (conn(); as c) {
-      <div class="conns__act">
-        <button type="button" class="link" (click)="test()">Probar</button>
-        <button type="button" class="link" (click)="editConn()">Editar</button>
-        <button type="button" class="link link--bad" (click)="removeConn()">Quitar</button>
+    <p class="muted small explorer__foot">Contraseñas y llaves cifradas en el Llavero del sistema, nunca en archivos del proyecto.</p>
+  </aside>
+  }
+
+  <!-- ── Área de trabajo: pestañas de tablas y consolas ── -->
+  <section class="work">
+    @if (error()) { <p class="note note--bad" role="alert">{{ error() }} <button type="button" class="link" (click)="error.set('')">Cerrar</button></p> }
+    @if (note()) { <p class="note" role="status">{{ note() }}</p> }
+
+    @if (tabs().length) {
+      <div class="tabs" role="tablist">
+        @for (t of tabs(); track t.id) {
+          <div class="tab" role="tab" [class.is-on]="t.id === active()" [attr.aria-selected]="t.id === active()" tabindex="0" (click)="selectTab(t.id)" (keydown.enter)="selectTab(t.id)">
+            <app-icon [name]="t.kind === 'console' ? 'terminal' : t.kind === 'diagram' ? 'layers' : 'files'" [size]="13" />
+            <span class="tab__title">{{ t.title }}</span>
+            <span class="tab__where muted">{{ connOf(t)?.name }}</span>
+            <button type="button" class="tab__x" (click)="closeTab(t.id, $event)" aria-label="Cerrar pestaña">×</button>
+          </div>
+        }
+        @if (busy()) { <span class="spin" aria-label="Cargando"></span> }
+      </div>
+
+      @if (tab(); as t) {
+        @switch (t.kind) {
+          @case ('table') {
+            <div class="pane">
+              <div class="toolbar">
+                <button type="button" class="icon-btn" title="Recargar" (click)="reloadTable()"><app-icon name="refresh" [size]="14" /></button>
+                @if (connOf(t)?.allowWrite) { <button type="button" class="icon-btn" title="Nueva fila" (click)="newRow()"><app-icon name="plus" [size]="14" /></button> }
+                <span class="grow"></span>
+                @if (t.rows; as r) {
+                  <span class="pager">
+                    <button type="button" class="icon-btn" [disabled]="r.offset === 0" (click)="page(-1)" aria-label="Anterior">‹</button>
+                    <span class="mono">{{ r.total ? r.offset + 1 : 0 }}–{{ r.offset + r.rows.length }}</span> <span class="muted">de {{ r.total }}</span>
+                    <button type="button" class="icon-btn" [disabled]="r.offset + r.limit >= r.total" (click)="page(1)" aria-label="Siguiente">›</button>
+                  </span>
+                }
+              </div>
+              <form class="filters" (submit)="$event.preventDefault(); reloadTable(0)">
+                <label class="filter"><span class="filter__k">WHERE</span><input class="mono" [ngModel]="t.where" (ngModelChange)="setWhere($event)" name="w" placeholder="email like '%@gmail.com' and phone is not null" spellcheck="false" /></label>
+                <label class="filter"><span class="filter__k">ORDER BY</span><input class="mono" [ngModel]="t.order" (ngModelChange)="setOrder($event)" name="o" placeholder="created_at desc" spellcheck="false" /></label>
+                <button type="submit" class="btn">Aplicar</button>
+              </form>
+              @if (t.rows; as r) {
+                <div class="scroll">
+                  <table class="dgrid">
+                    <thead>
+                      <tr>
+                        <th class="rn">#</th>
+                        @for (c of r.columns; track c) {
+                          <th><button type="button" (click)="sortBy(c)" title="Ordenar">{{ c }}@if (r.pk.includes(c)) { <span class="pk">PK</span> }</button></th>
+                        }
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (row of r.rows; track $index) {
+                        <tr (dblclick)="editRow(row)" [class.is-click]="connOf(t)?.allowWrite">
+                          <td class="rn">{{ r.offset + $index + 1 }}</td>
+                          @for (c of r.columns; track c) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                <p class="muted small">{{ connOf(t)?.allowWrite ? 'Doble clic en una fila para editarla.' : 'Solo lectura. Para editar filas, habilita «Permitir cambios» en la conexión.' }}</p>
+              }
+              @if (edit(); as e) {
+                <form class="edit" (ngSubmit)="saveRow()">
+                  <h4>{{ e.mode === 'insert' ? 'Nueva fila' : 'Editar fila' }} · {{ t.table }}</h4>
+                  <div class="grid">
+                    @for (c of colsOf(t); track c.name) {
+                      @if (e.mode === 'update' || !c.default) {
+                        <label class="field"><span>{{ c.name }} <span class="muted">{{ c.type }}{{ c.nullable ? '' : ' · obligatorio' }}</span></span>
+                          <input [name]="c.name" [ngModel]="e.values[c.name]" (ngModelChange)="setVal(c.name, $event)" [readonly]="e.mode === 'update' && c.pk" />
+                        </label>
+                      }
+                    }
+                  </div>
+                  @if (e.mode === 'update') {
+                    @if (diff().length) {
+                      <div class="diff" aria-label="Cambios a aplicar">
+                        <p class="small"><strong>Se aplicará</strong> <span class="muted">(solo estos campos)</span></p>
+                        @for (d of diff(); track d.col) {
+                          <div class="diff__row mono"><span>{{ d.col }}</span><span class="diff__old">{{ d.before }}</span><span>→</span><span class="diff__new">{{ d.after }}</span></div>
+                        }
+                      </div>
+                    } @else { <p class="muted small">Sin cambios todavía.</p> }
+                  }
+                  <div class="row">
+                    <button type="submit" class="btn btn-primary" [disabled]="busy() || (e.mode === 'update' && !diff().length)">{{ e.mode === 'insert' ? 'Crear' : 'Aplicar ' + diff().length + ' cambio(s)' }}</button>
+                    @if (e.mode === 'update') { <button type="button" class="btn btn-danger" (click)="deleteRow()">Eliminar fila</button> }
+                    <button type="button" class="btn" (click)="edit.set(undefined)">Cerrar</button>
+                  </div>
+                </form>
+              }
+            </div>
+          }
+          @case ('console') {
+            <div class="pane console">
+              <div class="toolbar">
+                <button type="button" class="btn btn-primary btn-sm" [disabled]="!!running() || !target()" (click)="runSql(area)" [title]="'Ejecutar ' + (target()?.sel ? 'la selección' : 'la sentencia del cursor') + ' (⌘⏎)'">
+                  @if (running()) { <span class="spin spin--btn" aria-hidden="true"></span> Ejecutando… {{ elapsed() }} } @else { <app-icon name="play" [size]="13" /> Ejecutar <kbd>⌘⏎</kbd> }
+                </button>
+                <button type="button" class="btn btn-sm" [disabled]="!!running() || statementCount() < 2" (click)="runSql(area, 'all')" title="Ejecutar todas las sentencias en orden (⇧⌘⏎)">Ejecutar todo ({{ statementCount() }}) <kbd>⇧⌘⏎</kbd></button>
+                @if (running()?.label) { <span class="muted small">Sentencia {{ running()!.label }}</span> }
+                <label class="dbsel" title="Se añade a los SELECT que no tienen LIMIT">
+                  <span class="muted small">Límite</span>
+                  <select [ngModel]="autoLimit()" (ngModelChange)="setAutoLimit(+$event)" aria-label="LIMIT automático">
+                    @for (n of [50, 100, 500, 1000, 5000]; track n) { <option [value]="n">{{ n }}</option> }
+                  </select>
+                </label>
+                <span class="grow"></span>
+                <label class="dbsel">
+                  <span class="muted small">Base</span>
+                  <select [ngModel]="t.db ?? ''" (ngModelChange)="setConsoleDb($event)" aria-label="Base de datos de la consola">
+                    @if (!t.db) { <option value="">(por defecto)</option> }
+                    @for (db of dbs()[t.conn] ?? (t.db ? [t.db] : []); track db) { <option [value]="db">{{ db }}</option> }
+                  </select>
+                </label>
+              </div>
+              <textarea #area class="editor mono" rows="10" [ngModel]="t.sql" (ngModelChange)="setSql($event); track(area)" (keydown)="consoleKey($event, area)" (keyup)="track(area)" (click)="track(area)" (select)="track(area)" (focus)="track(area)" spellcheck="false" aria-label="Consulta SQL" placeholder="SELECT * FROM tabla LIMIT 100;"></textarea>
+              @if (target(); as tg) {
+                <p class="next small" [class.next--write]="isWrite(tg.sql)">
+                  <span class="next__k">{{ tg.sel ? 'Selección' : 'Sentencia del cursor' }}</span>
+                  @if (isWrite(tg.sql)) {
+                    <span class="next__mode">cambio · {{ connOf(t)?.allowWrite ? 'pedirá confirmación' : 'conexión de solo lectura' }}</span>
+                  } @else {
+                    <span class="next__mode">consulta · solo lectura</span>
+                  }
+                  <span class="mono next__sql">{{ tg.sql.length > 140 ? tg.sql.slice(0, 140) + '…' : tg.sql }}</span>
+                </p>
+              }
+
+              @if (t.results?.length) {
+                @if (t.results!.length > 1) {
+                  <div class="rtabs" role="tablist" aria-label="Resultados">
+                    @for (r of t.results!; track $index) {
+                      <button type="button" role="tab" [class.is-on]="t.shown === $index" [class.is-bad]="!!r.error" [attr.aria-selected]="t.shown === $index" (click)="showResult($index)">
+                        {{ r.error ? '✕' : r.write ? '✎' : '▦' }} {{ $index + 1 }}
+                      </button>
+                    }
+                  </div>
+                }
+                @if (t.results![t.shown ?? 0]; as cur) {
+                  @if (cur.error) {
+                    <div class="rerror" role="alert">
+                      <strong>Error</strong>
+                      <p>{{ cur.error }}</p>
+                      <code class="mono">{{ cur.sql.length > 300 ? cur.sql.slice(0, 300) + '…' : cur.sql }}</code>
+                    </div>
+                  } @else if (cur.result; as r) {
+                    @if (r.columns.length) {
+                      <p class="muted small rmeta">{{ r.rows.length }} fila(s) · {{ r.ms }} ms{{ r.truncated ? ' · se muestran las primeras 1000' : '' }}</p>
+                      <div class="scroll scroll--result">
+                        <table class="dgrid">
+                          <thead><tr><th class="rn">#</th>@for (c of r.columns; track $index) { <th>{{ c }}</th> }</tr></thead>
+                          <tbody>@for (row of r.rows; track $index) { <tr><td class="rn">{{ $index + 1 }}</td>@for (c of r.columns; track $index) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }</tr> }</tbody>
+                        </table>
+                      </div>
+                    } @else {
+                      <p class="rok">✓ {{ r.command || 'OK' }} · {{ r.rowCount }} fila(s) afectada(s) · {{ r.ms }} ms</p>
+                    }
+                  }
+                }
+              }
+
+              @if (t.log?.length) {
+                <details class="logbox" open>
+                  <summary><span>Registro</span><button type="button" class="link small" (click)="$event.preventDefault(); clearLog()">Limpiar</button></summary>
+                  <div class="log mono" aria-label="Registro de la consola">
+                    @for (l of t.log; track $index) { <div [class.is-bad]="l.bad"><span class="muted">[{{ l.at }}]</span> {{ l.text }}</div> }
+                  </div>
+                </details>
+              }
+            </div>
+          }
+          @case ('diagram') {
+            <div class="pane pane--diagram">
+              @if (erOf(t).length) {
+                <app-er-diagram
+                  [tables]="erOf(t)"
+                  [selected]="t.pick ?? ''"
+                  [storageKey]="t.conn + '|' + (t.db ?? '')"
+                  [canPopout]="!popConn()"
+                  [highlight]="search()"
+                  (select)="pickInDiagram($event)"
+                  (openTable)="openTableByName(t, $event)"
+                  (popout)="popOut(t)"
+                  (join)="edgeJoin(t, $event)"
+                />
+                <section class="dock" [style.height.px]="t.dockH ?? 280" aria-label="Panel inferior">
+                  <div class="dock__grip" (pointerdown)="dockResize($event)" title="Arrastra para cambiar la altura" aria-hidden="true"></div>
+                  <div class="dock__tabs" role="tablist">
+                    <button type="button" role="tab" [class.is-on]="(t.dock ?? 'datos') === 'datos'" (click)="setDock('datos')">Datos{{ t.pick ? ' · ' + t.pick : '' }}</button>
+                    <button type="button" role="tab" [class.is-on]="t.dock === 'trace'" (click)="setDock('trace')">Recorrido</button>
+                    <button type="button" role="tab" [class.is-on]="t.dock === 'mensajes'" (click)="setDock('mensajes')">Mensajes</button>
+                    <span class="grow"></span>
+                    <span class="muted small">Clic: elegir · doble clic: abrir tabla · clic en una línea: ver la relación</span>
+                  </div>
+                  <div class="dock__body">
+                    @switch (t.dock ?? 'datos') {
+                      @case ('datos') {
+                        @if (!t.pick) {
+                          <p class="muted small">Elige una tabla en el diagrama para ver sus filas reales (solo lectura, {{ Math.min(100, autoLimit()) }} como máximo).</p>
+                        } @else if (t.sample && t.sample.columns.length) {
+                          <div class="row small">
+                            <span class="muted">{{ t.sample.rows.length }} de {{ t.sample.total }} fila(s)</span>
+                            <button type="button" class="link" (click)="sample(t.pick)">↻ Recargar</button>
+                            <button type="button" class="link" (click)="openTableByName(t, t.pick)">Abrir en pestaña (WHERE / ORDER BY, editar)</button>
+                            <span class="muted">· clic en una fila para recorrerla</span>
+                          </div>
+                          <div class="scroll scroll--dock">
+                            <table class="dgrid">
+                              <thead><tr><th class="rn">#</th>@for (c of t.sample.columns; track c) { <th>{{ c }}</th> }</tr></thead>
+                              <tbody>
+                                @for (row of t.sample.rows; track $index) {
+                                  <tr class="is-click" (click)="traceFrom(t.pick!, row, t.sample.pk)" [title]="'Recorrer este registro'">
+                                    <td class="rn">{{ $index + 1 }}</td>
+                                    @for (c of t.sample.columns; track c) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }
+                                  </tr>
+                                }
+                              </tbody>
+                            </table>
+                          </div>
+                        } @else { <p class="muted small">Leyendo…</p> }
+                      }
+                      @case ('trace') {
+                        <form class="trace__form" (submit)="$event.preventDefault(); runTrace()">
+                          <select [ngModel]="t.traceTable ?? t.pick ?? ''" (ngModelChange)="patchTabPublic(t.id, { traceTable: $event })" name="tt" aria-label="Tabla">
+                            @for (x of erOf(t); track x.name) { <option [value]="x.name">{{ x.name }}</option> }
+                          </select>
+                          <input class="mono" name="tk" [ngModel]="t.traceKey" (ngModelChange)="setTraceKey($event)" [placeholder]="(pkOf(t, t.traceTable ?? t.pick ?? '').join(', ') || 'id') + ' = 42'" />
+                          <button type="submit" class="btn btn-primary btn-sm">Recorrer</button>
+                        </form>
+                        @if (t.trace; as tr) {
+                          <div class="trace">
+                            <div class="trace__col">
+                              <p class="trace__h">Apunta a <span class="muted">({{ tr.parents.length }})</span></p>
+                              @for (p of tr.parents; track p.via) {
+                                <button type="button" class="rec rec--parent" [disabled]="!p.row" (click)="traceFrom(p.table, p.row)">
+                                  <span class="rec__t">{{ p.table }} <span class="muted">vía {{ p.via }}</span></span>
+                                  <span class="rec__b mono">{{ brief(p.row) }}</span>
+                                </button>
+                              } @empty { <p class="muted small">Sin claves foráneas.</p> }
+                            </div>
+                            <div class="trace__col trace__col--root">
+                              <p class="trace__h">{{ tr.table }} <span class="muted">· {{ tr.ms }} ms</span></p>
+                              @if (tr.row; as row) {
+                                <dl class="rec rec--root">
+                                  @for (k of keysOf(row); track k) { <dt>{{ k }}</dt><dd class="mono" [class.is-null]="row[k] === null">{{ cell(row[k]) }}</dd> }
+                                </dl>
+                              } @else { <p class="note note--bad">No existe un registro con esa llave.</p> }
+                            </div>
+                            <div class="trace__col">
+                              <p class="trace__h">La referencian <span class="muted">({{ tr.children.length }} tabla(s))</span></p>
+                              @for (ch of tr.children; track ch.table + ch.via) {
+                                <div class="rec rec--child">
+                                  <span class="rec__t">{{ ch.table }} <span class="muted">vía {{ ch.via }} · {{ ch.total }}{{ ch.total > ch.rows.length ? ' (se muestran ' + ch.rows.length + ')' : '' }}</span></span>
+                                  @for (r of ch.rows; track $index) {
+                                    <button type="button" class="rec__row mono" (click)="traceFrom(ch.table, r, ch.pk)">{{ brief(r) }}</button>
+                                  }
+                                </div>
+                              } @empty { <p class="muted small">Nadie lo referencia.</p> }
+                            </div>
+                          </div>
+                        } @else {
+                          <p class="muted small">Escribe la llave de un registro (por ejemplo, el id 42 de newsletters) y Guardian sigue sus FK hacia arriba y hacia abajo en un paso. Haz clic en cualquier registro relacionado para seguir recorriendo.</p>
+                        }
+                      }
+                      @case ('mensajes') {
+                        <div class="log mono">
+                          @for (l of t.log ?? []; track $index) { <div [class.is-bad]="l.bad"><span class="muted">[{{ l.at }}]</span> {{ l.text }}</div> } @empty { <span class="muted">Sin mensajes.</span> }
+                        </div>
+                      }
+                    }
+                  </div>
+                </section>
+              } @else { <p class="muted">Abre la base en el explorador para leer sus tablas.</p> }
+            </div>
+          }
+        }
+      }
+    } @else {
+      <div class="empty">
+        <app-icon name="server" [size]="28" />
+        <p><strong>Abre una tabla</strong> desde el explorador, o una <strong>consola SQL</strong> para escribir consultas.</p>
+        <p class="muted small">Como en DataGrip: conexión → base → tablas. Doble clic en una fila para editarla (si la conexión permite cambios).</p>
       </div>
     }
-    <p class="muted small">Las contraseñas y llaves se guardan cifradas en el sistema (Llavero), nunca en archivos del proyecto.</p>
-  </aside>
+  </section>
+</div>
 
-  <section class="main">
-    @if (error()) { <p class="note note--bad" role="alert">{{ error() }}</p> }
-    @if (status()) { <p class="note" role="status">{{ status() }}</p> }
-
-    @if (draft(); as d) {
-      <form class="form" (ngSubmit)="saveConn()">
-        <h3>{{ d.id ? 'Editar conexión' : d.kind === 'ssh' ? 'Conexión externa por SSH' : 'Conexión local' }}</h3>
-        <label class="field"><span>Nombre</span><input name="name" [ngModel]="d.name" (ngModelChange)="patch({ name: $event })" required /></label>
-        @if (d.kind === 'local') {
-          <label class="check"><input type="checkbox" name="fp" [ngModel]="d.fromProject" (ngModelChange)="patch({ fromProject: $event })" /> Usar la DATABASE_URL del proyecto (.guardian/secrets.map → Llavero)</label>
+<!-- ── Fuentes de datos y drivers ── -->
+<dialog #dlg class="dlg" (close)="draft.set(undefined)" (cancel)="draft.set(undefined)">
+  @if (draft(); as d) {
+    <form class="dlg__body" (ngSubmit)="saveConn()">
+      <aside class="dlg__drivers" aria-label="Motor">
+        <p class="muted small">Motor</p>
+        @for (e of engines; track e.id) {
+          <button type="button" class="drv" [class.is-on]="(d.engine ?? 'postgres') === e.id" (click)="setEngine(e.id)"><span class="eng" [class]="'eng eng--' + e.id">{{ e.label.slice(0, 2) }}</span> {{ e.label }}</button>
         }
-        @if (d.kind === 'ssh') {
-          <fieldset>
-            <legend>Túnel SSH</legend>
-            <div class="grid">
-              <label class="field"><span>Servidor o alias de ~/.ssh/config</span><input name="sh" [ngModel]="d.ssh?.host" (ngModelChange)="patchSsh({ host: $event })" placeholder="web o 192.168.1.20" required /></label>
+      </aside>
+      <div class="dlg__main">
+        <h3>{{ d.id ? 'Editar conexión' : 'Nueva conexión' }} · {{ engineLabel(d) }}</h3>
+        <label class="field"><span>Nombre</span><input name="name" [ngModel]="d.name" (ngModelChange)="patch({ name: $event })" placeholder="infomat-dtb-server" /></label>
+
+        <div class="dtabs" role="tablist">
+          <button type="button" role="tab" [class.is-on]="dlgTab() === 'general'" (click)="dlgTab.set('general')">General</button>
+          <button type="button" role="tab" [class.is-on]="dlgTab() === 'ssh'" (click)="dlgTab.set('ssh')">SSH / TLS @if (d.kind === 'ssh') { <span class="dot" aria-label="activo"></span> }</button>
+        </div>
+
+        @if (dlgTab() === 'general') {
+          @if ((d.engine ?? 'postgres') === 'postgres' || d.fromProject) {
+            <label class="check"><input type="checkbox" name="fp" [ngModel]="d.fromProject" (ngModelChange)="patch({ fromProject: $event, kind: 'local' })" /> Usar la DATABASE_URL del proyecto (.guardian/secrets.map → Llavero)</label>
+          }
+          @if (!d.fromProject) {
+            <div class="grid grid--conn">
+              <label class="field"><span>Servidor</span><input name="h" [ngModel]="d.host" (ngModelChange)="patch({ host: $event.trim() })" placeholder="db.ejemplo.com" required /></label>
+              <label class="field field--s"><span>Puerto</span><input name="p" type="number" [ngModel]="d.port" (ngModelChange)="patch({ port: +$event })" /></label>
+              <label class="field"><span>Usuario</span><input name="u" [ngModel]="d.user" (ngModelChange)="patch({ user: $event.trim() })" autocomplete="off" required /></label>
+              <label class="field"><span>Contraseña{{ d.hasPassword ? ' · guardada en el Llavero' : '' }}</span><input name="pw" type="password" autocomplete="off" [ngModel]="d.password" (ngModelChange)="patch({ password: $event })" [placeholder]="d.hasPassword ? 'Déjalo vacío para conservarla' : ''" /></label>
+              <label class="field field--wide"><span>Base de datos <span class="muted">(opcional: sin ella verás todas)</span></span>
+                <input name="db" list="db-options" [ngModel]="d.database" (ngModelChange)="patch({ database: $event.trim() })" placeholder="Todas" />
+                <datalist id="db-options">@for (x of testResult()?.databases ?? []; track x) { <option [value]="x"></option> }</datalist>
+              </label>
+            </div>
+            <label class="field"><span>URL <span class="muted">(pega una URL de DataGrip/JDBC para rellenar los campos)</span></span>
+              <input class="mono" name="url" [ngModel]="urlText()" (ngModelChange)="applyUrl($event)" placeholder="jdbc:mariadb://db.ejemplo.com:3306" spellcheck="false" />
+            </label>
+          }
+          <label class="check"><input type="checkbox" name="rw" [ngModel]="d.allowWrite" (ngModelChange)="patch({ allowWrite: $event })" /> Permitir cambios (cada cambio pide tu confirmación y queda en la auditoría)</label>
+        } @else {
+          <label class="check"><input type="checkbox" name="tls" [ngModel]="d.ssl" (ngModelChange)="patch({ ssl: $event })" /> TLS (cifra y verifica el certificado del servidor)</label>
+          <label class="check"><input type="checkbox" name="usessh" [ngModel]="d.kind === 'ssh'" (ngModelChange)="setSshOn($event)" /> Conectar a través de un túnel SSH <span class="muted">(solo si la base no es accesible directamente desde tu red)</span></label>
+          @if (d.kind === 'ssh') {
+            <div class="grid grid--conn">
+              <label class="field"><span>Servidor SSH o alias de ~/.ssh/config</span><input name="sh" [ngModel]="d.ssh?.host" (ngModelChange)="patchSsh({ host: $event.trim() })" placeholder="servidor o db.ejemplo.com" required /></label>
               <label class="field field--s"><span>Puerto</span><input name="sp" type="number" [ngModel]="d.ssh?.port" (ngModelChange)="patchSsh({ port: +$event })" /></label>
-              <label class="field"><span>Usuario SSH</span><input name="su" [ngModel]="d.ssh?.user" (ngModelChange)="patchSsh({ user: $event })" placeholder="del alias si lo dejas vacío" /></label>
+              <label class="field"><span>Usuario SSH</span><input name="su" [ngModel]="d.ssh?.user" (ngModelChange)="patchSsh({ user: $event.trim() })" placeholder="del alias si lo dejas vacío" /></label>
               <label class="field"><span>Autenticación</span>
                 <select name="sa" [ngModel]="d.ssh?.auth" (ngModelChange)="patchSsh({ auth: $event })">
                   <option value="llave">Llave SSH</option>
@@ -60,127 +470,18 @@
                 <label class="field"><span>{{ d.ssh?.auth === 'contrasena' ? 'Contraseña SSH' : 'Frase de la llave (si tiene)' }}{{ d.hasSshSecret ? ' · guardada' : '' }}</span><input name="ss" type="password" autocomplete="off" [ngModel]="d.sshSecret" (ngModelChange)="patch({ sshSecret: $event })" [placeholder]="d.hasSshSecret ? 'Déjalo vacío para conservarla' : ''" /></label>
               }
             </div>
-            <p class="muted small">La primera conexión guarda la huella del servidor; si cambia, Guardian no se conecta.</p>
-          </fieldset>
+            <p class="muted small">Con SSH, «Servidor» de la pestaña General es la base vista desde el servidor SSH (normalmente 127.0.0.1). La primera conexión guarda la huella del servidor; si cambia, Guardian no se conecta.</p>
+          }
         }
-        @if (!(d.kind === 'local' && d.fromProject)) {
-          <fieldset>
-            <legend>Base de datos {{ d.kind === 'ssh' ? '(vista desde el servidor)' : '' }}</legend>
-            <div class="grid">
-              <label class="field"><span>Servidor</span><input name="h" [ngModel]="d.host" (ngModelChange)="patch({ host: $event })" required /></label>
-              <label class="field field--s"><span>Puerto</span><input name="p" type="number" [ngModel]="d.port" (ngModelChange)="patch({ port: +$event })" /></label>
-              <label class="field"><span>Base de datos</span><input name="db" [ngModel]="d.database" (ngModelChange)="patch({ database: $event })" required /></label>
-              <label class="field"><span>Usuario</span><input name="u" [ngModel]="d.user" (ngModelChange)="patch({ user: $event })" required /></label>
-              <label class="field"><span>Contraseña{{ d.hasPassword ? ' · guardada' : '' }}</span><input name="pw" type="password" autocomplete="off" [ngModel]="d.password" (ngModelChange)="patch({ password: $event })" [placeholder]="d.hasPassword ? 'Déjalo vacío para conservarla' : ''" /></label>
-              <label class="check"><input type="checkbox" name="ssl" [ngModel]="d.ssl" (ngModelChange)="patch({ ssl: $event })" /> TLS (verifica el certificado)</label>
-            </div>
-          </fieldset>
-        }
-        <label class="check"><input type="checkbox" name="rw" [ngModel]="d.allowWrite" (ngModelChange)="patch({ allowWrite: $event })" /> Permitir cambios (cada cambio pide tu confirmación y queda en la auditoría)</label>
-        <div class="row">
-          <button type="submit" class="btn btn-primary" [disabled]="busy()">Guardar</button>
-          <button type="button" class="btn" (click)="draft.set(undefined)">Cancelar</button>
-        </div>
-      </form>
-    } @else if (conn()) {
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" [class.is-on]="view() === 'tablas'" (click)="view.set('tablas')">Tablas <span class="muted">{{ tables().length }}</span></button>
-        <button type="button" role="tab" [class.is-on]="view() === 'sql'" (click)="view.set('sql')">SQL</button>
-        <button type="button" role="tab" [class.is-on]="view() === 'diagrama'" (click)="view.set('diagrama')">Diagrama</button>
-        @if (busy()) { <span class="spin" aria-label="Cargando"></span> }
-      </div>
 
-      @switch (view()) {
-        @case ('tablas') {
-          <div class="tables">
-            <ul class="tlist">
-              @for (t of tables(); track t.schema + t.name) {
-                <li><button type="button" [class.is-on]="table()?.name === t.name && table()?.schema === t.schema" (click)="openTable(t)">
-                  <span>{{ t.schema === 'public' ? '' : t.schema + '.' }}{{ t.name }}</span><span class="muted">{{ t.rows }} · {{ t.size }}</span>
-                </button></li>
-              } @empty { <li class="muted">La base no tiene tablas todavía.</li> }
-            </ul>
-            @if (table(); as t) {
-              <div class="grid-wrap">
-                <div class="gridbar">
-                  <select [ngModel]="filterCol()" (ngModelChange)="filterCol.set($event)" aria-label="Columna a filtrar">
-                    @for (c of colsOf(t); track c.name) { <option [value]="c.name">{{ c.name }}</option> }
-                  </select>
-                  <input type="search" placeholder="Filtrar…" [ngModel]="filterVal()" (ngModelChange)="filterVal.set($event)" (keyup.enter)="openTable(t)" aria-label="Filtro" />
-                  <button type="button" class="btn" (click)="openTable(t)">Filtrar</button>
-                  @if (conn()?.allowWrite) { <button type="button" class="btn" (click)="newRow()"><app-icon name="plus" [size]="14" /> Fila</button> }
-                  @if (rows(); as r) {
-                    <span class="muted pager">{{ r.total ? r.offset + 1 : 0 }}–{{ r.offset + r.rows.length }} de {{ r.total }}</span>
-                    <button type="button" class="btn" [disabled]="r.offset === 0" (click)="page(-1)" aria-label="Anterior">‹</button>
-                    <button type="button" class="btn" [disabled]="r.offset + r.limit >= r.total" (click)="page(1)" aria-label="Siguiente">›</button>
-                  }
-                </div>
-                @if (rows(); as r) {
-                  <div class="scroll">
-                    <table class="dgrid">
-                      <thead><tr>@for (c of r.columns; track c) {
-                        <th><button type="button" (click)="sort(c)">{{ c }}@if (r.pk.includes(c)) { <span class="pk">PK</span> }@if (order().col === c) { {{ order().dir === 'asc' ? '▲' : '▼' }} }</button></th>
-                      }</tr></thead>
-                      <tbody>
-                        @for (row of r.rows; track $index) {
-                          <tr (click)="conn()?.allowWrite && editRow(row)" [class.is-click]="conn()?.allowWrite">
-                            @for (c of r.columns; track c) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }
-                          </tr>
-                        }
-                      </tbody>
-                    </table>
-                  </div>
-                  @if (!conn()?.allowWrite) { <p class="muted small">Solo lectura. Para editar filas, habilita «Permitir cambios» en la conexión.</p> }
-                }
-                @if (edit(); as e) {
-                  <form class="edit" (ngSubmit)="saveRow()">
-                    <h4>{{ e.mode === 'insert' ? 'Nueva fila' : 'Editar fila' }}</h4>
-                    <div class="grid">
-                      @for (c of colsOf(t); track c.name) {
-                        @if (e.mode === 'update' || !c.default) {
-                          <label class="field"><span>{{ c.name }} <span class="muted">{{ c.type }}{{ c.nullable ? '' : ' · obligatorio' }}</span></span>
-                            <input [name]="c.name" [ngModel]="e.values[c.name]" (ngModelChange)="setVal(c.name, $event)" [readonly]="e.mode === 'update' && c.pk" />
-                          </label>
-                        }
-                      }
-                    </div>
-                    <div class="row">
-                      <button type="submit" class="btn btn-primary" [disabled]="busy()">{{ e.mode === 'insert' ? 'Crear' : 'Guardar' }}</button>
-                      @if (e.mode === 'update') { <button type="button" class="btn btn-danger" (click)="deleteRow()">Eliminar fila</button> }
-                      <button type="button" class="btn" (click)="edit.set(undefined)">Cerrar</button>
-                    </div>
-                  </form>
-                }
-              </div>
-            }
-          </div>
-        }
-        @case ('sql') {
-          <div class="sql">
-            <textarea rows="6" [ngModel]="sql()" (ngModelChange)="sql.set($event)" spellcheck="false" aria-label="SQL"></textarea>
-            <div class="row">
-              <button type="button" class="btn btn-primary" [disabled]="busy()" (click)="query(false)"><app-icon name="play" [size]="14" /> Consultar (solo lectura)</button>
-              @if (conn()?.allowWrite) { <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="query(true)">Ejecutar cambio…</button> }
-            </div>
-            @if (result(); as r) {
-              <p class="muted small">{{ r.command }} · {{ r.rowCount }} fila(s) · {{ r.ms }} ms{{ r.truncated ? ' · se muestran las primeras 1000' : '' }}</p>
-              @if (r.columns.length) {
-                <div class="scroll">
-                  <table class="dgrid">
-                    <thead><tr>@for (c of r.columns; track c) { <th>{{ c }}</th> }</tr></thead>
-                    <tbody>@for (row of r.rows; track $index) { <tr>@for (c of r.columns; track c) { <td [class.is-null]="row[c] === null">{{ cell(row[c]) }}</td> }</tr> }</tbody>
-                  </table>
-                </div>
-              }
-            }
-          </div>
-        }
-        @case ('diagrama') {
-          @if (er().length) { <app-er-diagram [tables]="er()" /> } @else { <p class="muted">Sin tablas.</p> }
-        }
-      }
-    } @else {
-      <p class="muted empty">Elige o agrega una conexión.</p>
-    }
-  </section>
-</div>
+        <footer class="dlg__foot">
+          <button type="button" class="link" [disabled]="testing()" (click)="testDraft()">{{ testing() ? 'Probando…' : 'Probar conexión' }}</button>
+          @if (testResult(); as r) { <span class="test" [class.test--bad]="!r.ok" role="status">{{ r.ok ? '✓ ' : '' }}{{ r.text }}</span> }
+          <span class="grow"></span>
+          <button type="button" class="btn" (click)="closeDialog()">Cancelar</button>
+          <button type="submit" class="btn btn-primary" [disabled]="busy()">Guardar</button>
+        </footer>
+      </div>
+    </form>
+  }
+</dialog>

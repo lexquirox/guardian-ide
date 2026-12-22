@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 contextBridge.exposeInMainWorld('guardian', {
   call: (method: string, ...args: unknown[]) => ipcRenderer.invoke('guardian:call', method, args),
   openPreview: (url: string, mode: 'web' | 'mobile' | 'both') => ipcRenderer.invoke('preview:open', url, mode),
+  openDiagram: (conn: string, db?: string) => ipcRenderer.invoke('diagram:open', conn, db),
   /** Abre una pantalla en su propia ventana (o la trae al frente si ya está abierta). */
   detachWindow: (page: string) => ipcRenderer.invoke('window:detach', page),
   setSecret: (name: string, value: string) => ipcRenderer.invoke('secrets:set', name, value),
@@ -106,6 +107,13 @@ contextBridge.exposeInMainWorld('guardian', {
     const handler = (_e: unknown, st: unknown) => cb(st);
     ipcRenderer.on('remote:changed', handler);
     return () => ipcRenderer.removeListener('remote:changed', handler);
+  },
+  /** Equipo: tareas compartidas con otros Guardian del mismo repo. */
+  team: (action: string, ...args: unknown[]) => ipcRenderer.invoke('team:call', action, args),
+  onTeamChanged: (cb: (st: unknown) => void) => {
+    const handler = (_e: unknown, st: unknown) => cb(st);
+    ipcRenderer.on('team:changed', handler);
+    return () => ipcRenderer.removeListener('team:changed', handler);
   },
   /** Base de datos: conexiones, tablas, filas y SQL (los cambios piden confirmación). */
   db: (action: string, ...args: unknown[]) => ipcRenderer.invoke('db:call', action, args),

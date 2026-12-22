@@ -1,6 +1,6 @@
 {
   "name": "@guardian/desktop",
-  "version": "0.2.46",
+  "version": "0.2.48",
   "private": true,
   "description": "Guardian IDE para escritorio (macOS, Windows, Linux)",
   "license": "SEE LICENSE IN LICENSE",
@@ -27,6 +27,7 @@
     "@guardian/db": "0.1.0",
     "@guardian/server": "0.1.0",
     "basic-ftp": "^6.2.6",
+    "mysql2": "^3.27.0",
     "node-pty": "^1.1.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",

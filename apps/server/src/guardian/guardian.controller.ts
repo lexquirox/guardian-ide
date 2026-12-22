@@ -676,7 +676,7 @@ export class GuardianController {
 
   @Post('language')
   setLanguage(@Body() body: { lang?: string }) {
-    return this.guardian.setLanguage(body?.lang === 'en' ? 'en' : 'es');
+    return this.guardian.setLanguage(typeof body?.lang === 'string' ? body.lang : 'es');
   }
 
   @Post('verify/compile')

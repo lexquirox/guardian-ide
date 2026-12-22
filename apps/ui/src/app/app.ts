@@ -311,10 +311,11 @@ export class App {
    */
   protected readonly groups = computed(() => {
     const audit = this.workMode.mode() === 'auditoria';
-    const common = { id: 'proyecto', title: 'Proyecto', hint: 'Historial, consumo, teléfono y ajustes', items: [
+    const common = { id: 'proyecto', title: 'Proyecto', hint: 'Historial, consumo, teléfono, equipo y ajustes', items: [
       { route: '/historial', label: 'Historial', icon: 'history' },
       { route: '/consumo', label: 'Consumo de IA', icon: 'chart' },
       { route: '/telefono', label: 'Teléfono', icon: 'phone' },
+      { route: '/equipo', label: 'Equipo', icon: 'user' },
       { route: '/ajustes', label: 'Ajustes', icon: 'settings' },
     ] };
     const list: { id: string; title: string; hint: string; items: { route: string; label: string; icon: string }[] }[] = audit

@@ -66,7 +66,7 @@ interface LangOption {
     .lang__name { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .lang__chev { flex: none; transition: transform var(--dur-fast) var(--ease-standard); }
     .lang__chev.is-open { transform: rotate(180deg); }
-    .lang__menu { position: fixed; z-index: 1000; min-width: 180px; margin: 0; padding: var(--space-1); list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: 0 8px 24px var(--color-shadow-soft); }
+    .lang__menu { position: fixed; z-index: 1000; min-width: 180px; max-height: min(420px, 80vh); overflow-y: auto; margin: 0; padding: var(--space-1); list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: 0 8px 24px var(--color-shadow-soft); }
     .lang__opt { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 36px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font: inherit; font-size: var(--font-sm); text-align: left; cursor: pointer; }
     .lang__opt span { flex: 1; }
     .lang__opt:hover, .lang__opt:focus-visible { background: var(--color-surface-alt); outline: none; }
@@ -83,6 +83,14 @@ export class LangSwitch {
   protected readonly langs: LangOption[] = [
     { id: 'es', name: 'Español', short: 'ES', flag: 'flags/do.svg' },
     { id: 'en', name: 'English', short: 'EN', flag: 'flags/us.svg' },
+    { id: 'zh', name: '中文', short: 'ZH', flag: 'flags/cn.svg' },
+    { id: 'ru', name: 'Русский', short: 'RU', flag: 'flags/ru.svg' },
+    { id: 'fr', name: 'Français', short: 'FR', flag: 'flags/fr.svg' },
+    { id: 'it', name: 'Italiano', short: 'IT', flag: 'flags/it.svg' },
+    { id: 'ja', name: '日本語', short: 'JA', flag: 'flags/jp.svg' },
+    { id: 'de', name: 'Deutsch', short: 'DE', flag: 'flags/de.svg' },
+    { id: 'ar', name: 'العربية', short: 'AR', flag: 'flags/sa.svg' },
+    { id: 'hi', name: 'हिन्दी', short: 'HI', flag: 'flags/in.svg' },
   ];
   protected readonly active = computed(() => this.langs.find((l) => l.id === this.i18n.lang()) ?? this.langs[0]!);
   protected readonly open = signal(false);

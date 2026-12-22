@@ -1147,7 +1147,9 @@ export type OpenApiDto = Record<string, unknown> & { openapi: string; info: { ti
 export interface DbConnectionDto {
   id: string;
   name: string;
-  /** local: en esta computadora; ssh: servidor externo a través de un túnel SSH. */
+  /** Motor: PostgreSQL (por defecto), MySQL o MariaDB. */
+  engine?: 'postgres' | 'mysql' | 'mariadb';
+  /** local: conexión directa (esta computadora o un servidor de tu red); ssh: a través de un túnel SSH. */
   kind: 'local' | 'ssh';
   /** Usa DATABASE_URL de .guardian/secrets.map (Llavero) en lugar de host/usuario. */
   fromProject?: boolean;
@@ -1163,12 +1165,32 @@ export interface DbConnectionDto {
   hasPassword?: boolean;
   hasSshSecret?: boolean;
 }
+export interface DbTestDto {
+  ok: true;
+  version: string;
+  database: string;
+  ms: number;
+  /** Bases que ve ese usuario (para elegir en el explorador). */
+  databases: string[];
+}
 export interface DbTableInfoDto {
   schema: string;
   name: string;
   rows: number;
   size: string;
-  columns: { name: string; type: string; nullable: boolean; default?: string; pk: boolean; fk?: { table: string; column: string } }[];
+  columns: { name: string; type: string; nullable: boolean; default?: string; pk: boolean; unique?: boolean; fk?: { table: string; column: string; onDelete?: string; onUpdate?: string } }[];
+}
+/** Recorrido de un registro real siguiendo sus claves foráneas (padres e hijos). */
+export interface DbTraceDto {
+  table: string;
+  schema: string;
+  key: Record<string, unknown>;
+  row: Record<string, unknown> | null;
+  /** Registros a los que apunta (sus FK). */
+  parents: { via: string; table: string; schema: string; column: string; row: Record<string, unknown> | null }[];
+  /** Registros que apuntan a él. */
+  children: { via: string; table: string; schema: string; column: string; rows: Record<string, unknown>[]; total: number; pk: string[] }[];
+  ms: number;
 }
 export interface DbRowsDto {
   columns: string[];
@@ -1316,7 +1338,7 @@ export interface GuardianApi {
   automationList(): Promise<AutomationListDto>;
   production(): Promise<ProductionReportDto>;
   verifyCompile(): Promise<CompileStatusDto>;
-  setLanguage(lang: 'es' | 'en'): Promise<{ lang: 'es' | 'en' }>;
+  setLanguage(lang: string): Promise<{ lang: string }>;
   auditStatus(): Promise<{ ok: boolean; entries: number; brokenAt?: number; reason?: string }>;
   auditRepair(): Promise<{ repaired: boolean; relinked: number[]; backup?: string }>;
   productionPolicy(): Promise<ProductionPolicyDto>;
@@ -2477,4 +2499,137 @@ export interface WorkStatusDto {
   at: string;
   /** Vino de otro encargo (otra sección), no de este mismo texto. */
   related: boolean;
+}
+
+// ── Equipo: colaboración entre desarrolladores (cada uno con su Guardian) ──
+// El código viaja solo por Git; el relay ordena y reenvía estos eventos firmados.
+
+export type TeamRole = 'owner' | 'member';
+export type TeamTaskStatus = 'open' | 'claimed' | 'in_progress' | 'published' | 'in_review' | 'validated' | 'conflicted' | 'rejected' | 'merged';
+export type TeamReviewResult = 'validated' | 'improvement' | 'rejected';
+export type TeamEventType = 'team.join' | 'task.upsert' | 'task.claim' | 'task.release' | 'task.publish' | 'review.result' | 'task.merge';
+
+export interface TeamMemberDto {
+  devId: string;
+  name: string;
+  /** Clave pública Ed25519 (SPKI, base64). La privada vive en la keychain. */
+  publicKey: string;
+  role: TeamRole;
+  joinedAt: string;
+}
+
+export interface TeamDto {
+  id: string;
+  name: string;
+  /** Huella del repo: remoto normalizado + commit raíz. */
+  repo: string;
+  members: TeamMemberDto[];
+  /** Última secuencia del relay aplicada en este Guardian. */
+  lastSeq: number;
+}
+
+export interface TeamInviteDto {
+  code: string;
+  teamId: string;
+  expiresAt: string;
+}
+
+export interface TeamTaskDto {
+  id: string;
+  title: string;
+  detail: string;
+  status: TeamTaskStatus;
+  createdBy: string;
+  assignee: string | null;
+  /** Archivos o carpetas que la tarea va a tocar (rutas del repo). */
+  scope: string[];
+  /** La reserva caduca si nadie la renueva. */
+  leaseUntil: string | null;
+  updatedAt: string;
+  /** Publicación vigente de la tarea, si hay. */
+  publication: TeamPublicationDto | null;
+  reviews: TeamReviewDto[];
+  /** Tarea que ganó la precedencia cuando esta quedó en conflicto. */
+  conflictWith: string | null;
+  /** Integración en la rama principal (solo tras la validación de otro miembro). */
+  merged?: { sha: string; target: string; by: string; at: string } | null;
+}
+
+export interface TeamPublicationDto {
+  taskId: string;
+  devId: string;
+  branch: string;
+  baseSha: string;
+  headSha: string;
+  files: string[];
+  summary: string;
+  /** Commits de otras publicaciones sobre los que se construyó (base incluida). */
+  builtOn?: string[];
+  /** Secuencia que asignó el relay: decide quién publicó primero. */
+  seq: number;
+  at: string;
+}
+
+export interface TeamReviewDto {
+  taskId: string;
+  reviewer: string;
+  headSha: string;
+  result: TeamReviewResult;
+  notes: string[];
+  /** Ref de Git con el parche propuesto (solo en 'improvement'). */
+  patchRef: string | null;
+  at: string;
+}
+
+/** Sobre firmado que pasa por el relay. `seq` lo pone el relay. */
+export interface TeamEventDto {
+  id: string;
+  type: TeamEventType;
+  teamId: string;
+  devId: string;
+  at: string;
+  data: Record<string, unknown>;
+  seq?: number;
+  /** Firma Ed25519 (base64) del sobre sin `seq` ni `sig`. */
+  sig: string;
+}
+
+/** Estado del equipo del proyecto abierto, tal como lo ve este Guardian. */
+export interface TeamStatusDto {
+  /** Identidad de este desarrollador (null hasta que elige su nombre). */
+  me: { devId: string; name: string } | null;
+  /** Huella del repo del proyecto abierto (null si no tiene remoto de Git). */
+  repo: string | null;
+  /** Conexión con el relay (la misma del teléfono). */
+  connected: boolean;
+  team: TeamDto | null;
+  tasks: TeamTaskDto[];
+  /** Eventos que esperan conexión para enviarse. */
+  pending: number;
+}
+
+export interface TeamTaskInputDto {
+  id?: string;
+  title: string;
+  detail?: string;
+  scope?: string[];
+}
+
+/** Borrador de revisión de la IA (segunda capa), antes de que la persona lo confirme. */
+export interface TeamAiReviewDto {
+  result: TeamReviewResult;
+  notes: string[];
+  /** Rama con la mejora ya aplicada (guardian-review/<tarea>/<revisor>), si la IA propuso un parche. */
+  patchRef: string | null;
+  truncated: boolean;
+  costUsd?: number;
+}
+
+/** Resultado de adaptar una tarea en conflicto sobre la publicación ganadora. */
+export interface TeamAdaptDto {
+  status: TeamStatusDto;
+  /** La rama quedó al día con la ganadora sin conflictos: ya se puede volver a publicar. */
+  ready: boolean;
+  /** Archivos con conflicto que hay que resolver (la fusión queda en curso en tu proyecto). */
+  conflicts: string[];
 }

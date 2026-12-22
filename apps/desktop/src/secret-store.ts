@@ -7,7 +7,7 @@ import { app, safeStorage } from 'electron';
  * Keychain (macOS), DPAPI (Windows), Secret Service/libsecret (Linux).
  * Si el sistema no ofrece cifrado real, se niega a guardar (nunca texto plano).
  */
-const ALLOWED = new Set(['anthropic_api_key', 'openai_api_key', 'gemini_api_key', 'compatible_api_key', 'relay_device_secret']);
+const ALLOWED = new Set(['anthropic_api_key', 'openai_api_key', 'gemini_api_key', 'compatible_api_key', 'relay_device_secret', 'team_private_key']);
 
 function file(): string {
   return join(app.getPath('userData'), 'secrets.bin.json');

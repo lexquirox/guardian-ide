@@ -165,6 +165,9 @@ import {
   usageReport,
   AgentError,
   runAgentReview,
+  runTeamReview,
+  type TeamReviewDraft,
+  type TeamReviewInput,
   teamChatId,
   agentActivity,
   startAgentAutopilot,
@@ -548,6 +551,25 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
     } catch {
       return rules;
     }
+  }
+
+  /**
+   * Segunda capa del equipo: la IA de este proyecto revisa el diff que publicó otro miembro.
+   * Solo lee el diff (sin secretos); no aplica nada: devuelve una propuesta que la persona confirma.
+   */
+  async teamReview(input: TeamReviewInput): Promise<TeamReviewDraft> {
+    if (!input || typeof input.diff !== 'string' || typeof input.taskId !== 'string') throw new Error('Datos de revisión inválidos.');
+    return runTeamReview(this.project, this.deps.provider, {
+      taskId: String(input.taskId).slice(0, 80),
+      title: String(input.title ?? '').slice(0, 200),
+      detail: String(input.detail ?? '').slice(0, 4000),
+      summary: String(input.summary ?? '').slice(0, 2000),
+      author: String(input.author ?? '').slice(0, 60),
+      branch: String(input.branch ?? '').slice(0, 200),
+      headSha: String(input.headSha ?? '').slice(0, 64),
+      files: Array.isArray(input.files) ? input.files.map(String).slice(0, 500) : [],
+      diff: input.diff.slice(0, 2_000_000),
+    });
   }
 
   /**
@@ -1159,7 +1181,7 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   }
 
   /** Idioma de la persona: la IA responde en ese idioma. */
-  async setLanguage(lang: 'es' | 'en') {
+  async setLanguage(lang: string) {
     return { lang: setUiLanguage(lang) };
   }
 

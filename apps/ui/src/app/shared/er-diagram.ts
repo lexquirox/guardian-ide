@@ -1,11 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 /** Tabla normalizada para el diagrama (viene del código de Drizzle o de la base de datos real). */
 export interface ErTable {
   name: string;
   /** Archivo:línea (código) o esquema (base de datos). */
   source?: string;
-  columns: { name: string; type: string; pk: boolean; notNull: boolean; unique?: boolean; ref?: { table: string; column: string; onDelete?: string } }[];
+  columns: { name: string; type: string; pk: boolean; notNull: boolean; unique?: boolean; ref?: { table: string; column: string; onDelete?: string; onUpdate?: string } }[];
   /** Claves foráneas (también compuestas). Si falta, se usan las ref de las columnas. */
   links?: { columns: string[]; table: string; toColumns: string[]; onDelete?: string }[];
   /** Distintivos cortos: RLS, particionada… */
@@ -30,6 +30,18 @@ interface Box {
   h: number;
 }
 
+/** Relación seleccionada en el inspector. */
+export interface ErEdge {
+  from: string;
+  columns: string[];
+  table: string;
+  toColumns: string[];
+  onDelete?: string;
+  onUpdate?: string;
+  /** 1:1 si la FK es única o llave primaria; si no, N:1. */
+  cardinality: '1:1' | 'N:1';
+}
+
 /** Columna que representa una FK compuesta: la que no es tenant_id. */
 const mainIndex = (cols: string[]) => Math.max(0, cols.findIndex((c) => !/^tenant_?id$/i.test(c)));
 
@@ -49,16 +61,23 @@ const mainIndex = (cols: string[]) => Math.max(0, cols.findIndex((c) => !/^tenan
         <button type="button" (click)="zoomBy(0.1)" aria-label="Acercar">+</button>
         <button type="button" (click)="fit()" title="Ajustar al ancho">Ajustar</button>
       </div>
+      <span class="tools">
+        <button type="button" class="tool" (click)="toggleFull()" [title]="full() ? 'Salir de pantalla completa (Esc)' : 'Pantalla completa'">{{ full() ? '⤡ Salir' : '⤢ Pantalla completa' }}</button>
+        @if (canPopout()) { <button type="button" class="tool" (click)="popout.emit()" title="Abrir el diagrama en otra ventana (otro monitor)">⧉ Abrir en ventana</button> }
+        @if (hasMoves()) { <button type="button" class="tool" (click)="resetLayout()" title="Volver a la distribución automática">↺ Reordenar</button> }
+      </span>
       <button type="button" class="keys" role="switch" [attr.aria-checked]="keysOnly()" [class.is-on]="keysOnly()" (click)="keysOnly.set(!keysOnly())"><span class="sw" aria-hidden="true"></span> Solo claves</button>
-      <span class="legend"><b class="k">PK</b> clave primaria · <b class="k k--fk">FK</b> clave foránea · <b class="k k--uq">UQ</b> única</span>
+      <span class="legend"><b class="k">PK</b> clave primaria · <b class="k k--fk">FK</b> clave foránea · <b class="k k--uq">UQ</b> única @if (active()) { · <b class="k k--out">→</b> apunta a · <b class="k k--in">←</b> la referencian }</span>
     </div>
+    <div class="stage">
     <div class="viewport" #viewport>
       <div class="sizer" [style.width.px]="layout().width * scale()" [style.height.px]="layout().height * scale()">
         <div class="er" [style.width.px]="layout().width" [style.height.px]="layout().height" [style.transform]="'scale(' + scale() + ')'">
           <svg class="er__lines" [attr.width]="layout().width" [attr.height]="layout().height" aria-hidden="true">
             @for (l of layout().links; track l.key) {
-              <path [attr.d]="l.d" class="er__link" [class.is-on]="hot().has(l.from) && hot().has(l.to) && active() !== ''" [class.is-dim]="active() !== '' && !(l.from === active() || l.to === active())" />
+              <path [attr.d]="l.d" class="er__link" [class.is-out]="active() !== '' && l.from === active()" [class.is-in]="active() !== '' && l.to === active() && l.from !== active()" [class.is-pick]="edge()?.key === l.key" [class.is-dim]="active() !== '' && !(l.from === active() || l.to === active())" />
               <circle [attr.cx]="l.x2" [attr.cy]="l.y2" r="3.5" class="er__dot" [class.is-on]="l.from === active() || l.to === active()" />
+              <path [attr.d]="l.d" class="er__hit" (click)="pickEdge(l.key)"><title>{{ l.from }} → {{ l.to }} (clic para ver la relación)</title></path>
             }
           </svg>
           @for (b of layout().boxes; track b.t.name) {
@@ -67,6 +86,10 @@ const mainIndex = (cols: string[]) => Math.max(0, cols.findIndex((c) => !/^tenan
               [class.is-on]="active() === b.t.name"
               [class.is-sel]="selected() === b.t.name"
               [class.is-dim]="active() !== '' && !hot().has(b.t.name)"
+              [class.is-parent]="active() !== '' && parents().has(b.t.name)"
+              [class.is-child]="active() !== '' && children().has(b.t.name)"
+              [class.is-match]="matches().has(b.t.name)"
+              [class.is-drag]="dragging() === b.t.name"
               [class.is-warn]="b.t.warn"
               [style.left.px]="b.x"
               [style.top.px]="b.y"
@@ -74,7 +97,9 @@ const mainIndex = (cols: string[]) => Math.max(0, cols.findIndex((c) => !/^tenan
               [attr.data-table]="b.t.name"
               (mouseenter)="hover.set(b.t.name)"
               (mouseleave)="hover.set('')"
-              (click)="choose(b.t.name)"
+              (click)="clickTable(b.t.name)"
+              (dblclick)="openTable.emit(b.t.name)"
+              (pointerdown)="dragStart($event, b.t.name)"
               (keydown.enter)="choose(b.t.name)"
               tabindex="0"
               role="button"
@@ -105,7 +130,25 @@ const mainIndex = (cols: string[]) => Math.max(0, cols.findIndex((c) => !/^tenan
         </div>
       </div>
     </div>
+    @if (edge(); as e) {
+      <aside class="insp" aria-label="Relación">
+        <header><strong>Relación</strong><button type="button" class="x" (click)="edgeKey.set('')" aria-label="Cerrar">×</button></header>
+        <p class="mono"><b>{{ e.from }}</b>.{{ e.columns.join(', ') }}<br />→ <b>{{ e.table }}</b>.{{ e.toColumns.join(', ') }}</p>
+        <dl>
+          <dt>Cardinalidad</dt><dd>{{ e.cardinality === '1:1' ? '1:1 — cada ' + e.from + ' tiene como máximo un ' + e.table : 'N:1 — muchos ' + e.from + ' por cada ' + e.table }}</dd>
+          <dt>ON DELETE</dt><dd>{{ e.onDelete || 'NO ACTION (por defecto)' }}</dd>
+          <dt>ON UPDATE</dt><dd>{{ e.onUpdate || 'NO ACTION (por defecto)' }}</dd>
+        </dl>
+        @if (e.onDelete === 'CASCADE') { <p class="warn">Borrar un {{ e.table }} borra también sus {{ e.from }}.</p> }
+        <div class="insp__acts">
+          <button type="button" class="tool tool--primary" (click)="join.emit(e)">Generar JOIN</button>
+          <button type="button" class="tool" (click)="select.emit(e.table); edgeKey.set('')">Ir a {{ e.table }}</button>
+        </div>
+      </aside>
+    }
+    </div>
   `,
+  host: { '[class.is-full]': 'full()', '(document:keydown.escape)': 'full() && toggleFull()', '(document:fullscreenchange)': 'syncFull()' },
   styles: `
     :host { display: grid; gap: var(--space-2); }
     .bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); font-size: var(--font-xs); color: var(--color-text-muted); }
@@ -121,6 +164,35 @@ const mainIndex = (cols: string[]) => Math.max(0, cols.findIndex((c) => !/^tenan
     .keys.is-on .sw::after { transform: translateX(12px); }
     .keys:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: var(--radius-sm); }
     .legend { margin-left: auto; }
+    :host(.is-full) { position: fixed; inset: 0; z-index: 1000; padding: var(--space-4); background: var(--color-bg, var(--color-surface)); grid-template-rows: auto minmax(0, 1fr); }
+    :host(.is-full) .viewport { max-height: none; height: 100%; }
+    :host(.is-full) .stage { min-height: 0; }
+    .tools { display: inline-flex; gap: var(--space-1); }
+    .tool { min-height: 28px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; white-space: nowrap; }
+    .tool:hover { background: var(--color-surface-alt); }
+    .tool--primary { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-on-primary, var(--color-surface)); }
+    .k--out { color: var(--color-success); }
+    .k--in { color: var(--color-warning); }
+    .stage { position: relative; }
+    .er__hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+    .er__link.is-out { stroke: var(--color-success); stroke-opacity: 1; stroke-width: 2.2; }
+    .er__link.is-in { stroke: var(--color-warning); stroke-opacity: 1; stroke-width: 2.2; }
+    .er__link.is-pick { stroke: var(--color-primary); stroke-opacity: 1; stroke-width: 3; }
+    .er__table.is-parent { border-color: var(--color-success); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success) 30%, transparent); }
+    .er__table.is-child { border-color: var(--color-warning); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warning) 30%, transparent); }
+    .er__table.is-match { box-shadow: 0 0 0 3px var(--color-primary); }
+    .er__table.is-drag { z-index: 5; box-shadow: 0 16px 40px var(--color-shadow-soft); cursor: grabbing; }
+    .er__head { cursor: grab; }
+    .insp { position: absolute; top: var(--space-3); right: var(--space-3); z-index: 6; width: min(340px, 90%); display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: 0 12px 32px var(--color-shadow-soft); font-size: var(--font-xs); }
+    .insp header { display: flex; align-items: center; justify-content: space-between; }
+    .insp p { margin: 0; }
+    .insp .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.6; }
+    .insp dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); margin: 0; }
+    .insp dt { color: var(--color-text-muted); }
+    .insp dd { margin: 0; }
+    .insp .warn { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--color-warning-soft); color: var(--color-warning); }
+    .insp__acts { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+    .x { border: 0; background: none; color: var(--color-text-muted); font-size: 18px; cursor: pointer; }
     .k { color: var(--color-primary); font-weight: 700; }
     .k--fk { color: var(--color-info); }
     .k--uq { color: var(--color-success); }
@@ -163,8 +235,23 @@ export class ErDiagram {
   readonly tables = input.required<readonly ErTable[]>();
   /** Tabla seleccionada (la controla quien usa el diagrama). */
   readonly selected = input('');
+  /** Clave para recordar posiciones, zoom y «solo claves» (p. ej. conexión|base). */
+  readonly storageKey = input('');
+  readonly canPopout = input(false);
+  /** Texto de búsqueda: resalta las tablas que coinciden y centra la primera. */
+  readonly highlight = input('');
   readonly open = output<ErTable>();
   readonly select = output<string>();
+  readonly openTable = output<string>();
+  readonly popout = output<void>();
+  readonly join = output<ErEdge>();
+  protected readonly full = signal(false);
+  protected readonly offsets = signal<Record<string, { x: number; y: number }>>({});
+  protected readonly dragging = signal('');
+  protected readonly edgeKey = signal('');
+  protected readonly hasMoves = computed(() => Object.keys(this.offsets()).length > 0);
+  private drag?: { name: string; x: number; y: number; ox: number; oy: number; moved: boolean };
+  private justDragged = false;
   protected readonly colW = COL_W;
   protected readonly hover = signal('');
   protected readonly keysOnly = signal(false);
@@ -175,6 +262,36 @@ export class ErDiagram {
   private readonly destroy = inject(DestroyRef);
 
   constructor() {
+    // Posiciones, zoom y modo se recuerdan por conexión + base.
+    effect(() => {
+      const k = this.storageKey();
+      if (!k) return;
+      untracked(() => {
+        try {
+          const v = JSON.parse(localStorage.getItem(`guardian.er.${k}`) ?? 'null') as { o?: Record<string, { x: number; y: number }>; s?: number; k?: boolean } | null;
+          this.offsets.set(v?.o ?? {});
+          if (v?.s) this.scale.set(v.s);
+          this.keysOnly.set(!!v?.k);
+        } catch {
+          /* sin almacenamiento */
+        }
+      });
+    });
+    effect(() => {
+      const k = this.storageKey();
+      const data = { o: this.offsets(), s: this.scale(), k: this.keysOnly() };
+      if (!k || this.dragging()) return;
+      try {
+        localStorage.setItem(`guardian.er.${k}`, JSON.stringify(data));
+      } catch {
+        /* sin almacenamiento */
+      }
+    });
+    // Búsqueda: centra la primera tabla que coincide.
+    effect(() => {
+      const first = [...this.matches()][0];
+      if (first) queueMicrotask(() => this.focusTable(first));
+    });
     // El ancho disponible decide cuántos grupos caben por fila.
     afterNextRender(() => {
       const el = this.host.nativeElement.querySelector('.viewport') as HTMLElement | null;
@@ -201,6 +318,28 @@ export class ErDiagram {
   protected fkCols(t: ErTable): Set<string> {
     return this.fkByTable().get(t.name) ?? new Set();
   }
+
+  /** Tablas a las que apunta la activa (sus FK salientes). */
+  protected readonly parents = computed(() => new Set(this.edges().filter((e) => e.from === this.active() && e.table !== e.from).map((e) => e.table)));
+  /** Tablas que referencian a la activa (FK entrantes). */
+  protected readonly children = computed(() => new Set(this.edges().filter((e) => e.table === this.active() && e.from !== e.table).map((e) => e.from)));
+  protected readonly matches = computed(() => {
+    const q = this.highlight().trim().toLowerCase();
+    return new Set(q ? this.tables().filter((t) => t.name.toLowerCase().includes(q)).map((t) => t.name) : []);
+  });
+
+  /** Relación abierta en el inspector. */
+  protected readonly edge = computed<(ErEdge & { key: string }) | undefined>(() => {
+    const k = this.edgeKey();
+    if (!k) return undefined;
+    const e = this.edges().find((x) => `${x.from}.${x.columns.join(',')}>${x.table}` === k);
+    if (!e) return undefined;
+    const t = this.tables().find((x) => x.name === e.from);
+    const cols = t?.columns.filter((c) => e.columns.includes(c.name)) ?? [];
+    const one = cols.length > 0 && cols.every((c) => c.unique) || (cols.length > 0 && cols.every((c) => c.pk) && (t?.columns.filter((c) => c.pk).length ?? 0) === cols.length);
+    const onUpdate = t?.columns.find((c) => c.name === e.columns[0])?.ref?.onUpdate;
+    return { key: k, from: e.from, columns: e.columns, table: e.table, toColumns: e.toColumns, onDelete: e.onDelete, onUpdate, cardinality: one ? '1:1' : 'N:1' };
+  });
 
   /** La tabla activa y sus vecinas directas. */
   protected readonly hot = computed(() => {
@@ -304,6 +443,15 @@ export class ErDiagram {
       x += b.w + PACK_GAP;
       rowH = Math.max(rowH, b.h);
     }
+    // Posiciones movidas a mano.
+    const off = this.offsets();
+    for (const b of all) {
+      const o = off[b.t.name];
+      if (o) {
+        b.x = Math.max(0, o.x);
+        b.y = Math.max(0, o.y);
+      }
+    }
     // 4. Líneas: de la columna de la FK (la que no es tenant_id) a la columna destino.
     const pos = new Map(all.map((b) => [b.t.name, b]));
     const links: { key: string; d: string; from: string; to: string; x2: number; y2: number }[] = [];
@@ -332,6 +480,65 @@ export class ErDiagram {
     const height = Math.max(80, ...all.map((b) => b.y + b.h)) + 20;
     return { boxes: all, links, width, height };
   });
+
+  protected clickTable(name: string): void {
+    if (this.justDragged) {
+      this.justDragged = false;
+      return;
+    }
+    this.choose(name);
+  }
+
+  protected pickEdge(key: string): void {
+    this.edgeKey.set(this.edgeKey() === key ? '' : key);
+  }
+
+  /** Arrastrar una tabla por su cabecera. */
+  protected dragStart(ev: PointerEvent, name: string): void {
+    if (ev.button !== 0 || !(ev.target as HTMLElement).closest('.er__head') || (ev.target as HTMLElement).closest('button')) return;
+    const b = this.layout().boxes.find((x) => x.t.name === name);
+    if (!b) return;
+    this.drag = { name, x: ev.clientX, y: ev.clientY, ox: b.x, oy: b.y, moved: false };
+    const move = (e: PointerEvent) => {
+      const d = this.drag;
+      if (!d) return;
+      const dx = (e.clientX - d.x) / this.scale();
+      const dy = (e.clientY - d.y) / this.scale();
+      if (!d.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      d.moved = true;
+      this.dragging.set(d.name);
+      this.offsets.update((o) => ({ ...o, [d.name]: { x: Math.round(d.ox + dx), y: Math.round(d.oy + dy) } }));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (this.drag?.moved) this.justDragged = true;
+      this.drag = undefined;
+      this.dragging.set('');
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  protected syncFull(): void {
+    if (!document.fullscreenElement && this.full()) this.full.set(false);
+  }
+
+  protected resetLayout(): void {
+    this.offsets.set({});
+  }
+
+  protected toggleFull(): void {
+    const on = !this.full();
+    this.full.set(on);
+    const el = this.host.nativeElement;
+    try {
+      if (on && !document.fullscreenElement) void el.requestFullscreen?.().catch(() => undefined);
+      if (!on && document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    } catch {
+      /* la capa fija basta */
+    }
+  }
 
   protected choose(name: string): void {
     this.select.emit(this.selected() === name ? '' : name);

@@ -1,14 +1,20 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { GuardianClient } from './guardian-client';
 
-export type Lang = 'es' | 'en';
+/** Español (predeterminado, República Dominicana), inglés y 8 idiomas más. */
+export const LANGS = ['es', 'en', 'zh', 'ru', 'fr', 'it', 'ja', 'de', 'ar', 'hi'] as const;
+export type Lang = (typeof LANGS)[number];
+/** Idiomas que se escriben de derecha a izquierda. */
+export const RTL = new Set<Lang>(['ar']);
 const KEY = 'guardian.lang';
+const isLang = (v: unknown): v is Lang => typeof v === 'string' && (LANGS as readonly string[]).includes(v);
 const SKIP = new Set(['CODE', 'PRE', 'SCRIPT', 'STYLE', 'TEXTAREA', 'KBD', 'SAMP']);
 const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
 
 function stored(): Lang {
   try {
-    return localStorage.getItem(KEY) === 'en' ? 'en' : 'es';
+    const v = localStorage.getItem(KEY);
+    return isLang(v) ? v : 'es';
   } catch {
     return 'es';
   }
@@ -34,10 +40,15 @@ export class I18n {
 
   constructor() {
     if (typeof document === 'undefined') return;
-    document.documentElement.lang = this.lang();
+    this.applyDir(this.lang());
     // La IA responde en el idioma de la persona.
     this.syncServer();
-    if (this.lang() === 'en') void this.start();
+    if (this.lang() !== 'es') void this.start();
+  }
+
+  private applyDir(lang: Lang): void {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = RTL.has(lang) ? 'rtl' : 'ltr';
   }
 
   async set(lang: Lang): Promise<void> {
@@ -47,11 +58,12 @@ export class I18n {
     } catch {
       /* sin almacenamiento: solo esta sesión */
     }
+    const from = this.lang();
     this.lang.set(lang);
-    document.documentElement.lang = lang;
+    this.applyDir(lang);
     this.syncServer();
-    // Volver al original: se recarga para que Angular pinte todo en español otra vez.
-    if (lang === 'es') return void location.reload();
+    // Volver al original o cambiar entre dos traducciones: se recarga para partir del español.
+    if (lang === 'es' || from !== 'es') return void location.reload();
     await this.start();
   }
 
@@ -62,13 +74,16 @@ export class I18n {
 
   /** Traducción de un texto suelto desde código (avisos, diálogos nativos…). */
   t(text: string): string {
-    return this.lang() === 'en' ? (this.translate(text) ?? text) : text;
+    return this.lang() !== 'es' ? (this.translate(text) ?? text) : text;
   }
 
   private async load(): Promise<void> {
     if (this.loaded) return;
     const base = document.baseURI;
-    const dict = (await fetch(new URL('i18n/en.json', base)).then((r) => (r.ok ? r.json() : {}))) as Record<string, string>;
+    const get = (l: string) => fetch(new URL(`i18n/${l}.json`, base)).then((r) => (r.ok ? r.json() : {})).catch(() => ({})) as Promise<Record<string, string>>;
+    // Lo que aún no esté traducido a este idioma se muestra en inglés (y si tampoco, en español).
+    const lang = this.lang();
+    const dict = lang === 'en' ? await get('en') : { ...(await get('en')), ...Object.fromEntries(Object.entries(await get(lang)).filter(([, v]) => !!v)) };
     const ent = (t: string) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#64;/g, '@').replace(/&#10;/g, '\n').replace(/&amp;/g, '&');
     for (const [rawEs, rawEn] of Object.entries(dict)) {
       if (!rawEn) continue;

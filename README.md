@@ -36,6 +36,10 @@ La IA es la misma para millones de personas: no conoce tu proceso, tu arquitectu
 
 La IA por sí sola, por más especializada, todavía no entrega software de calidad: una app puede verse bien y fallar en producción por endpoints lentos, rutas sin proteger o malas prácticas. Las últimas versiones llevan la verificación de Guardian a un nivel quirúrgico en cada sección:
 
+- **Equipo (0.2.48): varios desarrolladores, cada uno con su Guardian y su IA.** Invitas a otro desarrollador del mismo repositorio con un código de un solo uso, comparten un tablero de tareas con asignado y reserva, y **gana quien publica primero** (lo decide el orden del relay, no el reloj de cada máquina). La IA del otro revisa lo publicado como **segunda capa**, y a la rama principal solo llega lo que otro miembro validó. El código viaja solo por Git; por el relay pasan avisos firmados.
+- **Base de datos como DataGrip (0.2.46–0.2.47).** MariaDB/MySQL y PostgreSQL con conexión directa o por SSH, explorador de esquemas, consolas SQL (⌘⏎ ejecuta la sentencia, ⇧⌘⏎ todas), vista previa de cambios que siempre se deshace, recorrido de relaciones y **diagrama ER** a pantalla completa o en ventana aparte, con relaciones resaltadas, cardinalidad y JOIN generado.
+- **Vista previa en dispositivos.** Tu app dentro de marcos de iPhone, Android, tablet o escritorio, en vertical u horizontal, sin salir de Guardian.
+- **10 idiomas, sin servicios externos.** Español (predeterminado), English, 中文, Русский, Français, Italiano, 日本語, Deutsch, العربية (de derecha a izquierda) y हिन्दी, en la app y en la página. La traducción es local: ningún texto de tu proyecto sale de tu equipo, y la IA responde en el idioma que elijas.
 - **Dos modos, todo en su lugar.** *Desarrollo* (conversación y tareas, propuestas, progreso, automatización, skills y agentes, arquitectura, diseño, datos y API) y *Auditoría* (auditoría del código, pen testing, seguridad, rendimiento, pase a producción y despliegue).
 - **Rendimiento por pasos.** Antes de medir revisa en orden la URL, la sesión de prueba, que cada escenario responda, el **rate-limit** (detecta el que respondería 429 a casi todo y propone un modo benchmark solo para staging), el volumen de datos y el motor.
 - **Toda la API, endpoint por endpoint.** Pide cada endpoint GET unas pocas veces, sin carga, y los ordena del peor al mejor. Cada endpoint lento o con error 5xx se vuelve una tarea para Guardian con su archivo exacto. Las rutas con parámetros usan valores de staging que pones una sola vez.
@@ -341,6 +345,7 @@ En **Ejecutar** (menú lateral, o el botón ▶ del editor):
 - Eliges un script de tu `package.json` (dev, start, serve…) y se ejecuta con un clic.
 - La consola muestra la salida en vivo.
 - Guardian detecta la URL local y la muestra en **escritorio + móvil a la vez**, escaladas para que quepan, o solo en una de las dos vistas.
+- **Vista previa en dispositivos:** eliges iPhone, Android, tablet o escritorio, en vertical u horizontal, y tu app se muestra dentro del marco del dispositivo.
 - **Detener** termina todo el grupo de procesos.
 - Cada ejecución queda en la auditoría.
 
@@ -475,6 +480,18 @@ En **Skills → Agentes** armas el equipo: 18 plantillas por etapa (definición 
 **Burbujas y ventana por agente.** Junto a Guardian (abajo a la derecha) aparece una burbuja por agente asignado: el anillo dice si está trabajando, al día o esperando, el número cuenta sus propuestas y el rayo indica que lleva una automatización. Al tocarla se abre su ventana con cuatro pestañas: **Conversación** (un chat aparte con ese agente, que responde desde su rol y su alcance sin mezclarse con el del equipo), **Equipo** (lo que avisó en la conversación del equipo), **Propuestas** y **Automatización**. Todo sale de los mismos datos, así que computadora y teléfono ven lo mismo.
 
 Pruebas: `libs/guardian-core/test/agents.test.ts`.
+
+## Equipo: colaboración entre desarrolladores
+
+Dos o más personas trabajan el mismo repositorio, cada una con su Guardian y su IA, sin compartir pantalla ni código en vivo. Se activa en **Proyecto → Equipo**.
+
+1. **Invitar.** Eliges tu nombre (Guardian crea tu clave de firma Ed25519 y la guarda en el llavero del sistema), creas el equipo y generas un código de invitación de un solo uso que vence en 24 h. Solo sirve para el **mismo repositorio** (remoto normalizado + commit raíz).
+2. **Tareas.** Un tablero compartido con título, detalle, archivos que tocará cada tarea, asignado y una reserva que caduca si nadie la renueva.
+3. **Publicar.** Con todo en commit, *Publicar* revisa que no haya secretos, sube el último commit a `guardian/<tu-nombre>/<tarea>` y avisa al equipo. Si otra persona publicó antes cambios sobre los mismos archivos, tu tarea queda **en conflicto**; *Adaptar* trae su trabajo a tu rama y, si hay choques, lista los archivos para resolverlos.
+4. **Revisión cruzada (segunda capa).** *Revisar con mi IA* baja la rama del otro y le pasa a tu IA **solo el diff**, sin secretos y sin ejecutar su código. Sugiere validar, proponer mejora o rechazar, y tú confirmas antes de enviar. Si propone un parche, se aplica en una copia aparte (`git worktree`) y se sube a `guardian-review/<tarea>/<revisor>`; el autor lo trae con *Traer mejora*.
+5. **Integrar.** Solo una tarea **validada por otro miembro** se integra en la rama principal, desde una copia aparte y sin forzar nada. Nadie valida su propio trabajo.
+
+El relay (el mismo del teléfono) solo ordena y reenvía eventos firmados: nunca ve código. Sin conexión, los avisos esperan en cola y se envían al volver.
 
 ## Git estilo GitKraken
 
@@ -675,6 +692,8 @@ Para funcionalidades grandes abre primero un **issue**. Las reglas completas est
 
 ## Hoja de ruta
 
+- Resolución de conflictos asistida por IA en *Equipo* (hoy *Adaptar* trae el trabajo ganador y lista los archivos en conflicto).
+- Traducción completa de todas las secciones a los 10 idiomas.
 - Auditoría del pipeline directamente en Postgres (`PgAuditStore` ya está lista y probada).
 - Integración con Claude Code mediante skill y hooks.
 - Extensión para VS Code.

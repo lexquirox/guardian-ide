@@ -48,10 +48,31 @@ interface Phone {
   createdAt: string;
   lastSeen: string;
 }
+interface TeamMember {
+  deviceId: string;
+  devId: string;
+  joinedAt: string;
+}
+/** Equipo de desarrolladores: el relay solo ordena y reenvía eventos; el código viaja por Git. */
+interface Team {
+  id: string;
+  name: string;
+  repo: string;
+  members: TeamMember[];
+  seq: number;
+  /** Últimos eventos (firmados por cada Guardian; el relay solo añade `seq`). */
+  events: Record<string, unknown>[];
+}
 interface State {
   devices: Device[];
   phones: Phone[];
+  teams: Team[];
 }
+interface TeamInvite {
+  teamId: string;
+  expiresAt: number;
+}
+
 interface Pairing {
   deviceId: string;
   expiresAt: number;
@@ -68,6 +89,13 @@ const COOKIE_DAYS = 180;
 const MAX_PHONES_PER_DEVICE = 10;
 const MAX_API_BODY = 16 * 1024 * 1024;
 const MAX_SMALL_BODY = 4 * 1024;
+const MAX_TEAMS_PER_DEVICE = 20;
+const MAX_TEAM_MEMBERS = 20;
+const MAX_TEAM_EVENTS = 5000;
+const MAX_TEAM_EVENT_BYTES = 32 * 1024;
+const TEAM_INVITE_TTL = 24 * 60 * 60_000;
+const TEAM_EVENT_TYPES = new Set(['team.join', 'task.upsert', 'task.claim', 'task.release', 'task.publish', 'review.result', 'task.merge']);
+const TEAM_ID_RE = /^[a-z0-9-]{8,64}$/;
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin 0/O ni 1/I
 const ID_RE = /^[a-f0-9]{32}$/;
 const SECRET_RE = /^[a-f0-9]{64}$/;
@@ -114,11 +142,15 @@ export function createRelay(opts: RelayOptions): Relay {
   const pairingTtl = opts.pairingTtlMs ?? 5 * 60_000;
 
   // ── Estado persistente ──
-  let state: State = { devices: [], phones: [] };
+  let state: State = { devices: [], phones: [], teams: [] };
   if (existsSync(opts.stateFile)) {
     try {
       const raw = JSON.parse(readFileSync(opts.stateFile, 'utf8')) as Partial<State>;
-      state = { devices: Array.isArray(raw.devices) ? raw.devices : [], phones: Array.isArray(raw.phones) ? raw.phones : [] };
+      state = {
+        devices: Array.isArray(raw.devices) ? raw.devices : [],
+        phones: Array.isArray(raw.phones) ? raw.phones : [],
+        teams: Array.isArray(raw.teams) ? raw.teams : [],
+      };
     } catch {
       throw new Error(`Estado del relay ilegible: ${opts.stateFile}`);
     }
@@ -157,6 +189,9 @@ export function createRelay(opts: RelayOptions): Relay {
   const sockets = new Map<string, WebSocket>(); // deviceId → socket
   const pairings = new Map<string, Pairing>(); // código → equipo
   const calls = new Map<string, PendingCall>();
+  const teamInvites = new Map<string, TeamInvite>(); // código → equipo (un solo uso)
+  const teamLimit = new Limiter(120, 60_000); // eventos de equipo por equipo de escritorio
+
 
   const pairLimit = new Limiter(10, 10 * 60_000); // canjes de código por IP
   const registerLimit = new Limiter(5, 60 * 60_000); // equipos nuevos por IP
@@ -345,13 +380,134 @@ export function createRelay(opts: RelayOptions): Relay {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024 * 1024 });
   server.on('upgrade', (req, socket, head) => {
     const path = (req.url ?? '/').split('?')[0];
-    if (path !== '/relay/desktop' || !helloLimit.allow(clientIp(req))) {
+    if (path !== '/relay/desktop') {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    // Demasiadas conexiones desde esa IP: 429 explícito (antes era un 404 que confundía).
+    if (!helloLimit.allow(clientIp(req))) {
+      socket.write('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n');
       socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => onDesktop(ws, clientIp(req)));
   });
+
+  // ── Equipos de desarrolladores ──
+  const teamOf = (id: unknown) => state.teams.find((t) => t.id === id);
+  const memberOf = (team: Team, deviceId: string) => team.members.find((m) => m.deviceId === deviceId);
+  const teamInfo = (t: Team) => ({ id: t.id, name: t.name, repo: t.repo, seq: t.seq, members: t.members.map(({ devId, joinedAt }) => ({ devId, joinedAt })) });
+  const cleanEvent = (raw: unknown, team: Team): Record<string, unknown> | string => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'Evento inválido.';
+    const e = raw as Record<string, unknown>;
+    if (typeof e.id !== 'string' || e.id.length > 80 || typeof e.devId !== 'string' || e.devId.length > 80) return 'Evento inválido.';
+    if (typeof e.type !== 'string' || !TEAM_EVENT_TYPES.has(e.type)) return 'Tipo de evento desconocido.';
+    if (e.teamId !== team.id || typeof e.sig !== 'string' || typeof e.at !== 'string') return 'Evento inválido.';
+    if (!e.data || typeof e.data !== 'object') return 'Evento sin datos.';
+    const { seq: _seq, ...rest } = e;
+    if (JSON.stringify(rest).length > MAX_TEAM_EVENT_BYTES) return 'Evento demasiado grande.';
+    return rest;
+  };
+  const appendTeamEvent = (team: Team, ev: Record<string, unknown>) => {
+    const stamped = { ...ev, seq: ++team.seq };
+    team.events.push(stamped);
+    if (team.events.length > MAX_TEAM_EVENTS) team.events.splice(0, team.events.length - MAX_TEAM_EVENTS);
+    save(true);
+    for (const m of team.members) send(sockets.get(m.deviceId), { type: 'team-event', teamId: team.id, event: stamped });
+  };
+
+  function onTeam(ws: WebSocket, deviceId: string, msg: Record<string, unknown>) {
+    const fail = (error: string) => send(ws, { type: 'team-error', ref: msg.ref ?? null, error });
+    if (!teamLimit.allow(deviceId)) return fail('Demasiados eventos de equipo; espera un minuto.');
+    switch (msg.type) {
+      case 'team-create': {
+        const repo = typeof msg.repo === 'string' ? msg.repo.slice(0, 300) : '';
+        const id = typeof msg.teamId === 'string' ? msg.teamId : '';
+        if (!repo || !TEAM_ID_RE.test(id)) return fail('Faltan el repo o el id del equipo.');
+        if (teamOf(id)) return fail('Ese equipo ya existe.');
+        if (state.teams.filter((t) => t.members[0]?.deviceId === deviceId).length >= MAX_TEAMS_PER_DEVICE) return fail('Demasiados equipos en esta computadora.');
+        const team: Team = { id, name: String(msg.name ?? 'Equipo').slice(0, 60), repo, members: [], seq: 0, events: [] };
+        const join = cleanEvent(msg.event, team);
+        if (typeof join === 'string' || join.type !== 'team.join') return fail(typeof join === 'string' ? join : 'Falta el evento de alta.');
+        team.members.push({ deviceId, devId: join.devId as string, joinedAt: new Date().toISOString() });
+        state.teams.push(team);
+        appendTeamEvent(team, join);
+        return send(ws, { type: 'team-ready', ref: msg.ref ?? null, team: teamInfo(team) });
+      }
+      case 'team-invite': {
+        const team = teamOf(msg.teamId);
+        if (!team || !memberOf(team, deviceId)) return fail('No eres miembro de ese equipo.');
+        for (const [c, i] of teamInvites) if (i.expiresAt < Date.now()) teamInvites.delete(c);
+        let code = '';
+        do code = Array.from(randomBytes(10), (b) => ALPHABET[b % ALPHABET.length]).join('');
+        while (teamInvites.has(code));
+        const expiresAt = Date.now() + TEAM_INVITE_TTL;
+        teamInvites.set(code, { teamId: team.id, expiresAt });
+        return send(ws, { type: 'team-invite', ref: msg.ref ?? null, teamId: team.id, code, expiresAt: new Date(expiresAt).toISOString() });
+      }
+      case 'team-join-info': {
+        const code = typeof msg.code === 'string' ? msg.code.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+        const inv = teamInvites.get(code);
+        const team = inv && inv.expiresAt >= Date.now() ? teamOf(inv.teamId) : undefined;
+        if (!team) return fail('La invitación no existe o venció.');
+        return send(ws, { type: 'team-join-info', ref: msg.ref ?? null, teamId: team.id, name: team.name });
+      }
+      case 'team-join': {
+        const code = typeof msg.code === 'string' ? msg.code.toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+        const inv = teamInvites.get(code);
+        if (!inv || inv.expiresAt < Date.now()) return fail('La invitación no existe o venció.');
+        const team = teamOf(inv.teamId);
+        if (!team) return fail('El equipo ya no existe.');
+        if (msg.repo !== team.repo) return fail('Este proyecto no es el mismo repositorio del equipo.');
+        if (memberOf(team, deviceId)) return fail('Esta computadora ya es miembro.');
+        if (team.members.length >= MAX_TEAM_MEMBERS) return fail('El equipo está completo.');
+        const join = cleanEvent(msg.event, team);
+        if (typeof join === 'string' || join.type !== 'team.join') return fail(typeof join === 'string' ? join : 'Falta el evento de alta.');
+        if (team.members.some((m) => m.devId === join.devId)) return fail('Ese desarrollador ya está en el equipo.');
+        teamInvites.delete(code);
+        team.members.push({ deviceId, devId: join.devId as string, joinedAt: new Date().toISOString() });
+        appendTeamEvent(team, join);
+        return send(ws, { type: 'team-ready', ref: msg.ref ?? null, team: teamInfo(team), events: team.events });
+      }
+      case 'team-event': {
+        const team = teamOf(msg.teamId);
+        const me = team && memberOf(team, deviceId);
+        if (!team || !me) return fail('No eres miembro de ese equipo.');
+        const ev = cleanEvent(msg.event, team);
+        if (typeof ev === 'string') return fail(ev);
+        if (ev.type === 'team.join') return fail('Para unirse se usa una invitación.');
+        if (ev.devId !== me.devId) return fail('El evento no es de este desarrollador.');
+        if (team.events.some((e) => e.id === ev.id)) return send(ws, { type: 'team-ack', ref: msg.ref ?? null, id: ev.id });
+        appendTeamEvent(team, ev);
+        return send(ws, { type: 'team-ack', ref: msg.ref ?? null, id: ev.id, seq: team.seq });
+      }
+      case 'team-pull': {
+        const team = teamOf(msg.teamId);
+        if (!team || !memberOf(team, deviceId)) return fail('No eres miembro de ese equipo.');
+        const since = Number(msg.since) || 0;
+        const first = (team.events[0]?.seq as number | undefined) ?? team.seq + 1;
+        return send(ws, {
+          type: 'team-events',
+          ref: msg.ref ?? null,
+          team: teamInfo(team),
+          events: team.events.filter((e) => (e.seq as number) > since),
+          /** El relay ya no guarda los eventos más antiguos que pide: hay que reconstruir desde cero. */
+          truncated: since + 1 < first,
+        });
+      }
+      case 'team-leave': {
+        const team = teamOf(msg.teamId);
+        if (!team || !memberOf(team, deviceId)) return fail('No eres miembro de ese equipo.');
+        team.members = team.members.filter((m) => m.deviceId !== deviceId);
+        if (!team.members.length) state.teams = state.teams.filter((t) => t !== team);
+        save();
+        return send(ws, { type: 'team-left', ref: msg.ref ?? null, teamId: team.id });
+      }
+      default:
+        return fail('Mensaje de equipo desconocido.');
+    }
+  }
 
   function onDesktop(ws: WebSocket, ip: string) {
     let deviceId: string | undefined;
@@ -431,6 +587,7 @@ export function createRelay(opts: RelayOptions): Relay {
           break;
         }
         default:
+          if (typeof msg.type === 'string' && msg.type.startsWith('team-')) onTeam(ws, deviceId, msg);
           break;
       }
     });

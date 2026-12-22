@@ -82,6 +82,7 @@ export const ALLOWED_METHODS = [
   'benchmarkParams',
   'verifyCompile',
   'setLanguage',
+  'teamReview',
   'auditStatus',
   'auditRepair',
   'productionPolicy',
