@@ -102,8 +102,35 @@ const guardianTheme = EditorView.theme({
   '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--color-primary) 16%, transparent)' },
   '.cm-tooltip': { backgroundColor: 'var(--color-surface)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' },
   '.cm-panels': { backgroundColor: 'var(--color-surface-alt)', color: 'var(--color-text)', borderColor: 'var(--color-border)' },
-  '.cm-panel.cm-search': { padding: 'var(--space-2) var(--space-3)', fontSize: 'var(--font-xs)' },
-  '.cm-panel.cm-search input, .cm-panel.cm-search button': { borderRadius: 'var(--radius-sm)', fontSize: 'var(--font-xs)' },
+  // Buscador (⌘F): compacto y legible en ambos temas. Anula los estilos globales de input/label
+  // (ancho 100 %, 44 px de alto) y el degradado claro de los botones de CodeMirror.
+  '.cm-panel.cm-search': { position: 'relative', padding: 'var(--space-2) var(--space-8) var(--space-2) var(--space-3)', fontSize: 'var(--font-xs)', lineHeight: '2.4', borderBottom: '1px solid var(--color-border)' },
+  '.cm-panel.cm-search input.cm-textfield': {
+    display: 'inline-block', width: 'min(260px, 42%)', minHeight: '0', height: '28px', margin: '0 var(--space-2) 0 0', padding: '0 var(--space-2)',
+    verticalAlign: 'middle', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-surface)',
+    color: 'var(--color-text)', fontSize: 'var(--font-xs)', fontFamily: 'inherit',
+  },
+  '.cm-panel.cm-search input.cm-textfield:focus': { outline: 'none', borderColor: 'var(--color-primary)', boxShadow: '0 0 0 2px var(--color-primary-soft)' },
+  '.cm-panel.cm-search input.cm-textfield::placeholder': { color: 'var(--color-text-muted)' },
+  '.cm-panel.cm-search button.cm-button': {
+    display: 'inline-flex', alignItems: 'center', height: '28px', margin: '0 var(--space-1) 0 0', padding: '0 var(--space-3)', verticalAlign: 'middle',
+    border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', backgroundColor: 'var(--color-surface)', backgroundImage: 'none',
+    color: 'var(--color-text)', fontSize: 'var(--font-xs)', fontFamily: 'inherit', cursor: 'pointer',
+  },
+  '.cm-panel.cm-search button.cm-button:hover': { borderColor: 'var(--color-primary)', color: 'var(--color-primary)' },
+  '.cm-panel.cm-search button.cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--color-primary-soft)' },
+  '.cm-panel.cm-search label': {
+    display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)', margin: '0 var(--space-3) 0 var(--space-1)', verticalAlign: 'middle',
+    color: 'var(--color-text-muted)', fontSize: 'var(--font-xs)', whiteSpace: 'nowrap', cursor: 'pointer',
+  },
+  '.cm-panel.cm-search input[type=checkbox]': {
+    width: '14px', height: '14px', minHeight: '0', margin: '0', padding: '0', flex: 'none', accentColor: 'var(--color-primary)', cursor: 'pointer',
+  },
+  '.cm-panel.cm-search button[name=close]': {
+    position: 'absolute', top: 'var(--space-2)', right: 'var(--space-2)', width: '24px', height: '24px', minHeight: '0', padding: '0',
+    border: 'none', borderRadius: 'var(--radius-sm)', background: 'none', color: 'var(--color-text-muted)', fontSize: 'var(--font-base)', lineHeight: '24px', cursor: 'pointer',
+  },
+  '.cm-panel.cm-search button[name=close]:hover': { backgroundColor: 'var(--color-surface)', color: 'var(--color-text)' },
   '.cm-matchingBracket': { backgroundColor: 'var(--color-primary-soft)', outline: '1px solid var(--color-primary)' },
   '.cm-searchMatch': { backgroundColor: 'var(--color-warning-soft)' },
   '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--color-primary)', color: 'var(--color-primary-contrast)' },
@@ -200,6 +227,23 @@ export class CodeEditor implements OnDestroy {
         autocompletion({ activateOnTyping: true, icons: true }),
         indentationMarkers({ thickness: 1, colors: { light: 'var(--color-border)', dark: 'var(--color-border)', activeLight: 'var(--color-text-muted)', activeDark: 'var(--color-text-muted)' } }),
         search({ top: true }),
+        EditorState.phrases.of({
+          Find: 'Buscar',
+          Replace: 'Reemplazar',
+          next: 'siguiente',
+          previous: 'anterior',
+          all: 'todos',
+          'match case': 'mayúsculas',
+          'by word': 'palabra completa',
+          regexp: 'regex',
+          replace: 'reemplazar',
+          'replace all': 'reemplazar todos',
+          close: 'cerrar',
+          'current match': 'coincidencia actual',
+          'on line': 'en la línea',
+          'Go to line': 'Ir a la línea',
+          go: 'ir',
+        }),
         scrollPastEnd(),
         ...(this.minimap()
           ? [

@@ -42,6 +42,7 @@ export type PtyEvent = { id: string; type: 'data'; data: string } | { id: string
 
 const MAX = 12;
 const sessions = new Map<string, IPty>();
+const cwds = new Map<string, string>();
 let emit: (e: PtyEvent) => void = () => undefined;
 
 export function onPtyEvent(fn: (e: PtyEvent) => void): void {
@@ -81,9 +82,11 @@ export function ptyCreate(id: string, cwd: string, cols: number, rows: number): 
     }
   }
   sessions.set(id, p);
+  cwds.set(id, cwd);
   p.onData((data) => emit({ id, type: 'data', data }));
   p.onExit(({ exitCode }) => {
     sessions.delete(id);
+    cwds.delete(id);
     emit({ id, type: 'exit', code: exitCode });
   });
 }
@@ -107,11 +110,17 @@ export function ptyKill(id: string): void {
   const p = sessions.get(id);
   if (!p) return;
   sessions.delete(id);
+  cwds.delete(id);
   try {
     p.kill();
   } catch {
     /* ya terminó */
   }
+}
+
+/** Pestañas abiertas con el proceso de su shell y la carpeta donde se abrieron (para seguir sesiones de IA). */
+export function ptyList(): { id: string; pid: number; cwd: string }[] {
+  return [...sessions].map(([id, p]) => ({ id, pid: p.pid, cwd: cwds.get(id) ?? '' }));
 }
 
 export function ptyKillAll(): void {

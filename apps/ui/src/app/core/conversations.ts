@@ -14,6 +14,19 @@ export class Conversations {
   readonly version = signal(0);
 
   constructor() {
+    // Cuando termina una sesión de IA en la terminal (claude, codex…), entra en esta conversación:
+    // lo que se le pidió y el resumen de Guardian. Todo centralizado en un solo lugar.
+    window.guardian?.onAiSession?.((ev) => {
+      if (ev.phase !== 'end') return;
+      void this.client
+        .chatTerminalSession({ chatId: this.currentId(), sessionId: ev.sessionId })
+        .then((session) => {
+          if (!session) return;
+          if (!this.currentId()) this.select(session.id);
+          this.changed();
+        })
+        .catch(() => undefined);
+    });
     effect(() => {
       this.client.projectVersion();
       this.client.project().path;

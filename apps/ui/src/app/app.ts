@@ -5,6 +5,7 @@ import { SwUpdate } from '@angular/service-worker';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { GuardianClient } from './core/guardian-client';
+import { TerminalSession } from './core/terminal-session';
 import { UiPrefs } from './core/ui-prefs';
 import { StudioDraft } from './core/studio-draft';
 import { WorkContext } from './core/work-context';
@@ -114,6 +115,11 @@ function readFolded(): Set<string> {
         </span>
       </header>
 
+      @if (termAiAway(); as a) {
+        <button type="button" class="ai-away" (click)="backToTerminal(a.ptyId)" [attr.aria-label]="'Volver a la terminal: ' + a.tool + ' en curso'">
+          <span class="ai-away__dot" aria-hidden="true"></span>Terminal: {{ a.tool }} en curso
+        </button>
+      }
       <main class="content" [class.content--flush]="flush()">
         @defer (on idle) { <app-write-access-banner /> }
         <router-outlet />
@@ -133,6 +139,10 @@ function readFolded(): Set<string> {
     }
   `,
   styles: `
+    .ai-away { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 40; display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-sm); box-shadow: 0 8px 24px color-mix(in srgb, var(--color-text) 14%, transparent); cursor: pointer; }
+    .ai-away__dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-success); animation: ai-away 1.6s ease-in-out infinite; }
+    @keyframes ai-away { 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .ai-away__dot { animation: none; } }
     .shell {
       display: grid;
       grid-template-rows: auto 1fr;
@@ -397,6 +407,13 @@ export class App {
     ),
     { initialValue: this.router.url },
   );
+  private readonly termSession = inject(TerminalSession);
+  /** Una IA trabaja en la terminal y estás en otra sección: aviso para volver. */
+  protected readonly termAiAway = computed(() => (this.url().startsWith('/archivos') && this.termSession.open() ? undefined : this.termSession.aiLive()[0]));
+  protected backToTerminal(ptyId: string): void {
+    this.termSession.showTab(ptyId);
+    void this.router.navigateByUrl('/archivos');
+  }
   constructor() {
     // PWA (teléfono): busca versión nueva al abrir, al volver a la app y cada minuto; si la hay, recarga.
     const sw = inject(SwUpdate);

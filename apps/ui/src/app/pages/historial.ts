@@ -144,6 +144,8 @@ interface HumanItem {
                       @if (ctrlCount(t, 'riesgo-aceptado'); as n) { <span class="q q--warn">! {{ n }} riesgo{{ n === 1 ? '' : 's' }} aceptado{{ n === 1 ? '' : 's' }}</span> }
                       @if (t.rejected.length) { <span class="q q--bad">Guardian frenó {{ t.rejected.length }} intento{{ t.rejected.length === 1 ? '' : 's' }}</span> }
                       @if (t.outOfRules.length) { <span class="q q--warn">{{ t.outOfRules.length }} fuera de reglas</span> }
+                      @if (t.source === 'terminal') { <span class="q q--term" title="Hecho por una IA en la terminal de Guardian, fuera del flujo de propuestas">Terminal · IA</span> }
+                      @if (t.findings?.length) { <span class="q q--bad">{{ t.findings!.length }} problema(s) en lo que cambió</span> }
                     </span>
                   </span>
                   <app-icon class="chev" name="chevron" [size]="18" />
@@ -151,6 +153,9 @@ interface HumanItem {
 
                 @if (open) {
                   <div class="task__body">
+                    @if (t.source === 'terminal') {
+                      <p class="term-note">Esta tarea la hizo una IA desde la terminal de Guardian. Los cambios ya estaban en tus archivos cuando Guardian los revisó: no pasaron por una propuesta que aprobaras antes.</p>
+                    }
                     <section class="panel panel--wide">
                       <h3>Quién hizo qué</h3>
                       <ol class="steps">
@@ -428,6 +433,8 @@ interface HumanItem {
     .act--create { color: var(--color-success); } .act--modify { color: var(--color-info); } .act--delete { color: var(--color-danger); }
     .quick { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--font-xs); }
     .q--ok { color: var(--color-success); } .q--warn { color: var(--color-warning); } .q--bad { color: var(--color-danger); }
+    .q--term { color: var(--color-primary); border-color: var(--color-primary); }
+    .term-note { margin: 0 0 var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-surface-alt); font-size: var(--font-sm); color: var(--color-text-muted); }
 
     .task__body { display: grid; gap: var(--space-4); padding: 0 var(--space-4) var(--space-4); border-top: 1px solid var(--color-border); padding-top: var(--space-4); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-4); align-items: start; }

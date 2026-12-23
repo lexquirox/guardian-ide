@@ -87,6 +87,8 @@ export interface StoredChatMessage {
   task?: ChatTaskInfo;
   /** Aviso de un agente (se unió a la conversación, dejó hallazgos…). */
   agent?: { id: string; name: string; avatar: AgentAvatarDto };
+  /** Sesión de una IA en la terminal (claude, codex…) que Guardian registró y revisó. */
+  terminal?: { sessionId: string; tool: string; files: number; commits: number; findings: number };
 }
 
 /** Una tarea dentro de la conversación: lo que se pidió y en qué quedó. */
@@ -754,6 +756,64 @@ export function addChatAgentNotice(project: GuardianProject, input: { chatId?: s
     agent: { id: input.agent.id, name: input.agent.name, avatar: input.agent.avatar },
     ...(input.task ? { task: { ...input.task, title: input.task.title.slice(0, 200), detail: input.task.detail?.slice(0, 600) } } : {}),
   });
+  session.updatedAt = now;
+  mkdirSync(chatDir(project.root), { recursive: true });
+  writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
+  return session;
+}
+
+/**
+ * Una sesión de IA en la terminal (claude, codex…) entra en la conversación: lo que la persona le
+ * pidió y el resumen de Guardian (archivos, commits y revisión). Así todo queda en un solo lugar y
+ * la IA del chat lo sabe al seguir conversando. Se lee de la auditoría (fuente única de verdad).
+ */
+export function addChatTerminalSession(project: GuardianProject, input: { chatId?: string; sessionId: string }): ChatSession | undefined {
+  const end = new AuditLog(auditFile(project.root))
+    .readAll()
+    .reverse()
+    .find((e) => e.type === 'terminal.ai-session' && e.taskId === input.sessionId && (e.data as { phase?: string })?.phase === 'end');
+  if (!end) return undefined;
+  const d = end.data as {
+    toolName?: string;
+    prompts?: string[];
+    files?: { path: string; action: string; added?: number; removed?: number }[];
+    commits?: { sha: string; subject: string }[];
+    violations?: { message: string; file?: string }[];
+    durationMs?: number;
+    git?: boolean;
+  };
+  const tool = d.toolName ?? 'IA';
+  const files = d.files ?? [];
+  const commits = d.commits ?? [];
+  const findings = d.violations ?? [];
+  const now = new Date().toISOString();
+  let session: ChatSession;
+  try {
+    session = input.chatId ? getChat(project, input.chatId) : { id: randomUUID(), title: `${tool} en la terminal`, createdAt: now, updatedAt: now, messages: [] };
+  } catch {
+    session = { id: randomUUID(), title: `${tool} en la terminal`, createdAt: now, updatedAt: now, messages: [] };
+  }
+  if (session.messages.some((m) => m.terminal?.sessionId === input.sessionId)) return session;
+  const marker = { sessionId: input.sessionId, tool, files: files.length, commits: commits.length, findings: findings.length };
+  const prompts = (d.prompts ?? []).slice(0, 10);
+  if (prompts.length)
+    session.messages.push({ role: 'user', content: redactSecrets(`En la terminal le pedí a ${tool}:\n\n${prompts.map((p) => `- ${p}`).join('\n')}`).text.slice(0, MAX_TEXT), at: end.ts, terminal: marker });
+  const mins = Math.max(1, Math.round((d.durationMs ?? 0) / 60_000));
+  const lines = [`**${tool} trabajó en la terminal** (${mins} min). Guardian registró la sesión en la auditoría y el historial.`];
+  if (d.git === false) lines.push('', 'El proyecto no usa Git: no se pudieron comparar los cambios.');
+  else if (!files.length) lines.push('', 'No cambió archivos.');
+  else {
+    lines.push('', `Cambió ${files.length} archivo(s):`);
+    for (const f of files.slice(0, 15)) lines.push(`- ${f.action === 'create' ? 'nuevo' : f.action === 'delete' ? 'borrado' : 'modificado'} \`${f.path}\` (+${f.added ?? 0} −${f.removed ?? 0})`);
+    if (files.length > 15) lines.push(`- … y ${files.length - 15} más`);
+  }
+  if (commits.length) lines.push('', `Commits: ${commits.slice(0, 5).map((c) => `\`${c.sha.slice(0, 7)}\` ${c.subject}`).join(' · ')}`);
+  if (findings.length) {
+    lines.push('', `**Guardian encontró ${findings.length} problema(s) en lo que cambió:**`);
+    for (const v of findings.slice(0, 8)) lines.push(`- ${v.file ? `\`${v.file}\`: ` : ''}${v.message}`);
+    lines.push('', 'Estos cambios ya están en tus archivos: no pasaron por una propuesta. Pídeme que los corrija si hace falta.');
+  } else if (files.length) lines.push('', 'Guardian revisó los cambios: sin problemas.');
+  session.messages.push({ role: 'assistant', content: redactSecrets(lines.join('\n')).text.slice(0, MAX_TEXT), at: end.ts, terminal: marker });
   session.updatedAt = now;
   mkdirSync(chatDir(project.root), { recursive: true });
   writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));

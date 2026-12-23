@@ -94,6 +94,7 @@ export const ALLOWED_METHODS = [
   'chatList',
   'chatGet',
   'chatSend',
+  'chatTerminalSession',
   'chatAddTask',
   'pentestOverview',
   'pentestRun',

@@ -1,6 +1,15 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { GuardianClient, type TermEventDto } from './guardian-client';
 
+/** Lo que el servicio usa de una pantalla xterm (sin importar xterm aquí). */
+export interface PtyTerminal {
+  open(el: HTMLElement): void;
+  write(data: string): void;
+  dispose(): void;
+  onData(cb: (d: string) => void): unknown;
+  onResize(cb: (s: { cols: number; rows: number }) => void): unknown;
+}
+
 export type BlockStatus = 'running' | 'ok' | 'error' | 'blocked' | 'denied' | 'info';
 
 export interface TermBlock {
@@ -63,6 +72,52 @@ export class TerminalSession {
   private readonly ptyBuffers = new Map<string, string>();
   /** Terminales ya creadas en el escritorio: al volver no se crea otra. */
   readonly ptyStarted = new Set<string>();
+  /**
+   * Pantalla (xterm) de cada pestaña, VIVA aunque cambies de sección: al salir se desengancha del
+   * DOM y al volver se engancha tal cual (historial, colores y el estado exacto de programas a
+   * pantalla completa como Claude Code). Solo se destruye al cerrar la pestaña o cambiar de proyecto.
+   */
+  private readonly views = new Map<string, { term: PtyTerminal; el: HTMLDivElement }>();
+
+  /** Engancha la pantalla de la pestaña en `host` (la crea la primera vez con `make`). */
+  attachPty(id: string, host: HTMLElement, make: () => PtyTerminal): { term: PtyTerminal; fresh: boolean } {
+    const v = this.views.get(id);
+    if (v) {
+      host.appendChild(v.el);
+      return { term: v.term, fresh: false };
+    }
+    const el = document.createElement('div');
+    el.className = 'pty-surface';
+    el.style.cssText = 'position:relative;width:100%;height:100%';
+    host.appendChild(el);
+    const term = make();
+    term.open(el);
+    // Lo que salió antes de que existiera la pantalla (p. ej. al abrir la pestaña).
+    const prev = this.ptyBuffers.get(id);
+    if (prev) term.write(prev);
+    this.ptyBuffers.delete(id);
+    term.onData((d) => this.client.pty.write(id, d));
+    term.onResize(({ cols, rows }) => this.client.pty.resize(id, cols, rows));
+    this.views.set(id, { term, el });
+    return { term, fresh: true };
+  }
+
+  /** La sección se cerró: la pantalla sigue viva, solo sale del DOM. */
+  detachPty(id: string): void {
+    this.views.get(id)?.el.remove();
+  }
+
+  private disposePty(id: string): void {
+    const v = this.views.get(id);
+    if (!v) return;
+    v.el.remove();
+    try {
+      v.term.dispose();
+    } catch {
+      /* ya cerrada */
+    }
+    this.views.delete(id);
+  }
 
   ptyBuffer(id: string): string {
     return this.ptyBuffers.get(id) ?? '';
@@ -70,6 +125,12 @@ export class TerminalSession {
 
   private bufferPty(id: string, ev: { type: 'data'; data: string } | { type: 'exit'; code: number }): void {
     const add = ev.type === 'data' ? ev.data : `\r\n\x1b[2m[El proceso terminó (${ev.code}). Cierra la pestaña o abre una nueva con +]\x1b[0m\r\n`;
+    // Con pantalla viva, la salida va directo a ella (también mientras estás en otra sección).
+    const view = this.views.get(id);
+    if (view) {
+      view.term.write(add);
+      return;
+    }
     const next = (this.ptyBuffers.get(id) ?? '') + add;
     this.ptyBuffers.set(id, next.length > 400_000 ? next.slice(-300_000) : next);
   }
@@ -86,6 +147,7 @@ export class TerminalSession {
     const t = this.tabs().find((x) => x.id === id);
     if (!t || t.kind === 'guardian') return;
     void this.client.pty.kill(id);
+    this.disposePty(id);
     this.ptyHandlers.delete(id);
     this.ptyBuffers.delete(id);
     this.ptyStarted.delete(id);
@@ -109,6 +171,10 @@ export class TerminalSession {
     void this.client.pty.available().then((ok) => {
       this.ptyReady.set(ok);
       if (ok) {
+        window.guardian?.onAiSession?.((ev) =>
+          this.aiLive.update((list) => (ev.phase === 'start' ? [...list.filter((x) => x.ptyId !== ev.ptyId), { ptyId: ev.ptyId, tool: ev.tool }] : list.filter((x) => x.ptyId !== ev.ptyId))),
+        );
+        void window.guardian?.aiSessions?.().then((list) => this.aiLive.set(list.map((x) => ({ ptyId: x.ptyId, tool: x.tool }))));
         this.client.pty.onEvent((ev) => {
           this.bufferPty(ev.id, ev);
           this.ptyHandlers.get(ev.id)?.(ev);
@@ -129,6 +195,7 @@ export class TerminalSession {
         this.blocks.set([]);
         // Las terminales reales se cerraron con el proyecto anterior: se empieza con una «Local» nueva.
         if (this.ptyReady()) {
+          for (const id of [...this.views.keys()]) this.disposePty(id);
           this.ptyHandlers.clear();
           this.ptyBuffers.clear();
           this.ptyStarted.clear();
@@ -140,6 +207,15 @@ export class TerminalSession {
         this.cwd.set('');
       });
     });
+  }
+
+  /** IAs que trabajan ahora en alguna pestaña (claude, codex…): se avisa aunque estés en otra sección. */
+  readonly aiLive = signal<{ ptyId: string; tool: string }[]>([]);
+
+  /** Muestra la pestaña (la terminal está en Archivos). */
+  showTab(id: string): void {
+    if (this.tabs().some((t) => t.id === id)) this.active.set(id);
+    this.open.set(true);
   }
 
   toggle(): void {

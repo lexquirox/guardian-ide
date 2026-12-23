@@ -108,6 +108,13 @@ contextBridge.exposeInMainWorld('guardian', {
     ipcRenderer.on('remote:changed', handler);
     return () => ipcRenderer.removeListener('remote:changed', handler);
   },
+  /** Sesiones de IA en la terminal (claude, codex…): Guardian las audita y avisa al terminar. */
+  aiSessions: () => ipcRenderer.invoke('ai-session:list'),
+  onAiSession: (cb: (ev: unknown) => void) => {
+    const handler = (_e: unknown, ev: unknown) => cb(ev);
+    ipcRenderer.on('ai-session:event', handler);
+    return () => ipcRenderer.removeListener('ai-session:event', handler);
+  },
   /** Equipo: tareas compartidas con otros Guardian del mismo repo. */
   team: (action: string, ...args: unknown[]) => ipcRenderer.invoke('team:call', action, args),
   onTeamChanged: (cb: (st: unknown) => void) => {

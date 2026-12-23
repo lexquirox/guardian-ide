@@ -54,6 +54,10 @@ export interface HistoryTask {
   rejected: { attempt: number; violations: { code: string; message: string; file?: string }[] }[];
   outOfRules: string[];
   steps: HistoryStep[];
+  /** Hecha por una IA en la terminal (claude, codex…) y no por el pipeline de propuestas. */
+  source?: 'terminal';
+  /** Revisión de Guardian sobre lo que cambió esa sesión de terminal. */
+  findings?: { code: string; message: string; file?: string }[];
 }
 
 export interface HistoryManual {
@@ -285,6 +289,56 @@ export function buildHistoryTimeline(entries: AuditEntry[], rules: BusinessRule[
             : `Guardian bloqueó el guardado${blocked.length ? `: ${blocked.join(', ')}` : ''}`,
           ok: saved,
         });
+        break;
+      }
+      case 'terminal.ai-session': {
+        const tool = String(d['toolName'] ?? d['tool'] ?? 'IA');
+        let t = get(e);
+        if (!t) {
+          t = {
+            taskId: e.taskId,
+            at: e.ts,
+            title: `${tool} en la terminal`,
+            task: `Sesión de ${tool} en la terminal de Guardian${d['command'] ? ` (${String(d['command'])})` : ''}`,
+            outcome: 'pending',
+            files: [],
+            context: { attached: [], autoAttached: [], skipped: [], hidden: [], designRefs: [], redactions: 0 },
+            rules: [],
+            controls: [],
+            attempts: 0,
+            aiMs: 0,
+            rejected: [],
+            outOfRules: [],
+            steps: [{ at: e.ts, actor: 'tu', title: `Abriste ${tool} en la terminal`, tone: 'info' }],
+            source: 'terminal',
+          };
+          tasks.set(e.taskId, t);
+        }
+        if (d['phase'] !== 'end') break;
+        const prompts = arr<string>(d['prompts']);
+        const files = arr<{ path: string; action: string; from?: string; added?: number; removed?: number }>(d['files']);
+        const commits = arr<{ sha: string; subject: string }>(d['commits']);
+        const findings = arr<{ code: string; message: string; file?: string }>(d['findings'] ?? d['violations']);
+        if (prompts[0]) t.title = `${tool}: ${taskTitle(prompts[0])}`;
+        for (const p of prompts) t.steps.push({ at: e.ts, actor: 'tu', title: 'Le pediste', detail: p, tone: 'info' });
+        t.files = files.map((f) => ({
+          file: f.path,
+          action: f.action === 'create' ? 'create' : f.action === 'delete' ? 'delete' : 'modify',
+          explanation: [f.from ? `renombrado desde ${f.from}` : '', `+${f.added ?? 0} −${f.removed ?? 0}`].filter(Boolean).join(' · '),
+          applied: true,
+        }));
+        if (files.length)
+          t.steps.push({ at: e.ts, actor: 'ia', title: `Cambió ${plural(files.length, 'archivo', 'archivos')} desde la terminal`, files: files.map((f) => f.path).slice(0, 50), tone: 'info' });
+        else if (d['git'] !== false) t.steps.push({ at: e.ts, actor: 'ia', title: 'No cambió archivos', tone: 'info' });
+        if (commits.length)
+          t.steps.push({ at: e.ts, actor: 'ia', title: `Hizo ${plural(commits.length, 'commit', 'commits')}`, detail: commits.map((c) => `${c.sha.slice(0, 7)} ${c.subject}`).join('\n'), tone: 'info' });
+        if (d['git'] === false) t.steps.push({ at: e.ts, actor: 'guardian', title: 'Sin Git: no se pudieron comparar los cambios', tone: 'warn' });
+        else if (findings.length) {
+          t.findings = findings;
+          t.steps.push({ at: e.ts, actor: 'guardian', title: `Guardian encontró ${plural(findings.length, 'problema', 'problemas')} en lo que cambió`, detail: findings.slice(0, 10).map((v) => `${v.file ? `${v.file}: ` : ''}${v.message}`).join('\n'), tone: 'bad' });
+        } else if (files.length) t.steps.push({ at: e.ts, actor: 'guardian', title: 'Guardian revisó los cambios: sin problemas', tone: 'ok' });
+        t.outcome = 'applied';
+        t.aiMs = Number(d['durationMs'] ?? 0);
         break;
       }
       case 'terminal.command': {

@@ -172,6 +172,7 @@ import {
   agentActivity,
   startAgentAutopilot,
   addChatAgentNotice,
+  addChatTerminalSession,
   agentDraftPrompt,
   agentSuggestPrompt,
   agentsOverview,
@@ -1031,6 +1032,12 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
 
   async chatGet(id: string) {
     return getChat(this.project, id);
+  }
+
+  /** Una sesión de IA de la terminal entra en la conversación (se lee de la auditoría). */
+  async chatTerminalSession(input: { chatId?: string; sessionId: string }) {
+    if (!input || typeof input.sessionId !== 'string' || !/^terminal-[a-z]+-[0-9a-f]{6,32}$/.test(input.sessionId)) throw new Error('Sesión inválida.');
+    return addChatTerminalSession(this.project, { chatId: typeof input.chatId === 'string' ? input.chatId : undefined, sessionId: input.sessionId });
   }
 
   /** Chat con la IA del proyecto: mismas reglas, sin escribir archivos. */

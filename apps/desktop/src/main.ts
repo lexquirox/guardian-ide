@@ -32,7 +32,8 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { onPtyEvent, ptyAvailable, ptyCreate, ptyKill, ptyKillAll, ptyResize, ptyWrite, savePastedImage } from './pty.js';
+import { onPtyEvent, ptyAvailable, ptyCreate, ptyKill, ptyKillAll, ptyList, ptyResize, ptyWrite, savePastedImage } from './pty.js';
+import { AiSessionWatcher } from './ai-sessions.js';
 import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, projectFinalReport, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, regionBaseUrl, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
@@ -250,6 +251,7 @@ function useProject(dir: string): void {
   stopScript();
   stopApiRunners();
   killTerminals();
+  aiSessions.finishAll();
   ptyKillAll();
   const recent = [dir, ...(readSettings().recent ?? []).filter((p) => p !== dir)].slice(0, 8);
   writeSettings({ projectDir: dir, recent });
@@ -1022,6 +1024,16 @@ ipcMain.handle('scripts:run', async (e, id: unknown) => {
 onPtyEvent((ev) => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('pty:event', ev);
 });
+// IA en la terminal (claude, codex, gemini…): lo que cambie queda auditado, revisado y en el historial.
+const aiSessions = new AiSessionWatcher({
+  listPtys: () => ptyList(),
+  loadProject: (root) => loadProject(root),
+  notify: (ev) => {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('ai-session:event', ev);
+  },
+});
+aiSessions.start();
+ipcMain.handle('ai-session:list', (e) => (fromApp(e) ? aiSessions.sessions() : []));
 ipcMain.handle('pty:available', (e) => fromApp(e) && ptyAvailable());
 ipcMain.handle('pty:create', (e, id: unknown, cols: unknown, rows: unknown) => {
   if (!fromApp(e)) throw new Error('Origen no permitido.');
@@ -1174,6 +1186,7 @@ app.on('before-quit', () => {
   stopScript();
   stopApiRunners();
   killTerminals();
+  aiSessions.finishAll();
   ptyKillAll();
 });
 

@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRe
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { RouterLink } from '@angular/router';
 import { GuardianClient } from '../core/guardian-client';
 import { TerminalSession } from '../core/terminal-session';
 
@@ -12,14 +13,36 @@ import { TerminalSession } from '../core/terminal-session';
  */
 @Component({
   selector: 'app-pty-view',
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="host" #host (paste)="onPaste($event)" (dragover)="$event.preventDefault()" (drop)="onDrop($event)"></div>
     @if (note()) { <p class="note" role="status">{{ note() }}</p> }
+    @if (ai(); as a) {
+      <p class="ai" [class.ai--bad]="a.findings" role="status">
+        <span class="ai__dot" [class.ai__dot--live]="a.live" aria-hidden="true"></span>
+        @if (a.live) {
+          <span>Guardian registra esta sesión de {{ a.tool }}: lo que cambie quedará en el historial.</span>
+        } @else {
+          <span>Sesión de {{ a.tool }} registrada: {{ a.files }} archivo(s) · {{ a.commits }} commit(s)@if (a.findings) { · {{ a.findings }} problema(s)}</span>
+          <a routerLink="/historial">Ver en el historial</a>
+          <button type="button" class="ai__close" aria-label="Cerrar" (click)="ai.set(undefined)">×</button>
+        }
+      </p>
+    }
   `,
   styles: `
     :host { display: block; position: relative; height: 100%; min-height: 0; }
-    .host { position: absolute; inset: 0; padding: var(--space-2) 0 0 var(--space-3); }
+    .host { position: absolute; inset: 0; padding: var(--space-2) 0 0 var(--space-3); box-sizing: border-box; }
+    .ai { position: absolute; top: var(--space-2); right: var(--space-3); z-index: 2; display: flex; align-items: center; gap: var(--space-2); max-width: min(560px, 90%); margin: 0; padding: var(--space-1) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); font-size: var(--font-xs); color: var(--color-text-muted); }
+    .ai--bad { border-color: var(--color-danger); }
+    .ai a { color: var(--color-primary); white-space: nowrap; }
+    .ai__dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-success); }
+    .ai__dot--live { animation: ai-pulse 1.6s ease-in-out infinite; }
+    .ai--bad .ai__dot { background: var(--color-danger); }
+    .ai__close { border: 0; background: none; color: inherit; font-size: var(--font-sm); cursor: pointer; padding: 0 var(--space-1); }
+    @keyframes ai-pulse { 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .ai__dot--live { animation: none; } }
     .note { position: absolute; right: var(--space-3); bottom: var(--space-2); margin: 0; padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); background: var(--color-surface); border: 1px solid var(--color-border); font-size: var(--font-xs); color: var(--color-text-muted); }
   `,
 })
@@ -31,6 +54,8 @@ export class PtyView {
   readonly visible = input(true);
   private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
   protected readonly note = signal('');
+  /** Sesión de IA (claude, codex…) que Guardian registra en esta pestaña. */
+  protected readonly ai = signal<{ tool: string; live: boolean; files?: number; commits?: number; findings?: number } | undefined>(undefined);
   private term?: Terminal;
   private fit?: FitAddon;
   private started = false;
@@ -41,36 +66,30 @@ export class PtyView {
       const el = this.host().nativeElement;
       const css = getComputedStyle(document.documentElement);
       const v = (name: string) => css.getPropertyValue(name).trim() || undefined;
-      const term = new Terminal({
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "JetBrains Mono", monospace',
-        fontSize: 13,
-        lineHeight: 1.25,
-        cursorBlink: true,
-        allowProposedApi: false,
-        scrollback: 5000,
-        macOptionIsMeta: true,
-        theme: {
-          background: v('--color-surface-alt'),
-          foreground: v('--color-text'),
-          cursor: v('--color-primary'),
-          selectionBackground: v('--color-primary-soft'),
-        },
-      });
       const fit = new FitAddon();
+      // La pantalla vive en el servicio: si ya existía (volviste de otra sección) se engancha tal cual.
+      const { term } = this.session.attachPty(this.id(), el, () => {
+        const t = new Terminal({
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, "JetBrains Mono", monospace',
+          fontSize: 13,
+          lineHeight: 1.25,
+          cursorBlink: true,
+          allowProposedApi: false,
+          scrollback: 10000,
+          macOptionIsMeta: true,
+          theme: {
+            background: v('--color-surface-alt'),
+            foreground: v('--color-text'),
+            cursor: v('--color-primary'),
+            selectionBackground: v('--color-primary-soft'),
+          },
+        });
+        t.loadAddon(new WebLinksAddon((_e, url) => window.open(url, '_blank', 'noopener')));
+        return t;
+      }) as { term: Terminal; fresh: boolean };
       term.loadAddon(fit);
-      term.loadAddon(new WebLinksAddon((_e, url) => window.open(url, '_blank', 'noopener')));
-      term.open(el);
       this.term = term;
       this.fit = fit;
-      // Al volver de otra sección: se repite lo que salió mientras tanto (el proceso siguió vivo).
-      const prev = this.session.ptyBuffer(this.id());
-      if (prev) term.write(prev);
-      const off = this.session.onPty(this.id(), (ev) => {
-        if (ev.type === 'data') term.write(ev.data);
-        else term.write(`\r\n\x1b[2m[El proceso terminó (${ev.code}). Cierra la pestaña o abre una nueva con +]\x1b[0m\r\n`);
-      });
-      term.onData((d) => this.client.pty.write(this.id(), d));
-      term.onResize(({ cols, rows }) => this.client.pty.resize(this.id(), cols, rows));
       const ro = new ResizeObserver(() => this.refit());
       ro.observe(el);
       this.refit();
@@ -88,10 +107,20 @@ export class PtyView {
           });
       }
       if (this.visible()) term.focus();
+      const offAi = window.guardian?.onAiSession?.((ev) => {
+        if (ev.ptyId !== this.id()) return;
+        this.ai.set(ev.phase === 'start' ? { tool: ev.tool, live: true } : { tool: ev.tool, live: false, files: ev.files ?? 0, commits: ev.commits ?? 0, findings: ev.findings ?? 0 });
+      });
+      void window.guardian?.aiSessions?.().then((list) => {
+        const mine = list.find((x) => x.ptyId === this.id());
+        if (mine && !this.ai()) this.ai.set({ tool: mine.tool, live: true });
+      });
       destroy.onDestroy(() => {
+        offAi?.();
         ro.disconnect();
-        off();
-        term.dispose();
+        fit.dispose();
+        // No se cierra: la pantalla y el proceso siguen vivos hasta que cierres la pestaña.
+        this.session.detachPty(this.id());
       });
     });
     effect(() => {

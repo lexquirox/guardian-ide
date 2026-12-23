@@ -337,6 +337,10 @@ export interface HistoryTaskDto {
   rejected: { attempt: number; violations: { code: string; message: string; file?: string }[] }[];
   outOfRules: string[];
   steps: HistoryStepDto[];
+  /** Hecha por una IA en la terminal (claude, codex…), fuera del flujo de propuestas. */
+  source?: 'terminal';
+  /** Problemas que Guardian encontró en lo que cambió esa sesión de terminal. */
+  findings?: { code: string; message: string; file?: string }[];
 }
 export interface HistoryTimelineDto {
   generatedAt: string;
@@ -1386,6 +1390,8 @@ export interface GuardianApi {
   chatList(): Promise<ChatListItemDto[]>;
   chatGet(id: string): Promise<ChatSessionDto>;
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }>;
+  /** Registra en la conversación una sesión de IA de la terminal (lo que se pidió y lo que cambió). */
+  chatTerminalSession(input: { chatId?: string; sessionId: string }): Promise<ChatSessionDto | undefined>;
   /** Registra una tarea en la conversación (Nueva tarea y chat son la misma conversación). */
   pentestOverview(): Promise<PentestOverviewDto>;
   /** Pruebas automáticas seguras contra tu app (local o un servidor tuyo confirmado). */
@@ -1542,6 +1548,8 @@ export interface ChatMessageDto {
   task?: ChatTaskInfoDto;
   /** Aviso de un agente (se unió a la conversación, dejó hallazgos…). */
   agent?: { id: string; name: string; avatar: AgentAvatarDto };
+  /** Sesión de una IA en la terminal (claude, codex…) que Guardian registró y revisó. */
+  terminal?: { sessionId: string; tool: string; files: number; commits: number; findings: number };
 }
 export interface PentestFindingDto {
   id: string;

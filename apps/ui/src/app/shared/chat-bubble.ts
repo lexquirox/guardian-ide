@@ -218,6 +218,9 @@ const ROUTE_LABEL: Record<string, string> = {
               </article>
             } @else {
             <article class="msg" [class.msg--me]="m.role === 'user'">
+              @if (m.terminal; as tm) {
+                <span class="task-tag term-tag" [class.term-tag--bad]="tm.findings && m.role === 'assistant'"><app-icon name="terminal" [size]="11" /> Terminal · {{ tm.tool }}</span>
+              }
               @if (m.role === 'user' && m.context && (m.context.file || m.context.endpoint)) {
                 <span class="msg__ctx">{{ m.context.file }}{{ m.context.line ? ':' + m.context.line : '' }} {{ m.context.endpoint }}</span>
               }
@@ -374,6 +377,8 @@ const ROUTE_LABEL: Record<string, string> = {
     </ng-template>
   `,
   styles: `
+    .term-tag { color: var(--color-primary); }
+    .term-tag--bad { color: var(--color-danger); }
     .team { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); overflow-x: auto; scrollbar-width: none; }
     .team__label { font-size: var(--font-xs); font-weight: 600; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; flex: none; }
     .team__chip { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: 2px var(--space-2) 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); cursor: pointer; }

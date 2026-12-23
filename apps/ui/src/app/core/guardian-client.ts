@@ -172,6 +172,9 @@ interface DesktopBridge {
   ptyPasteImage(base64: string, mediaType: string): Promise<string>;
   pathForFile(file: File): string;
   onPtyEvent(cb: (ev: { id: string; type: 'data'; data: string } | { id: string; type: 'exit'; code: number }) => void): () => void;
+  /** Sesiones de IA en la terminal (claude, codex…) que Guardian está registrando. */
+  aiSessions?(): Promise<{ ptyId: string; tool: string; startedAt: string }[]>;
+  onAiSession?(cb: (ev: AiSessionEventDto) => void): () => void;
   remoteStatus(): Promise<RemoteStatusDto>;
   remoteEnable(on: boolean): Promise<RemoteStatusDto>;
   remoteAllowDeploy(on: boolean): Promise<RemoteStatusDto>;
@@ -203,6 +206,18 @@ export interface ApiTryResult {
   ms: number;
   headers: Record<string, string>;
   body: string;
+}
+
+/** Aviso del escritorio: una IA de terminal empezó o terminó dentro de una pestaña. */
+export interface AiSessionEventDto {
+  phase: 'start' | 'end';
+  ptyId: string;
+  sessionId: string;
+  tool: string;
+  files?: number;
+  commits?: number;
+  findings?: number;
+  durationMs?: number;
 }
 
 declare global {
@@ -749,6 +764,10 @@ export class GuardianClient implements GuardianApi {
   }
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }> {
     return this.ipc ? this.desktop('chatSend', input) : this.http('POST', '/guardian/chat', input);
+  }
+  /** Registra en la conversación una sesión de IA de la terminal (solo escritorio). */
+  chatTerminalSession(input: { chatId?: string; sessionId: string }): Promise<ChatSessionDto | undefined> {
+    return this.ipc ? this.desktop('chatTerminalSession', input) : Promise.resolve(undefined);
   }
   /** Aplica tal cual un bloque del chat (propuesta sin IA, espera tu aprobación). */
   chatApplyBlock(input: { chatId: string; at: string; block: number }): Promise<ChatApplyResultDto> {
