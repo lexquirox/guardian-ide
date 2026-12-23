@@ -149,5 +149,13 @@
 "Volver a la terminal: {0} en curso": "Вернуться в терминал: {0} работает",
 "Terminal · {0}": "Терминал · {0}",
 "{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} изменил файлов: {1} — {2}",
-"y {0} más": "и ещё {0}"
+"y {0} más": "и ещё {0}",
+"Trabajando en tu computadora": "Работает на вашем компьютере",
+"Sin sesión activa": "Нет активного сеанса",
+"No hay ninguna IA trabajando ahora en la terminal de Guardian.": "Сейчас в терминале Guardian не работает ни один ИИ.",
+"Volver al chat": "Назад в чат",
+"Escribe una indicación para la IA…": "Напишите указание для ИИ…",
+"Lo que envíes llega a la terminal de tu computadora y queda en la auditoría.": "Отправленное попадает в терминал вашего компьютера и записывается в аудит.",
+"Seguir y dar indicaciones": "Следить и давать указания",
+"en tu computadora": "на вашем компьютере"
 }

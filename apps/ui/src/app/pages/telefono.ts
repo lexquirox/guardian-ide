@@ -39,6 +39,13 @@ import { Icon } from '../shared/icon';
       } @else if (!client.project().ready) {
         <p class="offline" role="status">En la computadora no hay un proyecto abierto. <a class="link" routerLink="/panel">Elige uno de tus recientes</a> para chatear sobre él.</p>
       }
+      @if (online() && aiTerminal(); as t) {
+        <a class="ai" routerLink="/terminal-ia" [queryParams]="{ pty: t.ptyId }">
+          <span class="dot dot--live" aria-hidden="true"></span>
+          <span class="ai__text"><strong>Terminal: {{ t.tool }} en curso</strong> en tu computadora</span>
+          <span class="ai__go">Seguir y dar indicaciones</span>
+        </a>
+      }
       <app-chat-bubble [page]="true" />
     </div>
   `,
@@ -61,6 +68,16 @@ import { Icon } from '../shared/icon';
     .bar__nav a:active { background: var(--color-surface-alt); }
     .bar__nav a:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
     .offline { margin: 0; padding: var(--space-2) var(--space-4); background: var(--color-warning-soft); font-size: var(--font-sm); }
+    .ai {
+      display: flex; align-items: center; gap: var(--space-2); flex: none; padding: var(--space-2) var(--space-4);
+      background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface)); border-bottom: 1px solid var(--color-border);
+      color: var(--color-text); text-decoration: none; font-size: var(--font-sm);
+    }
+    .ai__text { flex: 1; min-width: 0; }
+    .ai__go { flex: none; color: var(--color-primary); font-weight: 600; }
+    .dot--live { animation: live 1.4s ease-in-out infinite; }
+    @keyframes live { 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .dot--live { animation: none; } }
     .link { border: 0; background: none; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; }
   `,
 })
@@ -71,16 +88,33 @@ export class Telefono implements OnInit, OnDestroy {
   protected readonly device = computed(() => this.client.relay()?.device?.name ?? 'Tu computadora');
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly checking = signal(false);
+  /** IA (claude, codex…) trabajando ahora en la terminal de la computadora. */
+  protected readonly aiTerminal = signal<{ ptyId: string; tool: string } | null>(null);
 
   ngOnInit(): void {
     // Cada 20 s se comprueba si la computadora sigue en línea (al volver, se recarga el proyecto).
     this.timer = setInterval(() => void this.check(), 20_000);
+    void this.checkTerminal();
+    this.aiTimer = setInterval(() => void this.checkTerminal(), 5000);
     document.addEventListener('visibilitychange', this.onVisible);
   }
 
   ngOnDestroy(): void {
     clearInterval(this.timer);
+    clearInterval(this.aiTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
+  }
+
+  private aiTimer: ReturnType<typeof setInterval> | undefined;
+  private async checkTerminal(): Promise<void> {
+    if (document.hidden || !this.online()) return;
+    try {
+      const list = await this.client.terminalAiList();
+      this.aiTerminal.set(list[0] ?? null);
+    } catch {
+      /* la computadora puede tener una versión anterior sin esta función */
+      this.aiTerminal.set(null);
+    }
   }
 
   private readonly onVisible = () => {

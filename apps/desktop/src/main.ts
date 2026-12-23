@@ -32,9 +32,10 @@ import { allowedPreviewUrl, capturePreview, closePreviewWindow, remoteRun } from
 import { auditRun, auditRuns, auditStatus, cancelAudit, onAuditUpdate, startAudit } from './security-audit.js';
 import { checkClaudeCode } from '@guardian/core/adapters/claude-code';
 import { audit as termAudit, killAll as killTerminals, killCommand, onTermEvent, sendInput, startCommand } from './terminal.js';
-import { onPtyEvent, ptyAvailable, ptyCreate, ptyKill, ptyKillAll, ptyList, ptyResize, ptyWrite, savePastedImage } from './pty.js';
+import { onPtyEvent, ptyAvailable, ptyCreate, ptyKill, ptyKillAll, ptyList, ptyResize, ptyScreen, ptyWrite, savePastedImage } from './pty.js';
+import { isTerminalAiMethod, terminalAiRemote } from './terminal-ai-remote.js';
 import { AiSessionWatcher } from './ai-sessions.js';
-import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, projectFinalReport, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside } from '@guardian/core';
+import { addApiLink, apiLinkDir, ApiLinkError, readApiLinks, setApiLinkScript, ArchitectureError, AuditLog, checkProduction, auditFile, DesignSetupError, parseVaultRef, readKeychainSecret, classifyCommand, createApp, defaultRunApp, ensureRunSetup, findRunApps, gitActionCommands, planPublishJoin, runPublishJoin, type PublishJoinPlan, projectCardSummary, gitDiffAsync, gitFileAtAsync, gitLogAsync, gitShowAsync, gitStatusAsync, gitTopAsync, gitBranches, gitGraph, gitPullRequests, gitSplits, ignoreDirs, ignoreGuardianDir, projectScripts, runGitCommandAsync, uncommittedApplied, projectFinalReport, type GitAction, refreshRunLauncher, initProject, resolveRunApp, writeAccess, loadProject, resolveCd, resolveInside, redactSecrets } from '@guardian/core';
 import { assertSafeBaseUrl, createProvider, presetOf, PROVIDER_PRESETS, regionBaseUrl, testProvider, type ProviderId } from '@guardian/core/adapters/providers';
 
 /**
@@ -283,8 +284,10 @@ const remote = new RemoteLink({
     trail('telefono', method);
     return callHost(method, args);
   },
-  local: (method, args) => {
+  local: (method, args, phoneLabel) => {
     trail('telefono', method);
+    // La sesión de IA de la terminal, vista y dirigida desde el teléfono (solo si hay una IA activa).
+    if (isTerminalAiMethod(method)) return terminalAi(method, args, phoneLabel);
     if (method === 'runState') return Promise.resolve(remoteRun(runSnapshot()));
     const phone = phoneLocal(method, args);
     if (phone) return phone;
@@ -1033,6 +1036,22 @@ const aiSessions = new AiSessionWatcher({
   },
 });
 aiSessions.start();
+const terminalAi = terminalAiRemote({
+  sessions: () => aiSessions.sessions(),
+  screen: (id, n) => ptyScreen(id, n),
+  write: (id, data) => ptyWrite(id, data),
+  audit: (s, e) => {
+    try {
+      new AuditLog(auditFile(s.root)).append('terminal.ai-input', s.sessionId, {
+        tool: s.tool,
+        phone: e.phone,
+        ...(e.text ? { text: redactSecrets(e.text).text } : { key: e.key }),
+      });
+    } catch {
+      /* la auditoría no debe impedir responder */
+    }
+  },
+});
 ipcMain.handle('ai-session:list', (e) => (fromApp(e) ? aiSessions.sessions() : []));
 ipcMain.handle('pty:available', (e) => fromApp(e) && ptyAvailable());
 ipcMain.handle('pty:create', (e, id: unknown, cols: unknown, rows: unknown) => {

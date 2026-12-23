@@ -23,7 +23,7 @@ export interface RemoteSettings {
 export interface RemoteDeps {
   call(method: string, args: unknown[]): Promise<unknown>;
   /** Métodos que resuelve el propio escritorio (la app en ejecución y su vista). */
-  local?(method: string, args: unknown[]): Promise<unknown> | undefined;
+  local?(method: string, args: unknown[], phone: string): Promise<unknown> | undefined;
   info(): Promise<RemoteInfoDto['project']>;
   readSettings(): RemoteSettings;
   writeSettings(s: RemoteSettings): void;
@@ -363,7 +363,7 @@ export class RemoteLink {
       const value =
         method === 'remoteInfo'
           ? ({ device: deviceName(), project: await this.deps.info() } satisfies RemoteInfoDto)
-          : await (this.deps.local?.(method, args) ?? this.deps.call(method, args));
+          : await (this.deps.local?.(method, args, phone) ?? this.deps.call(method, args));
       this.log(phone, method, true);
       reply({ ok: true, value: value ?? null });
     } catch (e) {

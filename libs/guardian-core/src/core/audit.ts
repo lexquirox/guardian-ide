@@ -36,6 +36,7 @@ export type AuditEventType =
   | 'run.permission'
   | 'terminal.command'
   | 'terminal.ai-session'
+  | 'terminal.ai-input'
   | 'progress.updated'
   | 'automation.created'
   | 'automation.step'

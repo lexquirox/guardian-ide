@@ -341,6 +341,12 @@ export function buildHistoryTimeline(entries: AuditEntry[], rules: BusinessRule[
         t.aiMs = Number(d['durationMs'] ?? 0);
         break;
       }
+      case 'terminal.ai-input': {
+        const t = get(e);
+        if (!t) break;
+        t.steps.push({ at: e.ts, actor: 'tu', title: `Desde ${String(d['phone'] ?? 'el teléfono')}`, detail: d['text'] ? String(d['text']) : `Tecla: ${String(d['key'] ?? '')}`, tone: 'info' });
+        break;
+      }
       case 'terminal.command': {
         if (d['phase'] !== 'exit') break;
         const code = d['code'];

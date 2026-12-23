@@ -149,5 +149,13 @@
 "Volver a la terminal: {0} en curso": "टर्मिनल पर लौटें: {0} चल रहा है",
 "Terminal · {0}": "टर्मिनल · {0}",
 "{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} ने {1} फ़ाइल(ें) बदलीं: {2}",
-"y {0} más": "और {0} अन्य"
+"y {0} más": "और {0} अन्य",
+"Trabajando en tu computadora": "आपके कंप्यूटर पर काम कर रहा है",
+"Sin sesión activa": "कोई सक्रिय सत्र नहीं",
+"No hay ninguna IA trabajando ahora en la terminal de Guardian.": "अभी Guardian टर्मिनल में कोई AI काम नहीं कर रहा है।",
+"Volver al chat": "चैट पर वापस",
+"Escribe una indicación para la IA…": "AI के लिए निर्देश लिखें…",
+"Lo que envíes llega a la terminal de tu computadora y queda en la auditoría.": "आप जो भेजते हैं वह आपके कंप्यूटर के टर्मिनल तक पहुँचता है और ऑडिट में दर्ज होता है।",
+"Seguir y dar indicaciones": "देखें और निर्देश दें",
+"en tu computadora": "आपके कंप्यूटर पर"
 }

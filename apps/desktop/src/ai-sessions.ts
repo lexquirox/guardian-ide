@@ -85,8 +85,8 @@ export class AiSessionWatcher {
     this.timer = undefined;
   }
 
-  sessions(): { ptyId: string; tool: string; startedAt: string }[] {
-    return [...this.active.values()].map((a) => ({ ptyId: a.ptyId, tool: a.tool.name, startedAt: a.startedAt }));
+  sessions(): { ptyId: string; sessionId: string; tool: string; startedAt: string; root: string }[] {
+    return [...this.active.values()].map((a) => ({ ptyId: a.ptyId, sessionId: a.id, tool: a.tool.name, startedAt: a.startedAt, root: a.root }));
   }
 
   async tick(): Promise<void> {

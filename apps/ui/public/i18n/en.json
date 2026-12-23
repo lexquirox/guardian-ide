@@ -3444,5 +3444,12 @@
 "Volver a la terminal: {0} en curso": "Back to the terminal: {0} running",
 "Terminal · {0}": "Terminal · {0}",
 "{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} has changed {1} file(s): {2}",
-"y {0} más": "and {0} more"
+"y {0} más": "and {0} more",
+"Trabajando en tu computadora": "Working on your computer",
+"No hay ninguna IA trabajando ahora en la terminal de Guardian.": "No AI is working in the Guardian terminal right now.",
+"Volver al chat": "Back to chat",
+"Escribe una indicación para la IA…": "Write an instruction for the AI…",
+"Lo que envíes llega a la terminal de tu computadora y queda en la auditoría.": "What you send reaches your computer’s terminal and is recorded in the audit log.",
+"Seguir y dar indicaciones": "Follow and give instructions",
+"en tu computadora": "on your computer"
 }

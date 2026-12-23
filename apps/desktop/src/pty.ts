@@ -43,6 +43,52 @@ export type PtyEvent = { id: string; type: 'data'; data: string } | { id: string
 const MAX = 12;
 const sessions = new Map<string, IPty>();
 const cwds = new Map<string, string>();
+
+/**
+ * Espejo de cada terminal: un emulador sin pantalla (xterm headless) que recibe la misma salida.
+ * Permite mostrar en el teléfono la pantalla tal cual se ve (también la de Claude Code, que
+ * redibuja todo el tiempo), sin códigos de control ni texto repetido.
+ */
+interface Mirror {
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  dispose(): void;
+  readonly cols: number;
+  readonly rows: number;
+  readonly buffer: { active: { length: number; getLine(i: number): { translateToString(trim?: boolean): string } | undefined } };
+}
+const mirrors = new Map<string, Mirror>();
+let headless: (new (opts: Record<string, unknown>) => Mirror) | null | undefined;
+function mirrorFor(cols: number, rows: number): Mirror | null {
+  if (headless === undefined) {
+    try {
+      headless = (createRequire(import.meta.url)('@xterm/headless') as { Terminal: new (opts: Record<string, unknown>) => Mirror }).Terminal;
+    } catch {
+      headless = null;
+    }
+  }
+  return headless ? new headless({ cols, rows, scrollback: 3000, allowProposedApi: true }) : null;
+}
+
+/** Últimas `lines` líneas de la terminal tal como se ven (sin colores). */
+export function ptyScreen(id: string, lines = 80): string[] | null {
+  const m = mirrors.get(id);
+  if (!m) return null;
+  const buf = m.buffer.active;
+  const out: string[] = [];
+  for (let i = Math.max(0, buf.length - Math.min(Math.max(lines, 10), 400)); i < buf.length; i++) out.push(buf.getLine(i)?.translateToString(true) ?? '');
+  while (out.length && !out[out.length - 1]!.trim()) out.pop();
+  return out;
+}
+
+function dropMirror(id: string): void {
+  try {
+    mirrors.get(id)?.dispose();
+  } catch {
+    /* ya cerrado */
+  }
+  mirrors.delete(id);
+}
 let emit: (e: PtyEvent) => void = () => undefined;
 
 export function onPtyEvent(fn: (e: PtyEvent) => void): void {
@@ -83,10 +129,16 @@ export function ptyCreate(id: string, cwd: string, cols: number, rows: number): 
   }
   sessions.set(id, p);
   cwds.set(id, cwd);
-  p.onData((data) => emit({ id, type: 'data', data }));
+  const mirror = mirrorFor(opts.cols, opts.rows);
+  if (mirror) mirrors.set(id, mirror);
+  p.onData((data) => {
+    mirror?.write(data);
+    emit({ id, type: 'data', data });
+  });
   p.onExit(({ exitCode }) => {
     sessions.delete(id);
     cwds.delete(id);
+    dropMirror(id);
     emit({ id, type: 'exit', code: exitCode });
   });
 }
@@ -101,6 +153,7 @@ export function ptyWrite(id: string, data: string): void {
 export function ptyResize(id: string, cols: number, rows: number): void {
   try {
     sessions.get(id)?.resize(clamp(cols, 20, 500), clamp(rows, 5, 200));
+    mirrors.get(id)?.resize(clamp(cols, 20, 500), clamp(rows, 5, 200));
   } catch {
     /* la sesión ya terminó */
   }
@@ -111,6 +164,7 @@ export function ptyKill(id: string): void {
   if (!p) return;
   sessions.delete(id);
   cwds.delete(id);
+  dropMirror(id);
   try {
     p.kill();
   } catch {

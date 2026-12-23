@@ -885,6 +885,21 @@ export class GuardianClient implements GuardianApi {
     if (!this.isRelay) return Promise.reject(new Error('Disponible desde el teléfono.'));
     return this.viaRelay('runState', []);
   }
+  /** Teléfono: sesiones de IA (claude, codex…) trabajando ahora en la terminal de la computadora. */
+  terminalAiList(): Promise<{ ptyId: string; sessionId: string; tool: string; startedAt: string }[]> {
+    if (!this.isRelay) return Promise.resolve([]);
+    return this.viaRelay('terminalAiList', []);
+  }
+  /** Teléfono: lo que se ve ahora en esa terminal. */
+  terminalAiScreen(ptyId: string, lines = 120): Promise<{ ptyId: string; tool: string; startedAt: string; lines: string[] }> {
+    if (!this.isRelay) return Promise.reject(new Error('Disponible desde el teléfono.'));
+    return this.viaRelay('terminalAiScreen', [ptyId, lines]);
+  }
+  /** Teléfono: escribirle a la IA de la terminal (texto + Enter) o pulsar una tecla permitida. */
+  terminalAiSend(ptyId: string, input: { text: string } | { key: string }): Promise<{ ok: boolean }> {
+    if (!this.isRelay) return Promise.reject(new Error('Disponible desde el teléfono.'));
+    return this.viaRelay('terminalAiSend', [ptyId, input]);
+  }
   /** Teléfono: captura de una web en ejecución, a tamaño de teléfono. */
   runPreview(url: string, path: string, size: { width: number; height: number }): Promise<RunPreviewDto> {
     if (!this.isRelay) return Promise.reject(new Error('Disponible desde el teléfono.'));

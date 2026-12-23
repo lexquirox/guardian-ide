@@ -149,5 +149,13 @@
 "Volver a la terminal: {0} en curso": "Zurück zum Terminal: {0} läuft",
 "Terminal · {0}": "Terminal · {0}",
 "{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} hat {1} Datei(en) geändert: {2}",
-"y {0} más": "und {0} weitere"
+"y {0} más": "und {0} weitere",
+"Trabajando en tu computadora": "Arbeitet auf deinem Computer",
+"Sin sesión activa": "Keine aktive Sitzung",
+"No hay ninguna IA trabajando ahora en la terminal de Guardian.": "Gerade arbeitet keine KI im Guardian-Terminal.",
+"Volver al chat": "Zurück zum Chat",
+"Escribe una indicación para la IA…": "Schreib eine Anweisung für die KI…",
+"Lo que envíes llega a la terminal de tu computadora y queda en la auditoría.": "Was du sendest, landet im Terminal deines Computers und im Audit-Protokoll.",
+"Seguir y dar indicaciones": "Verfolgen und Anweisungen geben",
+"en tu computadora": "auf deinem Computer"
 }

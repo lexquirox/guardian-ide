@@ -149,5 +149,13 @@
 "Volver a la terminal: {0} en curso": "Torna al terminale: {0} in corso",
 "Terminal · {0}": "Terminale · {0}",
 "{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} ha modificato {1} file: {2}",
-"y {0} más": "e altri {0}"
+"y {0} más": "e altri {0}",
+"Trabajando en tu computadora": "Al lavoro sul tuo computer",
+"Sin sesión activa": "Nessuna sessione attiva",
+"No hay ninguna IA trabajando ahora en la terminal de Guardian.": "Nessuna IA sta lavorando ora nel terminale di Guardian.",
+"Volver al chat": "Torna alla chat",
+"Escribe una indicación para la IA…": "Scrivi un’indicazione per l’IA…",
+"Lo que envíes llega a la terminal de tu computadora y queda en la auditoría.": "Ciò che invii arriva al terminale del tuo computer e resta nell’audit.",
+"Seguir y dar indicaciones": "Segui e dai indicazioni",
+"en tu computadora": "sul tuo computer"
 }

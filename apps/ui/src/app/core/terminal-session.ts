@@ -187,8 +187,13 @@ export class TerminalSession {
     });
     // Al cambiar de proyecto: el escritorio detiene los procesos; aquí se limpia.
     effect(() => {
-      this.client.projectVersion();
+      const version = this.client.projectVersion();
       const path = this.client.project().path ?? '';
+      // Solo al cambiar DE VERDAD de proyecto. Releer el mismo proyecto (pasa al navegar entre
+      // secciones) no debe cerrar las terminales ni dejar a Claude corriendo sin pestaña.
+      const key = `${version}|${path}`;
+      if (key === this.projectKey) return;
+      this.projectKey = key;
       untracked(() => {
         this.historyKey = `guardian.term.history.${path}`;
         this.history.set(readHistory(this.historyKey));
@@ -209,12 +214,21 @@ export class TerminalSession {
     });
   }
 
+  private projectKey: string | undefined;
+
   /** IAs que trabajan ahora en alguna pestaña (claude, codex…): se avisa aunque estés en otra sección. */
   readonly aiLive = signal<{ ptyId: string; tool: string }[]>([]);
 
   /** Muestra la pestaña (la terminal está en Archivos). */
   showTab(id: string): void {
-    if (this.tabs().some((t) => t.id === id)) this.active.set(id);
+    // Si la pestaña no está en pantalla pero su proceso sigue vivo (p. ej. Claude), se recupera:
+    // la pantalla se vuelve a enganchar a esa terminal en lugar de abrir una nueva.
+    if (!this.tabs().some((t) => t.id === id)) {
+      const n = this.tabs().filter((t) => t.kind === 'shell').length;
+      this.tabs.update((list) => [...list, { id, kind: 'shell', title: n ? `Local (${n + 1})` : 'Local' }]);
+      this.ptyStarted.add(id);
+    }
+    this.active.set(id);
     this.open.set(true);
   }
 
