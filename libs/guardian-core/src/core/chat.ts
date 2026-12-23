@@ -207,6 +207,39 @@ export function getChat(project: GuardianProject, id: string): ChatSession {
   return JSON.parse(readFileSync(file, 'utf8')) as ChatSession;
 }
 
+/** Conversación activa del proyecto, compartida entre la computadora y el teléfono. */
+function currentFile(root: string): string {
+  return join(root, '.guardian', 'chat-actual.json');
+}
+
+/**
+ * Cuál conversación está abierta y cuándo cambió por última vez. Si nadie eligió una, la más
+ * reciente. `updatedAt` permite a cada dispositivo saber si debe recargarla.
+ */
+export function getCurrentChat(project: GuardianProject): { id: string | null; updatedAt: string | null } {
+  let id: string | null = null;
+  try {
+    const raw = JSON.parse(readFileSync(currentFile(project.root), 'utf8')) as { id?: unknown };
+    if (typeof raw.id === 'string' && existsSync(sessionFile(project.root, raw.id))) id = raw.id;
+  } catch {
+    /* sin elección guardada */
+  }
+  if (!id) id = listChats(project)[0]?.id ?? null;
+  if (!id) return { id: null, updatedAt: null };
+  try {
+    return { id, updatedAt: getChat(project, id).updatedAt };
+  } catch {
+    return { id: null, updatedAt: null };
+  }
+}
+
+/** Marca la conversación activa (la siguen los demás dispositivos). `null` = ninguna. */
+export function setCurrentChat(project: GuardianProject, id: string | null): void {
+  if (id !== null && !existsSync(sessionFile(project.root, id))) throw new Error('La conversación no existe.');
+  mkdirSync(join(project.root, '.guardian'), { recursive: true });
+  writeFileSync(currentFile(project.root), JSON.stringify({ id, at: new Date().toISOString() }));
+}
+
 /** Imagen guardada de una conversación (para volver a mostrarla en la UI). */
 export function chatImage(project: GuardianProject, id: string, file: string): { mediaType: string; base64: string } {
   const session = getChat(project, id);

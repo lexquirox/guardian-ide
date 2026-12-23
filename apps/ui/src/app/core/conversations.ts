@@ -32,12 +32,49 @@ export class Conversations {
     effect(() => {
       this.client.projectVersion();
       this.client.project().path;
-      untracked(() => this.currentId.set(this.read()));
+      untracked(() => {
+        this.currentId.set(this.read());
+        this.lastSeen = undefined;
+        void this.sync();
+      });
     });
+    // Computadora y teléfono siguen la misma conversación y ven sus avances sin recargar:
+    // cada pocos segundos (solo con la pantalla visible) se pregunta cuál está activa y si cambió.
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void this.sync();
+    }, 4000);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void this.sync());
+    void timer;
   }
 
-  select(id: string | undefined): void {
+  /** Última versión vista de la conversación activa (id + fecha de cambio). */
+  private lastSeen: string | undefined;
+  private syncing = false;
+
+  /** Sigue la conversación activa compartida y recarga si cambió en otro lado. */
+  private async sync(): Promise<void> {
+    if (this.syncing) return;
+    this.syncing = true;
+    try {
+      const cur = await this.client.chatCurrent();
+      if (!cur.id) return;
+      const seen = `${cur.id}@${cur.updatedAt}`;
+      if (cur.id !== this.currentId()) this.select(cur.id, false);
+      if (seen !== this.lastSeen) {
+        if (this.lastSeen !== undefined) this.changed();
+        this.lastSeen = seen;
+      }
+    } catch {
+      /* sin conexión: se intenta en la próxima vuelta */
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  /** Abre una conversación. Con `share` (por defecto) también la ven los demás dispositivos. */
+  select(id: string | undefined, share = true): void {
     this.currentId.set(id);
+    if (share) void this.client.chatSetCurrent(id ?? null).catch(() => undefined);
     try {
       const k = this.key();
       if (k) {
@@ -51,6 +88,11 @@ export class Conversations {
 
   changed(): void {
     this.version.update((v) => v + 1);
+    // Lo que cambió aquí ya lo tenemos: que la próxima comprobación no recargue de nuevo.
+    void this.client
+      .chatCurrent()
+      .then((cur) => cur.id && (this.lastSeen = `${cur.id}@${cur.updatedAt}`))
+      .catch(() => undefined);
   }
 
   private key(): string | undefined {

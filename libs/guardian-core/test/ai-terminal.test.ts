@@ -159,3 +159,18 @@ test('terminal con IA: la foto funciona con la carpeta de auditoría en .gitigno
   writeFileSync(join(dir, 'src', 'pedidos.ts'), 'export const a = 3;\n');
   assert.deepEqual(diffSnapshots(dir, a, snapshotTree(dir)).files.map((f) => f.path), ['src/pedidos.ts']);
 });
+
+test('conversación activa: compartida entre dispositivos y la más reciente por defecto', async () => {
+  const { getCurrentChat, setCurrentChat } = await import('../src/core/index.js');
+  const dir = repo();
+  const p = loadProject(dir);
+  assert.deepEqual(getCurrentChat(p), { id: null, updatedAt: null });
+  const s = finishAiSession({ id: 'ai-9', tool: { id: 'claude', name: 'Claude Code' }, root: dir, command: 'claude', startedAt: new Date().toISOString(), before: snapshotTree(dir) }, p);
+  void s;
+  writeFileSync(join(dir, 'src', 'pedidos.ts'), 'export const a = 9;\n');
+  const a = addChatTerminalSession(p, { sessionId: 'ai-9' })!;
+  assert.equal(getCurrentChat(p).id, a.id, 'sin elección: la más reciente');
+  setCurrentChat(p, a.id);
+  assert.equal(getCurrentChat(p).id, a.id);
+  assert.throws(() => setCurrentChat(p, '00000000-0000-0000-0000-000000000000'), /no existe/);
+});

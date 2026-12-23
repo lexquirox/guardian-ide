@@ -1,7 +1,8 @@
 node_modules/
 dist/
 out/
-release/
+# Solo la carpeta de instaladores de la raíz (no scripts/release, que sí se versiona).
+/release/
 .angular/
 *.tsbuildinfo
 .env

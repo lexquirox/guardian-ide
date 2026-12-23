@@ -173,6 +173,8 @@ import {
   startAgentAutopilot,
   addChatAgentNotice,
   addChatTerminalSession,
+  getCurrentChat,
+  setCurrentChat,
   agentDraftPrompt,
   agentSuggestPrompt,
   agentsOverview,
@@ -1032,6 +1034,16 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
 
   async chatGet(id: string) {
     return getChat(this.project, id);
+  }
+
+  /** Conversación activa compartida entre la computadora y el teléfono. */
+  async chatCurrent() {
+    return getCurrentChat(this.project);
+  }
+
+  async chatSetCurrent(id: string | null) {
+    if (id !== null && typeof id !== 'string') throw new Error('Conversación inválida.');
+    setCurrentChat(this.project, id);
   }
 
   /** Una sesión de IA de la terminal entra en la conversación (se lee de la auditoría). */

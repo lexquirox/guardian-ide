@@ -767,6 +767,13 @@ export class GuardianClient implements GuardianApi {
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }> {
     return this.ipc ? this.desktop('chatSend', input) : this.http('POST', '/guardian/chat', input);
   }
+  /** Conversación activa compartida entre la computadora y el teléfono. */
+  chatCurrent(): Promise<{ id: string | null; updatedAt: string | null }> {
+    return this.ipc ? this.desktop('chatCurrent') : this.http('GET', '/guardian/chat/current');
+  }
+  chatSetCurrent(id: string | null): Promise<void> {
+    return this.ipc ? this.desktop('chatSetCurrent', id) : this.http('POST', '/guardian/chat/current', { id });
+  }
   /** Registra en la conversación una sesión de IA de la terminal (solo escritorio). */
   chatTerminalSession(input: { chatId?: string; sessionId: string }): Promise<ChatSessionDto | undefined> {
     return this.ipc ? this.desktop('chatTerminalSession', input) : Promise.resolve(undefined);

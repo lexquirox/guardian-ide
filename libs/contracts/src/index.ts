@@ -800,6 +800,8 @@ export const REMOTE_METHODS = [
   'automationUpdate',
   'chatList',
   'chatGet',
+  'chatCurrent',
+  'chatSetCurrent',
   'chatSend',
   'chatAddTask',
   'chatUpdateTask',
@@ -1392,6 +1394,9 @@ export interface GuardianApi {
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }>;
   /** Registra en la conversación una sesión de IA de la terminal (lo que se pidió y lo que cambió). */
   chatTerminalSession(input: { chatId?: string; sessionId: string }): Promise<ChatSessionDto | undefined>;
+  /** Conversación activa compartida entre dispositivos, y cuándo cambió. */
+  chatCurrent(): Promise<{ id: string | null; updatedAt: string | null }>;
+  chatSetCurrent(id: string | null): Promise<void>;
   /** Registra una tarea en la conversación (Nueva tarea y chat son la misma conversación). */
   pentestOverview(): Promise<PentestOverviewDto>;
   /** Pruebas automáticas seguras contra tu app (local o un servidor tuyo confirmado). */

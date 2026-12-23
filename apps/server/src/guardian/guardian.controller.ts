@@ -856,6 +856,20 @@ export class GuardianController {
     return this.guardian.chatList();
   }
 
+  /** Conversación activa compartida entre dispositivos. */
+  @Get('chat/current')
+  chatCurrent() {
+    return this.guardian.chatCurrent();
+  }
+
+  @Post('chat/current')
+  @HttpCode(204)
+  async chatSetCurrent(@Body() body: unknown) {
+    const id = (body as { id?: unknown } | null)?.id;
+    if (id !== null && (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id))) throw new BadRequestException('Conversación inválida.');
+    await this.guardian.chatSetCurrent(id as string | null);
+  }
+
   @Get('chats/:id')
   async chat(@Param('id') id: string) {
     try {
