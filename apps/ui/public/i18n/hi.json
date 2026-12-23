@@ -147,5 +147,7 @@
 "Le pediste": "आपका अनुरोध",
 "Terminal: {0} en curso": "टर्मिनल: {0} चल रहा है",
 "Volver a la terminal: {0} en curso": "टर्मिनल पर लौटें: {0} चल रहा है",
-"Terminal · {0}": "टर्मिनल · {0}"
+"Terminal · {0}": "टर्मिनल · {0}",
+"{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} ने {1} फ़ाइल(ें) बदलीं: {2}",
+"y {0} más": "और {0} अन्य"
 }

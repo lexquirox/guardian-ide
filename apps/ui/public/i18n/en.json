@@ -3442,5 +3442,7 @@
 "Le pediste": "You asked",
 "Terminal: {0} en curso": "Terminal: {0} running",
 "Volver a la terminal: {0} en curso": "Back to the terminal: {0} running",
-"Terminal · {0}": "Terminal · {0}"
+"Terminal · {0}": "Terminal · {0}",
+"{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} has changed {1} file(s): {2}",
+"y {0} más": "and {0} more"
 }

@@ -172,7 +172,7 @@ export class TerminalSession {
       this.ptyReady.set(ok);
       if (ok) {
         window.guardian?.onAiSession?.((ev) =>
-          this.aiLive.update((list) => (ev.phase === 'start' ? [...list.filter((x) => x.ptyId !== ev.ptyId), { ptyId: ev.ptyId, tool: ev.tool }] : list.filter((x) => x.ptyId !== ev.ptyId))),
+          this.aiLive.update((list) => (ev.phase === 'end' ? list.filter((x) => x.ptyId !== ev.ptyId) : [...list.filter((x) => x.ptyId !== ev.ptyId), { ptyId: ev.ptyId, tool: ev.tool }])),
         );
         void window.guardian?.aiSessions?.().then((list) => this.aiLive.set(list.map((x) => ({ ptyId: x.ptyId, tool: x.tool }))));
         this.client.pty.onEvent((ev) => {

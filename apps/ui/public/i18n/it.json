@@ -147,5 +147,7 @@
 "Le pediste": "La tua richiesta",
 "Terminal: {0} en curso": "Terminale: {0} in corso",
 "Volver a la terminal: {0} en curso": "Torna al terminale: {0} in corso",
-"Terminal · {0}": "Terminale · {0}"
+"Terminal · {0}": "Terminale · {0}",
+"{0} lleva {1} archivo(s) cambiado(s): {2}": "{0} ha modificato {1} file: {2}",
+"y {0} más": "e altri {0}"
 }

@@ -18,6 +18,8 @@ export class Conversations {
     // lo que se le pidió y el resumen de Guardian. Todo centralizado en un solo lugar.
     window.guardian?.onAiSession?.((ev) => {
       if (ev.phase !== 'end') return;
+      // Sin cambios, commits ni hallazgos no hace falta tarjeta: queda en el historial.
+      if (!ev.files && !ev.commits && !ev.findings) return;
       void this.client
         .chatTerminalSession({ chatId: this.currentId(), sessionId: ev.sessionId })
         .then((session) => {

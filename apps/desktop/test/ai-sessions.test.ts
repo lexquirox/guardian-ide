@@ -25,25 +25,45 @@ test('vigilante: claude dentro de una pestaña abre y cierra una sesión auditad
     { pid: 102, ppid: 101, command: 'npm test' },
   ];
   const events: AiSessionEvent[] = [];
+  let fail = false;
   const w = new AiSessionWatcher({
-    listPtys: () => [{ id: 'tab-1', pid: 100, cwd: root }],
+    // Dos pestañas «ven» la misma IA (p. ej. una pestaña vieja que quedó viva): debe contar una vez.
+    listPtys: () => [{ id: 'tab-1', pid: 100, cwd: root }, { id: 'tab-2', pid: 100, cwd: root }],
     loadProject: (r) => loadProject(r),
     notify: (e) => events.push(e),
-    processes: async () => procs,
+    processes: async () => (fail ? null : procs),
+    progressMs: 0,
   });
 
   await w.tick();
-  assert.deepEqual(events.map((e) => [e.phase, e.tool]), [['start', 'Claude Code']]);
+  assert.deepEqual(events.filter((e) => e.phase === 'start').map((e) => e.tool), ['Claude Code']);
   assert.equal(w.sessions().length, 1);
   await w.tick();
-  assert.equal(events.length, 1, 'mientras sigue corriendo no se repite');
+  assert.equal(events.filter((e) => e.phase === 'start').length, 1, 'mientras sigue corriendo no se repite');
 
+  // ps falla o tarda: la sesión NO se cierra.
+  fail = true;
+  await w.tick();
+  fail = false;
+  assert.equal(w.sessions().length, 1, 'un ps fallido no cierra la sesión');
+
+  // Avance en vivo con los archivos cambiados.
   writeFileSync(join(root, 'app.ts'), 'export const x = 2;\n');
+  await w.tick();
+  const prog = events.find((e) => e.phase === 'progress');
+  assert.deepEqual(prog?.paths, ['app.ts']);
+
+  // Claude termina: se confirma en 3 revisiones seguidas antes de cerrar.
   procs = [{ pid: 100, ppid: 1, command: '/bin/zsh -l' }];
   await w.tick();
-  assert.equal(events[1]?.phase, 'end');
-  assert.equal(events[1]?.files, 1);
+  await w.tick();
+  assert.equal(w.sessions().length, 1, 'aún no: falta confirmar');
+  await w.tick();
+  const end = events.find((e) => e.phase === 'end');
+  assert.equal(end?.files, 1);
+  assert.deepEqual(end?.paths, ['app.ts']);
   assert.equal(w.sessions().length, 0);
+  assert.equal(events.filter((e) => e.phase === 'start').length, 1, 'una sola sesión aunque dos pestañas la vieran');
 
   const t = buildHistoryTimeline(new AuditLog(auditFile(root)).readAll(), [], []).tasks.find((x) => x.source === 'terminal');
   assert.deepEqual(t?.files.map((f) => f.file), ['app.ts']);

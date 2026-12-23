@@ -22,7 +22,11 @@ import { TerminalSession } from '../core/terminal-session';
       <p class="ai" [class.ai--bad]="a.findings" role="status">
         <span class="ai__dot" [class.ai__dot--live]="a.live" aria-hidden="true"></span>
         @if (a.live) {
-          <span>Guardian registra esta sesión de {{ a.tool }}: lo que cambie quedará en el historial.</span>
+          @if (a.paths?.length) {
+            <span [title]="a.paths!.join('\n')">{{ a.tool }} lleva {{ a.files }} archivo(s) cambiado(s): {{ a.paths!.slice(0, 3).join(', ') }}@if (a.paths!.length > 3) { y {{ a.paths!.length - 3 }} más}</span>
+          } @else {
+            <span>Guardian registra esta sesión de {{ a.tool }}: lo que cambie quedará en el historial.</span>
+          }
         } @else {
           <span>Sesión de {{ a.tool }} registrada: {{ a.files }} archivo(s) · {{ a.commits }} commit(s)@if (a.findings) { · {{ a.findings }} problema(s)}</span>
           <a routerLink="/historial">Ver en el historial</a>
@@ -55,7 +59,7 @@ export class PtyView {
   private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
   protected readonly note = signal('');
   /** Sesión de IA (claude, codex…) que Guardian registra en esta pestaña. */
-  protected readonly ai = signal<{ tool: string; live: boolean; files?: number; commits?: number; findings?: number } | undefined>(undefined);
+  protected readonly ai = signal<{ tool: string; live: boolean; files?: number; commits?: number; findings?: number; paths?: string[] } | undefined>(undefined);
   private term?: Terminal;
   private fit?: FitAddon;
   private started = false;
@@ -109,7 +113,13 @@ export class PtyView {
       if (this.visible()) term.focus();
       const offAi = window.guardian?.onAiSession?.((ev) => {
         if (ev.ptyId !== this.id()) return;
-        this.ai.set(ev.phase === 'start' ? { tool: ev.tool, live: true } : { tool: ev.tool, live: false, files: ev.files ?? 0, commits: ev.commits ?? 0, findings: ev.findings ?? 0 });
+        this.ai.set(
+          ev.phase === 'start'
+            ? { tool: ev.tool, live: true }
+            : ev.phase === 'progress'
+              ? { tool: ev.tool, live: true, files: ev.files ?? 0, paths: ev.paths ?? [] }
+              : { tool: ev.tool, live: false, files: ev.files ?? 0, commits: ev.commits ?? 0, findings: ev.findings ?? 0, paths: ev.paths ?? [] },
+        );
       });
       void window.guardian?.aiSessions?.().then((list) => {
         const mine = list.find((x) => x.ptyId === this.id());

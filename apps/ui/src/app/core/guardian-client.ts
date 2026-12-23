@@ -210,7 +210,7 @@ export interface ApiTryResult {
 
 /** Aviso del escritorio: una IA de terminal empezó o terminó dentro de una pestaña. */
 export interface AiSessionEventDto {
-  phase: 'start' | 'end';
+  phase: 'start' | 'progress' | 'end';
   ptyId: string;
   sessionId: string;
   tool: string;
@@ -218,6 +218,8 @@ export interface AiSessionEventDto {
   commits?: number;
   findings?: number;
   durationMs?: number;
+  /** Archivos cambiados hasta ahora (en vivo y al terminar). */
+  paths?: string[];
 }
 
 declare global {
