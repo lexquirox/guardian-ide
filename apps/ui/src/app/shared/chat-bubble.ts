@@ -521,8 +521,8 @@ const ROUTE_LABEL: Record<string, string> = {
     .error { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-warning-soft); color: var(--color-danger); font-size: var(--font-sm); }
     .team { flex: none; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface)); font-size: var(--font-xs); }
     .team p { margin: 0; }
-    .team__row { display: flex; align-items: center; gap: var(--space-2); }
-    .team__who { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-sm); }
+    .team__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+    .team__who { flex: 1 1 auto; min-width: 0; white-space: nowrap; display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-sm); }
     .team__dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-success); }
     .team__dot--live { animation: team-pulse 1.6s ease-in-out infinite; }
     @keyframes team-pulse { 50% { opacity: 0.35; } }

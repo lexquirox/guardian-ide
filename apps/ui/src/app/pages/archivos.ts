@@ -538,9 +538,9 @@ function numbered(sel: EditorSelection): string {
     .crumbs { display: flex; align-items: center; gap: var(--space-1); min-width: 0; overflow: hidden; color: var(--color-text-muted); font-size: var(--font-xs); white-space: nowrap; }
     .crumb--last { color: var(--color-text); }
     .sep { width: 1px; height: 20px; background: var(--color-border); }
-    .btn-save { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 30px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--color-primary); color: var(--color-primary-contrast); font-size: var(--font-xs); cursor: pointer; }
+    .btn-save { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: var(--space-1); min-height: 30px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--color-primary); color: var(--color-primary-contrast); font-size: var(--font-xs); cursor: pointer; }
     .btn-save[disabled] { opacity: 0.45; cursor: default; }
-    .tool { min-height: 30px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--color-surface-alt); color: var(--color-text); font-size: var(--font-xs); cursor: pointer; }
+    .tool { flex: none; white-space: nowrap; min-height: 30px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--color-surface-alt); color: var(--color-text); font-size: var(--font-xs); cursor: pointer; }
     .tool:hover { background: var(--color-primary-soft); }
     .tool--run { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-success); text-decoration: none; }
     .icon-btn { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); cursor: pointer; }

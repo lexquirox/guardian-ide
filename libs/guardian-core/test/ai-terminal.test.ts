@@ -179,14 +179,21 @@ test('addChatTerminalMessage guarda el mensaje para la IA de la terminal en la c
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const { addChatTerminalMessage, getChat } = await import('../src/core/chat.ts');
+  const { addChatTerminalMessage, addChatTerminalSession, getChat } = await import('../src/core/chat.ts');
   const root = mkdtempSync(join(tmpdir(), 'g-chat-'));
   const project = { root } as never;
   const s = addChatTerminalMessage(project, { sessionId: 'terminal-claude-abc123', tool: 'claude', text: 'agrega pruebas\nal login', from: 'Mi teléfono' });
   assert.equal(s.messages.length, 1);
-  assert.match(s.messages[0]!.content, /Para claude \(terminal\) · desde Mi teléfono/);
+  assert.match(s.messages[0]!.content, /^Para claude \(terminal\) · desde Mi teléfono: agrega pruebas al login$/);
   assert.equal(s.messages[0]!.terminal?.sessionId, 'terminal-claude-abc123');
   const again = addChatTerminalMessage(project, { chatId: s.id, sessionId: 'terminal-claude-abc123', tool: 'claude', text: 'y documenta' });
   assert.equal(getChat(project, again.id).messages.length, 2);
   assert.throws(() => addChatTerminalMessage(project, { sessionId: 'terminal-claude-abc123', tool: 'claude', text: '   ' }));
+  // Al terminar la sesión, su resumen entra igual aunque ya le hayas escrito desde el chat.
+  const { AuditLog } = await import('../src/core/audit.ts');
+  const { auditFile } = await import('../src/core/config.ts');
+  new AuditLog(auditFile(root)).append('terminal.ai-session', 'terminal-claude-abc123', { phase: 'end', toolName: 'claude', files: [{ path: 'a.ts', action: 'modify' }], prompts: ['x'] });
+  const withEnd = addChatTerminalSession(project, { chatId: s.id, sessionId: 'terminal-claude-abc123' });
+  assert.equal(withEnd?.messages.length, 3);
+  assert.equal(withEnd?.messages.at(-1)?.role, 'assistant');
 });

@@ -467,7 +467,7 @@ export class App {
   /** Pantallas a pantalla completa (sin menú): bienvenida y ventanas de vista previa. */
   protected readonly bare = computed(() => {
     const u = this.url();
-    return u.startsWith('/bienvenida') || u.startsWith('/nueva-app') || u.startsWith('/chat') || u.startsWith('/vincular') || u.startsWith('/estudio') || u.startsWith('/conversacion') || u.includes('ventana=1');
+    return u.startsWith('/bienvenida') || u.startsWith('/nueva-app') || u.startsWith('/chat') || u.startsWith('/terminal-ia') || u.startsWith('/vincular') || u.startsWith('/estudio') || u.startsWith('/conversacion') || u.includes('ventana=1');
   });
   protected readonly studio = computed(() => this.url().startsWith('/estudio'));
   /** En «Conversación y tareas» el chat ya ocupa la página: sin burbuja flotante. */

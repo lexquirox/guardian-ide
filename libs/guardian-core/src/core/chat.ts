@@ -826,10 +826,13 @@ export function addChatTerminalSession(project: GuardianProject, input: { chatId
   } catch {
     session = { id: randomUUID(), title: `${tool} en la terminal`, createdAt: now, updatedAt: now, messages: [] };
   }
-  if (session.messages.some((m) => m.terminal?.sessionId === input.sessionId)) return session;
+  // Ya está el resumen de esa sesión (los mensajes que le escribiste a la IA no cuentan como resumen).
+  if (session.messages.some((m) => m.role === 'assistant' && m.terminal?.sessionId === input.sessionId)) return session;
   const marker = { sessionId: input.sessionId, tool, files: files.length, commits: commits.length, findings: findings.length };
   const prompts = (d.prompts ?? []).slice(0, 10);
-  if (prompts.length)
+  // Si ya le escribiste desde el chat, sus indicaciones ya están en el hilo: no se repiten.
+  const typedHere = session.messages.some((m) => m.role === 'user' && m.terminal?.sessionId === input.sessionId);
+  if (prompts.length && !typedHere)
     session.messages.push({ role: 'user', content: redactSecrets(`En la terminal le pedí a ${tool}:\n\n${prompts.map((p) => `- ${p}`).join('\n')}`).text.slice(0, MAX_TEXT), at: end.ts, terminal: marker });
   const mins = Math.max(1, Math.round((d.durationMs ?? 0) / 60_000));
   const lines = [`**${tool} trabajó en la terminal** (${mins} min). Guardian registró la sesión en la auditoría y el historial.`];
@@ -861,7 +864,7 @@ export function addChatTerminalMessage(
   project: GuardianProject,
   input: { chatId?: string; sessionId: string; tool: string; text: string; from?: string },
 ): ChatSession {
-  const text = redactSecrets(String(input.text ?? '')).text.trim().slice(0, 4000);
+  const text = redactSecrets(String(input.text ?? '')).text.replace(/\s+/g, ' ').trim().slice(0, 4000);
   if (!text) throw new Error('Escribe un mensaje.');
   const tool = String(input.tool || 'IA').slice(0, 40);
   const now = new Date().toISOString();
@@ -877,7 +880,7 @@ export function addChatTerminalMessage(
   const from = input.from ? String(input.from).slice(0, 60) : '';
   session.messages.push({
     role: 'user',
-    content: `**Para ${tool} (terminal)${from ? ` · desde ${from}` : ''}:** ${text}`,
+    content: `Para ${tool} (terminal)${from ? ` · desde ${from}` : ''}: ${text}`,
     at: now,
     terminal: { sessionId: input.sessionId, tool, files: 0, commits: 0, findings: 0 },
   });

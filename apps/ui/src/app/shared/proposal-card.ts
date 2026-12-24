@@ -135,7 +135,7 @@ import { Icon } from './icon';
     .pc__note { min-height: 56px; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-alt); color: var(--color-text); font: inherit; font-size: var(--font-sm); resize: vertical; }
     .pc__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
     .spacer { flex: 1; }
-    .commit { display: inline-flex; align-items: center; gap: 2px; color: var(--color-text-muted); font-size: var(--font-xs); }
+    .commit { white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--color-text-muted); font-size: var(--font-xs); }
     .commit input { accent-color: var(--color-primary); }
     .btn-p, .btn-s { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 32px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); font: inherit; font-size: var(--font-xs); font-weight: 600; cursor: pointer; }
     .btn-p { background: var(--color-primary); color: var(--color-primary-contrast); }
