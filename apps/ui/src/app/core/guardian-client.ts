@@ -173,7 +173,7 @@ interface DesktopBridge {
   pathForFile(file: File): string;
   onPtyEvent(cb: (ev: { id: string; type: 'data'; data: string } | { id: string; type: 'exit'; code: number }) => void): () => void;
   /** Sesiones de IA en la terminal (claude, codex…) que Guardian está registrando. */
-  aiSessions?(): Promise<{ ptyId: string; tool: string; startedAt: string }[]>;
+  aiSessions?(): Promise<{ ptyId: string; sessionId?: string; tool: string; startedAt: string }[]>;
   onAiSession?(cb: (ev: AiSessionEventDto) => void): () => void;
   remoteStatus(): Promise<RemoteStatusDto>;
   remoteEnable(on: boolean): Promise<RemoteStatusDto>;
@@ -775,6 +775,9 @@ export class GuardianClient implements GuardianApi {
     return this.ipc ? this.desktop('chatSetCurrent', id) : this.http('POST', '/guardian/chat/current', { id });
   }
   /** Registra en la conversación una sesión de IA de la terminal (solo escritorio). */
+  chatTerminalMessage(input: { chatId?: string; sessionId: string; tool: string; text: string; from?: string }): Promise<ChatSessionDto | undefined> {
+    return this.ipc ? this.desktop('chatTerminalMessage', input) : Promise.resolve(undefined);
+  }
   chatTerminalSession(input: { chatId?: string; sessionId: string }): Promise<ChatSessionDto | undefined> {
     return this.ipc ? this.desktop('chatTerminalSession', input) : Promise.resolve(undefined);
   }

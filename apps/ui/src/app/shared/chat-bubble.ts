@@ -110,6 +110,25 @@ const ROUTE_LABEL: Record<string, string> = {
         </header>
 
         <app-pipeline-status />
+        @if (aiTerm(); as t) {
+          <section class="team" aria-label="Quién participa en esta conversación">
+            <p class="team__row">
+              <span class="team__who"><span class="team__dot team__dot--live" aria-hidden="true"></span><strong>{{ t.tool }}</strong> en la terminal</span>
+              <button type="button" class="team__files" [attr.aria-expanded]="termFilesOpen()" (click)="termFilesOpen.set(!termFilesOpen())">{{ t.files }} archivo(s) cambiado(s)</button>
+              <button type="button" class="team__talk" [class.is-on]="mode() === 'terminal'" (click)="mode.set(mode() === 'terminal' ? 'preguntar' : 'terminal')">{{ mode() === 'terminal' ? 'Hablando con ' + t.tool : 'Hablarle' }}</button>
+            </p>
+            <p class="team__also muted">En el hilo: tú, Guardian IA y {{ t.tool }}. Lo que le escribas aquí o desde el teléfono queda en esta conversación y en la auditoría.</p>
+            @if (termFilesOpen()) {
+              <ul class="team__list">
+                @for (p of t.paths; track p) { <li><button type="button" (click)="openPath(p)">{{ p }}</button></li> } @empty { <li class="muted">Aún no cambió archivos.</li> }
+                @if (t.files > t.paths.length) { <li class="muted">y {{ t.files - t.paths.length }} más (todos en el historial)</li> }
+              </ul>
+            }
+            @if (mode() === 'terminal') {
+              <pre class="team__screen" data-no-i18n aria-label="Lo que se ve ahora en la terminal">{{ termScreen() }}</pre>
+            }
+          </section>
+        }
 
         <app-attention-alerts (review)="reviewAlert($event)" (more)="toggleProposals()" />
 
@@ -317,6 +336,9 @@ const ROUTE_LABEL: Record<string, string> = {
           <div class="modes" role="radiogroup" aria-label="Qué quieres hacer">
             <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'preguntar'" [attr.aria-checked]="mode() === 'preguntar'" (click)="mode.set('preguntar')" title="Conversa con la IA: no cambia archivos">Preguntar</button>
             <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'cambio'" [attr.aria-checked]="mode() === 'cambio'" (click)="mode.set('cambio')" title="La IA prepara el cambio y Guardian lo valida antes de mostrártelo">Pedir un cambio</button>
+            @if (aiTerm(); as t) {
+              <button type="button" role="radio" class="mode" [class.is-on]="mode() === 'terminal'" [attr.aria-checked]="mode() === 'terminal'" (click)="mode.set('terminal')" [title]="'Escríbele a ' + t.tool + ' que trabaja en la terminal'">{{ t.tool }} · terminal</button>
+            }
           </div>
           @if (mode() === 'cambio') {
             <app-agent-pick class="agent-pick" [task]="draft()" [(selected)]="agentId" />
@@ -341,7 +363,7 @@ const ROUTE_LABEL: Record<string, string> = {
               (input)="draft.set($any($event.target).value); grow()"
               (keydown.enter)="onEnter($any($event))"
               (paste)="onPaste($event)"
-              [placeholder]="mode() === 'cambio' ? 'Describe el cambio que quieres (Guardian lo valida antes de aplicarlo)…' : 'Escribe, pega una imagen o dicta…'"
+              [placeholder]="mode() === 'terminal' ? 'Indicación para ' + (aiTerm()?.tool ?? 'la IA') + ' en la terminal (Enter envía)…' : mode() === 'cambio' ? 'Describe el cambio que quieres (Guardian lo valida antes de aplicarlo)…' : 'Escribe, pega una imagen o dicta…'"
               aria-label="Mensaje para la IA"
             ></textarea>
             <label class="icon-btn" title="Adjuntar imagen">
@@ -497,6 +519,20 @@ const ROUTE_LABEL: Record<string, string> = {
     .typing span:nth-child(3) { animation-delay: var(--dur-base); }
     @keyframes blink { from { opacity: 0.25; } to { opacity: 1; } }
     .error { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-warning-soft); color: var(--color-danger); font-size: var(--font-sm); }
+    .team { flex: none; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface)); font-size: var(--font-xs); }
+    .team p { margin: 0; }
+    .team__row { display: flex; align-items: center; gap: var(--space-2); }
+    .team__who { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-sm); }
+    .team__dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-success); }
+    .team__dot--live { animation: team-pulse 1.6s ease-in-out infinite; }
+    @keyframes team-pulse { 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .team__dot--live { animation: none; } }
+    .team__files, .team__talk { padding: 2px var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--font-xs); white-space: nowrap; cursor: pointer; }
+    .team__talk.is-on { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+    .team__list { margin: 0; padding: 0; list-style: none; max-height: 160px; overflow: auto; }
+    .team__list button { display: block; width: 100%; padding: 1px var(--space-1); border: 0; background: none; color: var(--color-text); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--font-xs); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    .team__list button:hover { background: var(--color-surface-alt); }
+    .team__screen { margin: 0; max-height: 220px; overflow: auto; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--color-surface-alt); color: var(--color-text); font-family: var(--font-mono, ui-monospace, monospace); font-size: 10.5px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; }
     .composer { display: grid; gap: var(--space-2); padding: var(--space-3); border-top: 1px solid var(--color-border); }
     .ctx { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
     .ctx__toggle { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-1); color: var(--color-text-muted); font-size: var(--font-xs); cursor: pointer; }
@@ -563,7 +599,16 @@ export class ChatBubble implements OnDestroy {
   private readonly conversations = inject(Conversations);
   private readonly runner = inject(TaskRunner);
   /** Preguntar (conversación) o Pedir un cambio (tarea validada por Guardian): todo queda en la misma conversación. */
-  protected readonly mode = signal<'preguntar' | 'cambio'>('preguntar');
+  protected readonly mode = signal<'preguntar' | 'cambio' | 'terminal'>('preguntar');
+  /** IA (claude, codex…) trabajando ahora en una terminal de Guardian: participa en el chat. */
+  protected readonly aiTerm = computed(() => {
+    const live = this.term.aiLive()[0];
+    if (!live) return undefined;
+    const info = this.term.aiInfo()[live.ptyId];
+    return { ptyId: live.ptyId, tool: live.tool, sessionId: info?.sessionId ?? '', files: info?.files ?? 0, paths: info?.paths ?? [] };
+  });
+  protected readonly termFilesOpen = signal(false);
+  protected readonly termScreen = signal('');
   /** Abrir directamente en modo «Pedir un cambio» (la página Nueva tarea). */
   readonly startInTaskMode = input(false);
   protected readonly TASK_LABEL: Record<string, string> = { enviada: 'Encargo enviado', propuesta: 'Propuesta lista', rechazada: 'Rechazada por Guardian', error: 'La tarea se detuvo', aplicada: 'Aplicada' };
@@ -746,6 +791,27 @@ export class ChatBubble implements OnDestroy {
         if (el) el.scrollTop = el.scrollHeight;
       });
     });
+    // «Seguir en el chat» desde la barra de la terminal: se abre hablando con esa IA.
+    let lastChatReq = this.term.chatRequest();
+    effect(() => {
+      const n = this.term.chatRequest();
+      if (n === lastChatReq) return;
+      lastChatReq = n;
+      untracked(() => {
+        this.open.set(true);
+        if (this.aiTerm()) this.mode.set('terminal');
+      });
+    });
+    // Si la IA de la terminal termina, el chat vuelve a «Preguntar».
+    effect(() => {
+      if (!this.aiTerm() && untracked(() => this.mode()) === 'terminal') untracked(() => this.mode.set('preguntar'));
+    });
+    // Pantalla de la terminal dentro del chat, mientras le hablas.
+    const screenTimer = setInterval(() => {
+      const t = this.aiTerm();
+      if (t && this.mode() === 'terminal' && this.open()) this.termScreen.set(this.term.screenOf(t.ptyId, 16).join('\n'));
+    }, 1500);
+    inject(DestroyRef).onDestroy(() => clearInterval(screenTimer));
     // Otras pantallas (p. ej. Ejecutar) pueden abrir el chat con una pregunta lista.
     effect(() => {
       const req = this.work.ask();
@@ -1241,7 +1307,35 @@ export class ChatBubble implements OnDestroy {
     void this.router.navigate(['/archivos']);
   }
 
+  protected openPath(path: string): void {
+    void this.router.navigate(['/archivos'], { queryParams: { ruta: path } });
+  }
+
+  /** Mensaje para la IA de la terminal: se escribe en su terminal y queda en esta conversación. */
+  private async sendTerminal(): Promise<void> {
+    const t = this.aiTerm();
+    const text = this.draft().trim();
+    if (!t || !text) return;
+    this.term.sendToAi(t.ptyId, text);
+    this.draft.set('');
+    this.grow();
+    this.error.set('');
+    try {
+      if (!t.sessionId) return;
+      const s = await this.client.chatTerminalMessage({ chatId: this.session()?.id || undefined, sessionId: t.sessionId, tool: t.tool, text });
+      if (s) {
+        this.session.set(s);
+        this.conversations.select(s.id);
+        void this.refreshList();
+      }
+    } catch (e) {
+      this.error.set(`Se envió a ${t.tool}, pero no se pudo guardar en la conversación: ${(e as Error).message}`);
+    }
+    setTimeout(() => this.term.aiLive().length && this.termScreen.set(this.term.screenOf(t.ptyId, 16).join('\n')), 800);
+  }
+
   protected async send(contextOverride?: ChatContextDto): Promise<void> {
+    if (this.mode() === 'terminal') return this.sendTerminal();
     if (this.mode() === 'cambio') return this.sendTask();
     const text = this.draft().trim();
     const images = this.pending();

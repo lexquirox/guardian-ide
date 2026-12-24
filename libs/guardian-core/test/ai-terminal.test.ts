@@ -174,3 +174,19 @@ test('conversación activa: compartida entre dispositivos y la más reciente por
   assert.equal(getCurrentChat(p).id, a.id);
   assert.throws(() => setCurrentChat(p, '00000000-0000-0000-0000-000000000000'), /no existe/);
 });
+
+test('addChatTerminalMessage guarda el mensaje para la IA de la terminal en la conversación', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { addChatTerminalMessage, getChat } = await import('../src/core/chat.ts');
+  const root = mkdtempSync(join(tmpdir(), 'g-chat-'));
+  const project = { root } as never;
+  const s = addChatTerminalMessage(project, { sessionId: 'terminal-claude-abc123', tool: 'claude', text: 'agrega pruebas\nal login', from: 'Mi teléfono' });
+  assert.equal(s.messages.length, 1);
+  assert.match(s.messages[0]!.content, /Para claude \(terminal\) · desde Mi teléfono/);
+  assert.equal(s.messages[0]!.terminal?.sessionId, 'terminal-claude-abc123');
+  const again = addChatTerminalMessage(project, { chatId: s.id, sessionId: 'terminal-claude-abc123', tool: 'claude', text: 'y documenta' });
+  assert.equal(getChat(project, again.id).messages.length, 2);
+  assert.throws(() => addChatTerminalMessage(project, { sessionId: 'terminal-claude-abc123', tool: 'claude', text: '   ' }));
+});

@@ -172,8 +172,8 @@ export class CodeEditor implements OnDestroy {
   readonly analyze = output<EditorSelection>();
   /** Muestra el botón «Analizar con Guardian» al seleccionar. */
   readonly canAnalyze = input(false);
-  /** Muestra el minimapa a la derecha (como VS Code). */
-  readonly minimap = input(true);
+  /** Minimapa a la derecha: apagado por defecto (ocupaba espacio sin aportar). */
+  readonly minimap = input(false);
   /** Archivos grandes abiertos por partes: se pueden leer, buscar y copiar, no editar. */
   readonly readOnly = input(false);
 

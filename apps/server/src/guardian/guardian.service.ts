@@ -172,7 +172,7 @@ import {
   agentActivity,
   startAgentAutopilot,
   addChatAgentNotice,
-  addChatTerminalSession,
+  addChatTerminalSession, addChatTerminalMessage,
   getCurrentChat,
   setCurrentChat,
   agentDraftPrompt,
@@ -1050,6 +1050,18 @@ Puedo tocar: ${agent.sides.join(', ') || agent.paths.join(', ')}. Todo lo que pr
   async chatTerminalSession(input: { chatId?: string; sessionId: string }) {
     if (!input || typeof input.sessionId !== 'string' || !/^terminal-[a-z]+-[0-9a-f]{6,32}$/.test(input.sessionId)) throw new Error('Sesión inválida.');
     return addChatTerminalSession(this.project, { chatId: typeof input.chatId === 'string' ? input.chatId : undefined, sessionId: input.sessionId });
+  }
+
+  /** Mensaje para la IA de la terminal, guardado en la conversación (el envío a la terminal lo hace el escritorio). */
+  async chatTerminalMessage(input: { chatId?: string; sessionId: string; tool: string; text: string; from?: string }) {
+    if (!input || typeof input.sessionId !== 'string' || !/^terminal-[a-z]+-[0-9a-f]{6,32}$/.test(input.sessionId)) throw new Error('Sesión inválida.');
+    return addChatTerminalMessage(this.project, {
+      chatId: typeof input.chatId === 'string' ? input.chatId : undefined,
+      sessionId: input.sessionId,
+      tool: typeof input.tool === 'string' ? input.tool : 'IA',
+      text: typeof input.text === 'string' ? input.text : '',
+      from: typeof input.from === 'string' ? input.from : undefined,
+    });
   }
 
   /** Chat con la IA del proyecto: mismas reglas, sin escribir archivos. */

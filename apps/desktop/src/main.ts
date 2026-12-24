@@ -249,6 +249,12 @@ async function chooseProject(win?: BrowserWindow): Promise<void> {
 }
 
 function useProject(dir: string): void {
+  // Reabrir el proyecto que ya está abierto (p. ej. desde recientes o desde el teléfono) no debe
+  // cerrar las terminales, ni a Claude trabajando en ellas, ni lo que está en ejecución.
+  if (host && readSettings().projectDir === dir) {
+    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('project:changed');
+    return;
+  }
   stopScript();
   stopApiRunners();
   killTerminals();
@@ -1050,6 +1056,17 @@ const terminalAi = terminalAiRemote({
     } catch {
       /* la auditoría no debe impedir responder */
     }
+    // El mensaje también entra en la conversación activa de Guardian (hilo compartido con la computadora).
+    if (e.text)
+      void (async () => {
+        try {
+          const cur = (await callHost('chatCurrent', [])) as { id: string | null } | undefined;
+          const session = (await callHost('chatTerminalMessage', [{ chatId: cur?.id ?? undefined, sessionId: s.sessionId, tool: s.tool, text: e.text, from: e.phone }])) as { id: string } | undefined;
+          if (session?.id && session.id !== cur?.id) await callHost('chatSetCurrent', [session.id]);
+        } catch {
+          /* la conversación es un extra: el mensaje ya llegó a la terminal */
+        }
+      })();
   },
 });
 ipcMain.handle('ai-session:list', (e) => (fromApp(e) ? aiSessions.sessions() : []));

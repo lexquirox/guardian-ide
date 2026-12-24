@@ -325,8 +325,6 @@ function numbered(sel: EditorSelection): string {
                 <app-icon [name]="client.run().running ? 'stop' : 'play'" [size]="12" /> {{ client.run().running ? 'En ejecución' : 'Ejecutar' }}
               </a>
               <span class="sep" aria-hidden="true"></span>
-              <button type="button" class="tool" (click)="external('vscode', t.path)" title="Abrir en VS Code">VS Code</button>
-              <button type="button" class="tool" (click)="external('webstorm', t.path)" title="Abrir en WebStorm">WebStorm</button>
               <button type="button" class="icon-btn" (click)="external('finder', t.path)" title="Mostrar en la carpeta" aria-label="Mostrar en la carpeta"><app-icon name="folder" [size]="14" /></button>
             </div>
             @if (message(); as m) { <p class="notice" [class.notice--bad]="m.bad" role="status">{{ m.text }} <button type="button" class="x" aria-label="Cerrar aviso" (click)="message.set(undefined)"><app-icon name="x" [size]="12" /></button></p> }
@@ -340,7 +338,6 @@ function numbered(sel: EditorSelection): string {
                   <button type="button" class="tool" [disabled]="loadingPart() || r.start === 0" (click)="page(t, 0)">Inicio</button>
                   <button type="button" class="tool" [disabled]="loadingPart() || r.start === 0" (click)="page(t, -1)">‹ Anterior</button>
                   <button type="button" class="tool" [disabled]="loadingPart() || r.end >= r.total" (click)="page(t, 1)">Siguiente ›</button>
-                  <button type="button" class="tool" (click)="external('vscode', t.path)">Editar en VS Code</button>
                 </span>
               </div>
             }
@@ -349,7 +346,6 @@ function numbered(sel: EditorSelection): string {
               <app-code-editor
                 [docId]="t.readOnly && t.range ? t.path + '#' + t.range.start : t.path"
                 [readOnly]="!!t.readOnly"
-                [minimap]="!t.readOnly"
                 [content]="t.content"
                 [language]="t.language"
                 [diagnostics]="t.diagnostics"
@@ -365,10 +361,6 @@ function numbered(sel: EditorSelection): string {
               <app-icon name="files" [size]="32" />
               <h1>Archivos del proyecto</h1>
               <p class="muted">Abre un archivo o un endpoint del panel izquierdo. A la derecha verás qué recibe y emite cada endpoint, qué hizo la IA con el archivo y lo que revisa Guardian.</p>
-              <div class="welcome__actions">
-                <button type="button" class="tool" (click)="external('vscode')">Abrir proyecto en VS Code</button>
-                <button type="button" class="tool" (click)="external('webstorm')">Abrir proyecto en WebStorm</button>
-              </div>
             </div>
           }
           @if (term.open()) {
@@ -1023,8 +1015,6 @@ export class Archivos implements OnDestroy {
       { id: 'copy-abs', label: 'Copiar ruta absoluta', icon: 'clip' },
       { id: 'copy-name', label: 'Copiar nombre', icon: 'clip' },
       { id: 'finder', label: 'Mostrar en Finder', icon: 'external', sep: true },
-      { id: 'vscode', label: 'Abrir en VS Code', icon: 'code' },
-      { id: 'webstorm', label: 'Abrir en WebStorm', icon: 'code' },
       { id: 'refresh', label: 'Actualizar', icon: 'refresh', sep: true },
     ];
     this.showMenu(ev, `Opciones de ${entry.name}`, items);
@@ -1062,8 +1052,6 @@ export class Archivos implements OnDestroy {
       { id: 'reveal', label: 'Mostrar en el árbol', icon: 'files', sep: true },
       { id: 'rename', label: 'Renombrar archivo…', icon: 'code' },
       { id: 'finder', label: 'Mostrar en Finder', icon: 'external' },
-      { id: 'vscode', label: 'Abrir en VS Code', icon: 'code' },
-      { id: 'webstorm', label: 'Abrir en WebStorm', icon: 'code' },
     ]);
   }
 
@@ -1093,8 +1081,6 @@ export class Archivos implements OnDestroy {
       case 'copy-abs': return this.copy(this.absolute(path), 'Ruta absoluta copiada.');
       case 'copy-name': return this.copy(this.name(path), 'Nombre copiado.');
       case 'finder': return this.external('finder', path || undefined);
-      case 'vscode': return this.external('vscode', path || undefined);
-      case 'webstorm': return this.external('webstorm', path || undefined);
       case 'refresh': return this.refresh();
       case 'collapse': return this.expanded.set(new Set());
       case 'close': return this.close(path);

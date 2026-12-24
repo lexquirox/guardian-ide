@@ -47,6 +47,16 @@ function readHistory(key: string): string[] {
  * Vive fuera del componente para no perder la salida al cambiar de pantalla.
  * Ningún comando se ejecuta sin el permiso nativo que muestra el escritorio.
  */
+export interface AiTabInfo {
+  sessionId: string;
+  tool: string;
+  live: boolean;
+  files: number;
+  paths: string[];
+  commits?: number;
+  findings?: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class TerminalSession {
   private readonly client = inject(GuardianClient);
@@ -171,10 +181,26 @@ export class TerminalSession {
     void this.client.pty.available().then((ok) => {
       this.ptyReady.set(ok);
       if (ok) {
-        window.guardian?.onAiSession?.((ev) =>
-          this.aiLive.update((list) => (ev.phase === 'end' ? list.filter((x) => x.ptyId !== ev.ptyId) : [...list.filter((x) => x.ptyId !== ev.ptyId), { ptyId: ev.ptyId, tool: ev.tool }])),
-        );
-        void window.guardian?.aiSessions?.().then((list) => this.aiLive.set(list.map((x) => ({ ptyId: x.ptyId, tool: x.tool }))));
+        window.guardian?.onAiSession?.((ev) => {
+          this.aiLive.update((list) => (ev.phase === 'end' ? list.filter((x) => x.ptyId !== ev.ptyId) : [...list.filter((x) => x.ptyId !== ev.ptyId), { ptyId: ev.ptyId, tool: ev.tool }]));
+          this.aiInfo.update((m) => ({
+            ...m,
+            [ev.ptyId]:
+              ev.phase === 'start'
+                ? { sessionId: ev.sessionId, tool: ev.tool, live: true, files: 0, paths: [] }
+                : ev.phase === 'progress'
+                  ? { sessionId: ev.sessionId, tool: ev.tool, live: true, files: ev.files ?? 0, paths: ev.paths ?? [] }
+                  : { sessionId: ev.sessionId, tool: ev.tool, live: false, files: ev.files ?? 0, paths: ev.paths ?? [], commits: ev.commits ?? 0, findings: ev.findings ?? 0 },
+          }));
+        });
+        void window.guardian?.aiSessions?.().then((list) => {
+          this.aiLive.set(list.map((x) => ({ ptyId: x.ptyId, tool: x.tool })));
+          this.aiInfo.update((m) => {
+            const next = { ...m };
+            for (const x of list) next[x.ptyId] ??= { sessionId: x.sessionId ?? '', tool: x.tool, live: true, files: 0, paths: [] };
+            return next;
+          });
+        });
         this.client.pty.onEvent((ev) => {
           this.bufferPty(ev.id, ev);
           this.ptyHandlers.get(ev.id)?.(ev);
@@ -187,12 +213,13 @@ export class TerminalSession {
     });
     // Al cambiar de proyecto: el escritorio detiene los procesos; aquí se limpia.
     effect(() => {
-      const version = this.client.projectVersion();
+      this.client.projectVersion();
       const path = this.client.project().path ?? '';
       // Solo al cambiar DE VERDAD de proyecto. Releer el mismo proyecto (pasa al navegar entre
       // secciones) no debe cerrar las terminales ni dejar a Claude corriendo sin pestaña.
-      const key = `${version}|${path}`;
-      if (key === this.projectKey) return;
+      // Se compara solo la carpeta: el aviso «proyecto actualizado» llega también al releer el mismo.
+      const key = path;
+      if (!key || key === this.projectKey) return;
       this.projectKey = key;
       untracked(() => {
         this.historyKey = `guardian.term.history.${path}`;
@@ -218,6 +245,29 @@ export class TerminalSession {
 
   /** IAs que trabajan ahora en alguna pestaña (claude, codex…): se avisa aunque estés en otra sección. */
   readonly aiLive = signal<{ ptyId: string; tool: string }[]>([]);
+  /** Estado de la sesión de IA de cada pestaña: archivos que lleva cambiados y, al terminar, el resumen. */
+  readonly aiInfo = signal<Record<string, AiTabInfo>>({});
+  /** Pide al chat de Guardian que se abra en la sesión de la terminal (se cuenta cada pedido). */
+  readonly chatRequest = signal(0);
+
+  /** Últimas líneas que se ven en la terminal (sin colores), leídas de su pantalla viva. */
+  screenOf(ptyId: string, lines = 60): string[] {
+    const v = this.views.get(ptyId) as { term: { buffer?: { active: { length: number; getLine(i: number): { translateToString(trim?: boolean): string } | undefined } } } } | undefined;
+    const buf = v?.term.buffer?.active;
+    if (!buf) return [];
+    const out: string[] = [];
+    for (let i = Math.max(0, buf.length - lines); i < buf.length; i++) out.push(buf.getLine(i)?.translateToString(true) ?? '');
+    while (out.length && !out[out.length - 1]!.trim()) out.pop();
+    return out;
+  }
+
+  /** Le escribe a la IA de la terminal (como si lo tecleara): el texto y Enter por separado. */
+  sendToAi(ptyId: string, text: string): void {
+    const clean = text.replace(/\r\n?|\n/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    if (!clean) return;
+    this.client.pty.write(ptyId, clean);
+    setTimeout(() => this.client.pty.write(ptyId, '\r'), 60);
+  }
 
   /** Muestra la pestaña (la terminal está en Archivos). */
   showTab(id: string): void {

@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { GuardianClient } from '../core/guardian-client';
 import { TerminalSession, type TermBlock } from '../core/terminal-session';
+import { Router } from '@angular/router';
 import { WorkContext } from '../core/work-context';
 import { ansiToSegments, stripAnsi, type AnsiSegment } from './ansi';
 import { Icon } from './icon';
@@ -37,6 +38,35 @@ import { PtyView } from './pty-view';
         </nav>
         @if (s.active() === 'guardian') { <span class="term__cwd" title="Carpeta actual">{{ projectName() }}{{ s.cwd() ? '/' + s.cwd() : '' }}</span> }
         <span class="spacer"></span>
+        @if (aiTab(); as a) {
+          <span class="ai-wrap">
+            <button type="button" class="ai-chip" [class.ai-chip--bad]="a.findings" [attr.aria-expanded]="aiOpen()" (click)="aiOpen.set(!aiOpen())"
+              [title]="a.live ? 'Guardian registra esta sesión: clic para ver los archivos' : 'Sesión registrada: clic para ver el resumen'">
+              <span class="ai-chip__dot" [class.ai-chip__dot--live]="a.live" aria-hidden="true"></span>
+              {{ a.tool }} · {{ a.files }} archivo(s)@if (a.findings) { · {{ a.findings }} problema(s)}
+            </button>
+            @if (aiOpen()) {
+              <div class="ai-pop" role="dialog" aria-label="Archivos de la sesión">
+                <p class="ai-pop__head">
+                  <strong>{{ a.live ? a.tool + ' trabajando' : 'Sesión de ' + a.tool + ' terminada' }}</strong>
+                  <span class="muted">{{ a.files }} archivo(s)@if (!a.live) { · {{ a.commits ?? 0 }} commit(s)}</span>
+                </p>
+                @if (a.paths.length) {
+                  <ul class="ai-pop__list">
+                    @for (p of a.paths; track p) { <li><button type="button" (click)="openFile(p)" [title]="'Abrir ' + p">{{ p }}</button></li> }
+                  </ul>
+                  @if (a.files > a.paths.length) { <p class="muted ai-pop__more">y {{ a.files - a.paths.length }} más (todos quedan en el historial)</p> }
+                } @else {
+                  <p class="muted">Aún no cambió archivos. Lo que cambie quedará en el historial.</p>
+                }
+                <div class="ai-pop__actions">
+                  <button type="button" class="ai-pop__btn" (click)="toChat()">Seguir en el chat</button>
+                  <button type="button" class="ai-pop__btn" (click)="toHistory()">Historial</button>
+                </div>
+              </div>
+            }
+          </span>
+        }
         @if (s.running()) { <span class="pill pill--run"><span class="dot"></span>{{ s.running() }} en marcha</span> }
         <button type="button" class="icon-btn" (click)="s.clear()" title="Limpiar (Ctrl+L)" aria-label="Limpiar la terminal"><app-icon name="trash" [size]="15" /></button>
         <button type="button" class="icon-btn" (click)="s.maximized.set(!s.maximized())" [title]="s.maximized() ? 'Restaurar' : 'Maximizar'" [attr.aria-label]="s.maximized() ? 'Restaurar' : 'Maximizar'"><app-icon name="expand" [size]="15" /></button>
@@ -148,6 +178,24 @@ import { PtyView } from './pty-view';
     .term__cwd { min-width: 0; flex: 0 1 auto; overflow: hidden; color: var(--color-text-muted); font: var(--font-xs) ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
     .term__guard { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-success); font-size: var(--font-xs); white-space: nowrap; }
     .spacer { flex: 1; }
+    .ai-wrap { position: relative; flex: none; }
+    .ai-chip { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 280px; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-full); background: var(--color-surface); color: var(--color-text-muted); font: inherit; font-size: var(--font-xs); line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+    .ai-chip:hover, .ai-chip[aria-expanded='true'] { color: var(--color-text); border-color: var(--color-primary); }
+    .ai-chip--bad { border-color: var(--color-danger); }
+    .ai-chip__dot { width: 7px; height: 7px; flex: none; border-radius: var(--radius-full); background: var(--color-success); }
+    .ai-chip__dot--live { animation: ai-pulse 1.6s ease-in-out infinite; }
+    .ai-chip--bad .ai-chip__dot { background: var(--color-danger); }
+    @keyframes ai-pulse { 50% { opacity: 0.35; } }
+    @media (prefers-reduced-motion: reduce) { .ai-chip__dot--live { animation: none; } }
+    .ai-pop { position: absolute; top: calc(100% + var(--space-1)); right: 0; z-index: 20; width: min(440px, 80vw); max-height: 320px; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: var(--shadow-lg, 0 8px 24px color-mix(in srgb, var(--color-text) 18%, transparent)); font-size: var(--font-xs); }
+    .ai-pop p { margin: 0; }
+    .ai-pop__head { display: flex; justify-content: space-between; gap: var(--space-2); font-size: var(--font-sm); }
+    .ai-pop__list { margin: 0; padding: 0; list-style: none; overflow: auto; min-height: 0; }
+    .ai-pop__list button { display: block; width: 100%; padding: 2px var(--space-1); border: 0; border-radius: var(--radius-sm); background: none; color: var(--color-text); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--font-xs); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+    .ai-pop__list button:hover { background: var(--color-surface-alt); }
+    .ai-pop__actions { display: flex; gap: var(--space-2); justify-content: flex-end; }
+    .ai-pop__btn { padding: var(--space-1) var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font: inherit; cursor: pointer; }
+    .ai-pop__btn:first-child { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
     .icon-btn { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-muted); cursor: pointer; }
     .icon-btn:hover { background: var(--color-surface-alt); color: var(--color-text); }
     .pill { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-full); font-size: var(--font-xs); line-height: 20px; white-space: nowrap; }
@@ -244,6 +292,7 @@ export class Terminal {
   protected readonly s = inject(TerminalSession);
   private readonly client = inject(GuardianClient);
   private readonly work = inject(WorkContext);
+  private readonly router = inject(Router);
   private readonly scroller = viewChild<ElementRef<HTMLDivElement>>('scroller');
   private readonly cmd = viewChild<ElementRef<HTMLInputElement>>('cmd');
 
@@ -253,6 +302,22 @@ export class Terminal {
   private readonly segCache = new Map<number, { out: string; segs: AnsiSegment[] }>();
 
   protected readonly projectName = computed(() => this.client.project().name ?? 'proyecto');
+  /** Sesión de IA (claude, codex…) de la pestaña activa, si la hay. */
+  protected readonly aiTab = computed(() => this.s.aiInfo()[this.s.active()]);
+  protected readonly aiOpen = signal(false);
+
+  protected openFile(path: string): void {
+    this.aiOpen.set(false);
+    void this.router.navigate(['/archivos'], { queryParams: { ruta: path } });
+  }
+  protected toChat(): void {
+    this.aiOpen.set(false);
+    this.s.chatRequest.update((n) => n + 1);
+  }
+  protected toHistory(): void {
+    this.aiOpen.set(false);
+    void this.router.navigateByUrl('/historial');
+  }
   protected readonly chips = computed(() => {
     const base = this.scripts().slice(0, 4).map((n) => `npm run ${n}`);
     return [...base, 'git status', 'npm install', 'npm test'].filter((c, i, a) => a.indexOf(c) === i).slice(0, 7);

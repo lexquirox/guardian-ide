@@ -1397,6 +1397,8 @@ export interface GuardianApi {
   chatSend(input: ChatSendDto): Promise<{ session: ChatSessionDto; reply: ChatMessageDto }>;
   /** Registra en la conversación una sesión de IA de la terminal (lo que se pidió y lo que cambió). */
   chatTerminalSession(input: { chatId?: string; sessionId: string }): Promise<ChatSessionDto | undefined>;
+  /** Guarda en la conversación un mensaje que le escribiste a la IA de la terminal. */
+  chatTerminalMessage(input: { chatId?: string; sessionId: string; tool: string; text: string; from?: string }): Promise<ChatSessionDto | undefined>;
   /** Conversación activa compartida entre dispositivos, y cuándo cambió. */
   chatCurrent(): Promise<{ id: string | null; updatedAt: string | null }>;
   chatSetCurrent(id: string | null): Promise<void>;

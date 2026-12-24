@@ -853,6 +853,40 @@ export function addChatTerminalSession(project: GuardianProject, input: { chatId
   return session;
 }
 
+/**
+ * Un mensaje que le escribiste a la IA de la terminal desde el chat de Guardian (o desde el
+ * teléfono): queda en la conversación junto a lo que esa sesión cambie, como un hilo de equipo.
+ */
+export function addChatTerminalMessage(
+  project: GuardianProject,
+  input: { chatId?: string; sessionId: string; tool: string; text: string; from?: string },
+): ChatSession {
+  const text = redactSecrets(String(input.text ?? '')).text.trim().slice(0, 4000);
+  if (!text) throw new Error('Escribe un mensaje.');
+  const tool = String(input.tool || 'IA').slice(0, 40);
+  const now = new Date().toISOString();
+  let session: ChatSession | undefined;
+  if (input.chatId) {
+    try {
+      session = getChat(project, input.chatId);
+    } catch {
+      session = undefined;
+    }
+  }
+  session ??= { id: randomUUID(), title: `${tool} en la terminal`, createdAt: now, updatedAt: now, messages: [] };
+  const from = input.from ? String(input.from).slice(0, 60) : '';
+  session.messages.push({
+    role: 'user',
+    content: `**Para ${tool} (terminal)${from ? ` · desde ${from}` : ''}:** ${text}`,
+    at: now,
+    terminal: { sessionId: input.sessionId, tool, files: 0, commits: 0, findings: 0 },
+  });
+  session.updatedAt = now;
+  mkdirSync(chatDir(project.root), { recursive: true });
+  writeFileSync(sessionFile(project.root, session.id), JSON.stringify(session, null, 2));
+  return session;
+}
+
 /** Cambia el estado de la tarjeta de una propuesta en la conversación (la aprobaste, la aplicaste…). */
 export function setChatTaskStatus(project: GuardianProject, chatId: string, taskId: string, status: ChatTaskInfo['status'], detail?: string): boolean {
   let session: ChatSession;
