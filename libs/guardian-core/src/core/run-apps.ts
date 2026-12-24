@@ -69,12 +69,33 @@ export function depInstalledUp(dir: string, stop: string, name: string): boolean
   }
 }
 
+/** Proyecto Flutter: pubspec.yaml que depende del SDK de Flutter. Devuelve su nombre. */
+export function flutterApp(dir: string): { name: string } | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, 'pubspec.yaml'), 'utf8');
+  } catch {
+    return undefined;
+  }
+  if (!/^\s+sdk:\s*flutter\s*$/m.test(text) && !/^flutter:\s*$/m.test(text)) return undefined;
+  const name = /^name:\s*([\w.-]+)/m.exec(text)?.[1];
+  return { name: name ?? dir.split(sep).pop()! };
+}
+
+/** «Scripts» de una app Flutter: web para la vista previa de Guardian, Chrome y escritorio. */
+export const FLUTTER_SCRIPTS = ['flutter:web', 'flutter:chrome', 'flutter:macos'] as const;
+
 /** Apps del proyecto (raíz primero; luego por profundidad y nombre). */
 export function findRunApps(root: string, maxDepth = 3): RunApp[] {
   const top = resolve(root);
   const out: RunApp[] = [];
   const visit = (dir: string, depth: number) => {
     const pkg = readPkg(dir);
+    const flutter = pkg ? undefined : flutterApp(dir);
+    if (flutter) {
+      const rel = relative(top, dir).split(sep).join('/') || '.';
+      out.push({ path: rel, name: flutter.name, scripts: [...FLUTTER_SCRIPTS], stack: ['flutter'], hasNodeModules: true, canServe: true });
+    }
     if (pkg) {
       const scripts = Object.keys(pkg.scripts ?? {}).filter((n) => /^[\w:.-]{1,60}$/.test(n) && !/^(pre|post)/.test(n));
       const rel = relative(top, dir).split(sep).join('/') || '.';
@@ -118,7 +139,7 @@ export function defaultRunApp(apps: RunApp[], root: string): RunApp | undefined 
   const rootApp = apps.find((a) => a.path === '.');
   const rootPkg = readPkg(root) as { workspaces?: unknown } | undefined;
   if (rootApp?.canServe && (rootApp.hasNodeModules || rootPkg?.workspaces)) return rootApp;
-  const web = (a: RunApp) => a.stack.some((s) => ['angular', 'react', 'nextjs', 'vue', 'vite'].includes(s));
+  const web = (a: RunApp) => a.stack.some((s) => ['angular', 'react', 'nextjs', 'vue', 'vite', 'flutter'].includes(s));
   return (
     apps.find((a) => a.path !== '.' && a.canServe && a.hasNodeModules && web(a)) ??
     apps.find((a) => a.path !== '.' && a.canServe && a.hasNodeModules) ??

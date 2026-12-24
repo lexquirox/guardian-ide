@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { request } from 'node:http';
 import { join } from 'node:path';
-import { AuditLog, auditFile, diagnoseRun, hasNodeModulesUp, missingDependencies, versionConflicts, portArgs, type RunFix, type RunIssue } from '@guardian/core';
+import { AuditLog, auditFile, diagnoseRun, flutterApp, FLUTTER_SCRIPTS, hasNodeModulesUp, missingDependencies, versionConflicts, portArgs, type RunFix, type RunIssue } from '@guardian/core';
 
 /**
  * Ejecuta un script del package.json del proyecto (npm run dev/start/serve…) con un clic.
@@ -46,8 +47,42 @@ function scriptsOf(dir: string): Record<string, string> {
 }
 
 
+/** Comando de cada «script» de Flutter (sin shell: argumentos fijos). */
+export function flutterArgs(name: string, port?: number): string[] | undefined {
+  if (name === 'flutter:web') return ['run', '-d', 'web-server', '--web-port', String(port ?? 5400), '--web-hostname', 'localhost'];
+  if (name === 'flutter:chrome') return ['run', '-d', 'chrome'];
+  if (name === 'flutter:macos') return ['run', '-d', 'macos'];
+  return undefined;
+}
+
+/**
+ * El ejecutable de Flutter. Las apps de escritorio en macOS no heredan el PATH de la terminal,
+ * así que también se buscan las instalaciones habituales (FLUTTER_ROOT, ~/tools, ~/development, fvm, Homebrew).
+ */
+export function findFlutter(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  const bin = process.platform === 'win32' ? 'flutter.bat' : 'flutter';
+  const dirs = [
+    env['FLUTTER_ROOT'] ? join(env['FLUTTER_ROOT'], 'bin') : '',
+    ...(env['PATH'] ?? '').split(process.platform === 'win32' ? ';' : ':'),
+    join(home, 'tools', 'flutter', 'bin'),
+    join(home, 'flutter', 'bin'),
+    join(home, 'development', 'flutter', 'bin'),
+    join(home, 'fvm', 'default', 'bin'),
+    join(home, 'snap', 'flutter', 'common', 'flutter', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    'C:\\src\\flutter\\bin',
+  ].filter(Boolean);
+  for (const d of dirs) if (existsSync(join(d, bin))) return join(d, bin);
+  return bin;
+}
+
 export function listScripts(dir: string): { name: string; command: string }[] {
-  if (!existsSync(join(dir, 'package.json'))) return [];
+  if (!existsSync(join(dir, 'package.json'))) {
+    // App Flutter: Guardian ofrece las formas de ejecutarla (web para la vista previa, Chrome y macOS).
+    if (!flutterApp(dir)) return [];
+    return FLUTTER_SCRIPTS.map((name) => ({ name, command: `flutter ${flutterArgs(name)!.join(' ')}` }));
+  }
   const scripts = scriptsOf(dir);
   const names = Object.keys(scripts).filter((n) => /^[\w:.-]{1,60}$/.test(n) && !/^(pre|post)/.test(n));
   names.sort((a, b) => {
@@ -88,6 +123,11 @@ export interface Runner {
   stopScript(): RunState;
 }
 
+/** La carpeta es una app Flutter sin package.json. */
+function isFlutter(dir: string): boolean {
+  return !existsSync(join(dir, 'package.json')) && !!flutterApp(dir);
+}
+
 export function createRunner(): Runner {
   let child: ChildProcess | undefined;
   /** Carpeta de la app que se ejecuta y raíz del proyecto (para buscar node_modules hacia arriba). */
@@ -110,9 +150,10 @@ export function createRunner(): Runner {
       url: state.url,
       ready: state.ready,
       elapsedMs: state.startedAt ? Date.now() - Date.parse(state.startedAt) : 0,
-      hasNodeModules: hasNodeModulesUp(root, top || root),
-      missingDeps: state.running ? undefined : missingDependencies(root, 40, top || root),
-      conflicts: state.running ? undefined : versionConflicts(root),
+      // Flutter no usa node_modules: no se diagnostica como un proyecto de npm.
+      hasNodeModules: isFlutter(root) || hasNodeModulesUp(root, top || root),
+      missingDeps: state.running || isFlutter(root) ? undefined : missingDependencies(root, 40, top || root),
+      conflicts: state.running || isFlutter(root) ? undefined : versionConflicts(root),
     });
   }
 
@@ -218,6 +259,24 @@ export function createRunner(): Runner {
     stopScript();
     root = dir;
     top = opts.top ?? dir;
+    const fl = flutterArgs(name, opts.port);
+    if (fl && isFlutter(dir)) {
+      const exe = findFlutter();
+      state = { running: true, task: 'script', app: opts.app, script: name, port: opts.port, startedAt: new Date().toISOString(), log: [`$ flutter ${fl.join(' ')}`], issues: [] };
+      const win = process.platform === 'win32';
+      attach(
+        spawn(exe, fl, {
+          cwd: dir,
+          env: { ...process.env, PATH: `${join(exe, '..')}${win ? ';' : ':'}${process.env['PATH'] ?? ''}`, CI: '' },
+          detached: !win,
+          shell: win,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }),
+      );
+      audit(opts.auditRoot ?? top, 'project.run', { script: name, port: opts.port, app: opts.app });
+      emit();
+      return snapshot();
+    }
     // Antes de arrancar: si faltan dependencias (p. ej. la API se creó sin instalar), no se
     // ejecuta a ciegas; se muestra la causa con «Instalar dependencias» (con tu permiso).
     // node_modules puede estar en la app o elevado en una carpeta superior (workspaces).

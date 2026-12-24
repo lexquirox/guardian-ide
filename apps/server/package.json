@@ -5,7 +5,10 @@
   "type": "module",
   "main": "dist/main.js",
   "exports": {
-    ".": { "types": "./dist/app.factory.d.ts", "default": "./dist/app.factory.js" }
+    ".": {
+      "types": "./dist/app.factory.d.ts",
+      "default": "./dist/app.factory.js"
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -25,7 +28,11 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "yaml": "^2.6.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.7"
   },
-  "devDependencies": { "@types/express": "^5.0.0", "@types/node": "^22.10.0", "typescript": "^5.7.0" }
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
 }

@@ -38,7 +38,8 @@ interface Row {
 const BLOCKING = new Set(['secreto-detectado', 'ruta-prohibida']);
 const LANG_LABEL: Record<string, string> = {
   typescript: 'TypeScript', javascript: 'JavaScript', html: 'HTML', css: 'CSS / SCSS', json: 'JSON',
-  markdown: 'Markdown', yaml: 'YAML', sql: 'SQL', text: 'Texto',
+  markdown: 'Markdown', yaml: 'YAML', sql: 'SQL', text: 'Texto', dart: 'Dart', kotlin: 'Kotlin', java: 'Java', swift: 'Swift',
+  python: 'Python', go: 'Go', ruby: 'Ruby', rust: 'Rust', shell: 'Shell', xml: 'XML', toml: 'TOML', dockerfile: 'Dockerfile', c: 'C', cpp: 'C++', csharp: 'C#', php: 'PHP',
 };
 
 /**

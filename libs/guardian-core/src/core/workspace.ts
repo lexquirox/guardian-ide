@@ -70,10 +70,14 @@ const LANGS: Record<string, string> = {
   js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
   html: 'html', htm: 'html', css: 'css', scss: 'css', sass: 'css', less: 'css',
   json: 'json', md: 'markdown', yaml: 'yaml', yml: 'yaml', sql: 'sql',
-  py: 'python', php: 'php', go: 'go', java: 'java', kt: 'kotlin', sh: 'shell', xml: 'xml', svg: 'xml',
+  py: 'python', php: 'php', go: 'go', java: 'java', kt: 'kotlin', kts: 'kotlin', gradle: 'kotlin', sh: 'shell', zsh: 'shell', bash: 'shell', xml: 'xml', svg: 'xml', plist: 'xml', arb: 'json',
+  dart: 'dart', swift: 'swift', rb: 'ruby', toml: 'toml', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', hpp: 'cpp', cs: 'csharp', m: 'c', mm: 'cpp', rs: 'rust',
 };
 
 export function languageOf(path: string): string {
+  const base = path.split('/').pop() ?? '';
+  if (/^Dockerfile(\.|$)/i.test(base)) return 'dockerfile';
+  if (/^(Podfile|Gemfile|Fastfile)$/.test(base)) return 'ruby';
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   return LANGS[ext] ?? 'text';
 }

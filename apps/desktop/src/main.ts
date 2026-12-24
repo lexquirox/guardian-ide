@@ -545,7 +545,7 @@ function projectRoot(): string {
 function runAppDir(app: unknown): { dir: string; path: string; root: string } {
   const root = projectRoot();
   const r = resolveRunApp(root, typeof app === 'string' && app ? app : undefined);
-  if (!r) throw new Error(typeof app === 'string' && app ? `La app «${app}» ya no está en el proyecto.` : 'Este proyecto no tiene package.json.');
+  if (!r) throw new Error(typeof app === 'string' && app ? `La app «${app}» ya no está en el proyecto.` : 'Este proyecto no tiene package.json ni pubspec.yaml de Flutter.');
   return { dir: r.dir, path: r.app.path, root };
 }
 
@@ -575,16 +575,18 @@ ipcMain.handle('run:start', async (e, name: unknown, port: unknown, app: unknown
     }
   }
   const cmd = listScripts(root).find((x) => x.name === name)?.command;
+  // Flutter no usa npm: se muestra el comando real de flutter.
+  const label = name.startsWith('flutter:') && cmd ? cmd : `npm run ${name}`;
   // Ejecutar la aplicación SIEMPRE pide permiso, cada vez.
   const granted = await askPermission(e, {
-    message: `¿Ejecutar la aplicación con "npm run ${name}"?`,
-    command: `npm run ${name}${cmd ? `  →  ${cmd}` : ''}${typeof port === 'number' ? `  (puerto ${port})` : ''}`,
+    message: `¿Ejecutar la aplicación con "${label}"?`,
+    command: `${label}${cmd && label !== cmd ? `  →  ${cmd}` : ''}${typeof port === 'number' ? `  (puerto ${port})` : ''}`,
     cwd: root,
     warnings: ['Arranca un proceso en tu equipo que puede leer y escribir archivos del proyecto y abrir un puerto local.'],
     okLabel: 'Ejecutar la aplicación',
   });
-  runAudit(top, 'run.permission', { command: `npm run ${name}`, app: path, issue: 'start', granted });
-  if (!granted) return { ...runSnapshot(), log: [...runSnapshot().log, `Permiso denegado: npm run ${name}`] };
+  runAudit(top, 'run.permission', { command: label, app: path, issue: 'start', granted });
+  if (!granted) return { ...runSnapshot(), log: [...runSnapshot().log, `Permiso denegado: ${label}`] };
   return startScript(root, name, { port: typeof port === 'number' ? port : undefined, top, app: path });
 });
 

@@ -10,7 +10,17 @@ import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
 import { sql } from '@codemirror/lang-sql';
 import { yaml } from '@codemirror/lang-yaml';
-import { HighlightStyle, bracketMatching, foldGutter, indentOnInput, syntaxHighlighting } from '@codemirror/language';
+import { HighlightStyle, StreamLanguage, bracketMatching, foldGutter, indentOnInput, syntaxHighlighting } from '@codemirror/language';
+import { c, cpp, csharp, dart, java, kotlin } from '@codemirror/legacy-modes/mode/clike';
+import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile';
+import { go } from '@codemirror/legacy-modes/mode/go';
+import { python } from '@codemirror/legacy-modes/mode/python';
+import { ruby } from '@codemirror/legacy-modes/mode/ruby';
+import { rust } from '@codemirror/legacy-modes/mode/rust';
+import { shell } from '@codemirror/legacy-modes/mode/shell';
+import { swift } from '@codemirror/legacy-modes/mode/swift';
+import { toml } from '@codemirror/legacy-modes/mode/toml';
+import { xml } from '@codemirror/legacy-modes/mode/xml';
 import { tags as t } from '@lezer/highlight';
 import { lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
@@ -52,6 +62,37 @@ function languageFor(lang: string): Extension {
       return yaml();
     case 'sql':
       return sql();
+    // Lenguajes sin paquete propio de CodeMirror: modos clásicos (Flutter/Dart, móvil, backend).
+    case 'dart':
+      return StreamLanguage.define(dart);
+    case 'kotlin':
+      return StreamLanguage.define(kotlin);
+    case 'java':
+      return StreamLanguage.define(java);
+    case 'swift':
+      return StreamLanguage.define(swift);
+    case 'python':
+      return StreamLanguage.define(python);
+    case 'go':
+      return StreamLanguage.define(go);
+    case 'ruby':
+      return StreamLanguage.define(ruby);
+    case 'rust':
+      return StreamLanguage.define(rust);
+    case 'shell':
+      return StreamLanguage.define(shell);
+    case 'xml':
+      return StreamLanguage.define(xml);
+    case 'toml':
+      return StreamLanguage.define(toml);
+    case 'dockerfile':
+      return StreamLanguage.define(dockerFile);
+    case 'c':
+      return StreamLanguage.define(c);
+    case 'cpp':
+      return StreamLanguage.define(cpp);
+    case 'csharp':
+      return StreamLanguage.define(csharp);
     default:
       return [];
   }
