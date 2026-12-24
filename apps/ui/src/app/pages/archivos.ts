@@ -52,13 +52,14 @@ interface ExplorerLayout {
   endpoints: boolean;
   files: boolean;
   guardian: boolean;
+  details: boolean;
   tree: boolean;
   width: number;
   endpointsHeight: number;
 }
 
 function readExplorerLayout(): ExplorerLayout {
-  const d: ExplorerLayout = { endpoints: true, files: true, guardian: true, tree: true, width: 260, endpointsHeight: 260 };
+  const d: ExplorerLayout = { endpoints: true, files: true, guardian: true, details: false, tree: true, width: 260, endpointsHeight: 260 };
   try {
     const raw = JSON.parse(globalThis.localStorage?.getItem(EXPLORER_KEY) ?? 'null') as Partial<ExplorerLayout> | null;
     if (!raw || typeof raw !== 'object') return d;
@@ -67,6 +68,7 @@ function readExplorerLayout(): ExplorerLayout {
       endpoints: raw.endpoints !== false,
       files: raw.files !== false,
       guardian: raw.guardian !== false,
+      details: raw.details === true,
       tree: raw.tree !== false,
       width: num(raw.width, d.width, 180, 640),
       endpointsHeight: num(raw.endpointsHeight, d.endpointsHeight, 80, 2000),
@@ -221,6 +223,23 @@ function numbered(sel: EditorSelection): string {
                 </div>
                 }
               </section>
+              <section class="pane pane--details" [class.is-open]="showDetails()">
+                <h2 class="pane__head">
+                  <button type="button" class="section" (click)="togglePane('details')" [attr.aria-expanded]="showDetails()" aria-controls="pane-details" title="API, IA y Guardian del archivo abierto">
+                    <app-icon name="chevron" [size]="12" class="caret" [class.is-open]="showDetails()" /> Detalles
+                    <span class="count">API · IA · Guardian</span>
+                  </button>
+                </h2>
+                @if (showDetails()) {
+                  <div class="pane__body pane__body--details" id="pane-details">
+                    @if (current()) {
+                      <app-inspector class="inspector inspector--pane" [data]="current()?.inspection" [diagnostics]="current()?.diagnostics ?? []" [focusLine]="focusLine()" (goTo)="goTo($event)" />
+                    } @else {
+                      <p class="muted pad">Abre un archivo para ver su API, lo que hizo la IA y lo que revisa Guardian.</p>
+                    }
+                  </div>
+                }
+              </section>
               <section class="pane pane--guardian" [class.is-open]="showGuardian()">
                 <h2 class="pane__head">
                   <button type="button" class="section" (click)="togglePane('guardian')" [attr.aria-expanded]="showGuardian()" aria-controls="pane-guardian">
@@ -303,9 +322,6 @@ function numbered(sel: EditorSelection): string {
             <button type="button" class="icon-btn" [class.is-on]="term.open()" (click)="term.toggle()" title="Terminal (Ctrl+\`)" aria-label="Mostrar u ocultar la terminal">
               <app-icon name="terminal" [size]="16" />
             </button>
-            <button type="button" class="icon-btn" [class.is-on]="showInspector()" (click)="showInspector.set(!showInspector())" [title]="showInspector() ? 'Ocultar inspector' : 'Mostrar inspector'" [attr.aria-label]="showInspector() ? 'Ocultar inspector' : 'Mostrar inspector'">
-              <app-icon name="sidebar" [size]="16" />
-            </button>
           </div>
 
           @if (current(); as t) {
@@ -370,9 +386,7 @@ function numbered(sel: EditorSelection): string {
           }
         </div>
 
-        @if (showInspector()) {
-          <app-inspector class="inspector" [data]="current()?.inspection" [diagnostics]="current()?.diagnostics ?? []" [focusLine]="focusLine()" (goTo)="goTo($event)" />
-        }
+
 
         <footer class="statusbar">
           <button type="button" class="sb sb--btn" [class.is-on]="term.open()" (click)="term.toggle()" title="Terminal (Ctrl+\`)">
@@ -446,6 +460,9 @@ function numbered(sel: EditorSelection): string {
     .tabs__tree { flex: none; margin-right: var(--space-1); }
     /* Guardian: tamaño natural, como mucho 45 % del alto, para no tapar los archivos. */
     .pane--guardian.is-open { flex: 0 1 auto; max-height: 45%; }
+    .pane--details.is-open { flex: 0 1 auto; height: 40%; min-height: 200px; }
+    .pane__body--details { display: flex; padding-bottom: 0; overflow: hidden; }
+    .inspector--pane { flex: 1; min-height: 0; border-left: 0; }
     .gsub { display: flex; align-items: center; justify-content: space-between; padding: var(--space-2) var(--space-4) 2px; color: var(--color-text-muted); font-size: var(--font-xs); font-weight: 600; }
     .gsub__add { width: 22px; height: 22px; }
     .node--cfg { padding-left: var(--space-3); }
@@ -591,6 +608,8 @@ export class Archivos implements OnDestroy {
   protected readonly showEndpoints = signal(this.layout.endpoints);
   protected readonly showFiles = signal(this.layout.files);
   protected readonly showGuardian = signal(this.layout.guardian);
+  /** Detalles del archivo (API, IA y Guardian): sección plegable del explorador, cerrada al empezar. */
+  protected readonly showDetails = signal(this.layout.details);
   /** Reglas de negocio, políticas, configuración y skills de Guardian (editables por ti). */
   protected readonly guardianGroups = signal<GuardianFileGroupDto[]>([]);
   protected readonly ruleCount = computed(() => this.guardianGroups().find((g) => g.id === 'reglas')?.files.length ?? 0);
@@ -613,7 +632,8 @@ export class Archivos implements OnDestroy {
   protected readonly treeWidth = signal(this.layout.width);
   protected readonly endpointsHeight = signal(this.layout.endpointsHeight);
   private readonly panes = viewChild<ElementRef<HTMLElement>>('panes');
-  protected readonly showInspector = signal(true);
+  /** El inspector ya no es una columna: vive en «Detalles del archivo» del explorador. */
+  protected readonly showInspector = signal(false);
   protected readonly loadingPart = signal(false);
   protected readonly tabs = signal<Tab[]>([]);
   protected readonly active = signal<string>('');
@@ -1265,7 +1285,7 @@ export class Archivos implements OnDestroy {
     try {
       globalThis.localStorage?.setItem(
         EXPLORER_KEY,
-        JSON.stringify({ endpoints: this.showEndpoints(), files: this.showFiles(), guardian: this.showGuardian(), tree: this.showTree(), width: this.treeWidth(), endpointsHeight: this.endpointsHeight() }),
+        JSON.stringify({ endpoints: this.showEndpoints(), files: this.showFiles(), guardian: this.showGuardian(), details: this.showDetails(), tree: this.showTree(), width: this.treeWidth(), endpointsHeight: this.endpointsHeight() }),
       );
     } catch {
       /* sin almacenamiento */
@@ -1273,8 +1293,8 @@ export class Archivos implements OnDestroy {
   }
 
   /** Abre o pliega una sección. Si quedan las dos plegadas no pasa nada: se ven solo los encabezados. */
-  protected togglePane(which: 'endpoints' | 'files' | 'guardian'): void {
-    const s = which === 'endpoints' ? this.showEndpoints : which === 'files' ? this.showFiles : this.showGuardian;
+  protected togglePane(which: 'endpoints' | 'files' | 'guardian' | 'details'): void {
+    const s = which === 'endpoints' ? this.showEndpoints : which === 'files' ? this.showFiles : which === 'details' ? this.showDetails : this.showGuardian;
     s.set(!s());
     this.saveLayout();
   }
